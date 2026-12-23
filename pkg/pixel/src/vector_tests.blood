@@ -74,3 +74,15 @@ test "an SVG keeps pictures taller than 32768 pixels" {
     let svg = std.text.from_utf8(svg_of([move p], AREA, .None, [], Type.new(), pics))?
     assert svg.contains("href=\"data:image/png;base64,iVBOR")
 }
+
+test "SVG links keep their destination without forbidden XML characters" {
+    let link = std.bytes.Bytes.new()
+    link.push_str("https://a.b/")
+    for c in [1u32, 0xfffe, 0xffff] { let _ = link.push_scalar(c) }
+    link.push_str("🌍&x")
+    let to = link.to_str()?
+    let words = Plate { marks: [.Words { face: 0, size: 16.0, at: pt(0.0, 20.0), text: std.bytes.of_str(to), color: 0, alpha: 1.0 }], turn: 0.0, about: pt(0.0, 0.0), alpha: 1.0 }
+    let svg = std.text.from_utf8(svg_of([move words], AREA, .None, [Link { box: AREA, to }], Type.new(), Pictures.new()))?
+    assert svg.contains("https://a.b/%01%EF%BF%BE%EF%BF%BF🌍&amp;x")
+    for c in svg.chars() { assert c != 1 && c != 0xfffe && c != 0xffff }
+}

@@ -42,7 +42,14 @@ pub fn svg_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: 
                 '&' => b.push_str("&amp;")
                 '<' => b.push_str("&lt;")
                 '"' => b.push_str("&quot;")
-                _ => if c >= 32 { let _ = b.push_scalar(c) }
+                _ => if c < 32 || c == 0xfffe || c == 0xffff {
+                    let encoded = std.bytes.Bytes.new()
+                    let _ = encoded.push_scalar(c)
+                    for byte in encoded.view_of() {
+                        b.push_byte('%')
+                        b.push_hex(byte.to_u64(), 2, .Upper)
+                    }
+                } else { let _ = b.push_scalar(c) }
             }
         }
         b.push_str("\" target=\"_blank\"><rect")
