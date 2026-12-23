@@ -48,3 +48,24 @@ test "SVG and PDF have the same things in them, and links that work" {
     assert red.contains("#c8443f") && !red.contains("#2f72c4") && !red.contains("href")
     assert picture_pdf(b, Shot {}, t, pics)[..5] == std.bytes.of_str("%PDF-")[..]
 }
+
+test "excluded and transparent markers leave exported words alone" {
+    provide { std.sys.Host } {
+        let .Some(f) = pixel.Font.open(std.sys.Fs.read("web/Inter-400.ttf")?) else { fail std.NotFound {} }
+        let t = pixel.Type.new()
+        t.add(move f)
+        let words = r#"{"id":"a","kind":"text","x":40,"y":40,"size":40,"text":"Mark this","alpha":0.5}"#
+        let plain = board.Board.of(board.Canvas.read("{\"items\":[$words]}")?, t.measure.clone())
+        let pics = pixel.Pictures.new()
+        let shot = Shot { ids: ["a"] }
+        let a = picture(plain, shot, mut t, pics)
+        for alpha in ["0", "1"] {
+            let marker = r#"{"id":"m","kind":"ink","x":60,"y":60,"nib":"marker","alpha":ALPHA,"width":20,"hue":"yellow","pts":[0,0,0.5,80,0,0.5]}"#.replace("ALPHA", alpha)
+            let marked = board.Board.of(board.Canvas.read("{\"items\":[$words,$marker]}")?, t.measure.clone())
+            let b = picture(marked, shot, mut t, pics)
+            assert a.w == b.w && a.h == b.h && a.px == b.px
+            let both = picture(marked, Shot {}, mut t, pics)
+            assert (a.px == both.px) == (alpha == "0")
+        }
+    }
+}

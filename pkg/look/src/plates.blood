@@ -121,8 +121,8 @@ priv fn Plates.stack(mut p: Plates, b: board.Board) {
         let i = b.slots[slot].item
         let .Some(at) = p.at.lookup(i.id) else { continue }
         p.layers.push(Layer { at, what: .Whole })
-        if i.kind is .Ink && i.ink.nib is .Marker { p.lift(b, r, at) }
-        for n in 0..p.looks[at].ports.len() { if b.find(p.looks[at].ports[n].card) is .Some(c) && rank[c] < r { p.layers.push(Layer { at, what: .Port { n } }) } }
+        if i.alpha > 0.0 && i.kind is .Ink && i.ink.nib is .Marker { p.lift(b, r, at) }
+        for n in 0..p.looks[at].ports.len() { if b.find(p.looks[at].ports[n].card) is .Some(c) && (rank[c] < r || !p.at.contains(p.looks[at].ports[n].card)) { p.layers.push(Layer { at, what: .Port { n } }) } }
         if !(i.kind is .Card) { continue }
         let .Some(arrows) = b.held.get_view(i.id) else { continue }
         for a in arrows.view_of() {
@@ -145,6 +145,7 @@ priv fn Plates.lift(mut p: Plates, b: board.Board, rank: u64, marker: u64) {
         let hid = false
         for o in r + 1..rank {
             let over = b.slots[b.order[o]]
+            if over.item.alpha <= 0.0 || !p.at.contains(over.item.id) { continue }
             let solid = over.item.kind is .Card | .Note | .Image || over.item.kind.is_shape() && over.item.fill is .Soft | .Solid
             hid = hid || solid && board.meets(b.bounds(b.order[o]), words.reach)
         }
