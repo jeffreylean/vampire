@@ -176,3 +176,14 @@ test "shift keeps a loose end to steps of 15 degrees" {
         assert h.one().line.to.last is .Some(p) && near(p.y, 0.0) && p.x > 199.0
     }
 }
+
+test "an arrow can be tied to a frame by every line of its title" {
+    let h = sit(joined("{\"id\":\"f\",\"kind\":\"frame\",\"x\":0,\"y\":600,\"w\":200,\"h\":150,\"text\":\"One\\nTwo\\nThree\\nFour\"}"), 1.0)?
+    let title = h.item("f").words(h.box("f"), h.d.shown.measure)[0].box
+    for line in 0..4u64 {
+        let _ = h.key("a", NONE)
+        h.drag(50.0, 30.0, title.x + 10.0, title.y + title.h * (line.to_f32() + 0.5) / 4.0, NONE)
+        assert h.one().line.to.id == "f"
+        h.undo()
+    }
+}

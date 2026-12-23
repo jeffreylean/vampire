@@ -82,11 +82,8 @@ fn Desk.under(d: Desk, p: pixel.Pt, room: f32) -> Option<str> {
     for k in 0..d.shown.order.len() {
         let s = d.shown.order[d.shown.order.len() - 1 - k]
         let i = d.shown.slots[s].item
-        if i.kind is .Arrow | .Ink || !board.holds(board.grown(d.shown.bounds(s), room + 40.0), p) { continue }
-        if i.kind is .Frame {
-            if best is .None && d.shown.touches(s, p, room) { return .Some(i.id.clone()) }
-            continue
-        }
+        if i.kind is .Frame && best is .None && d.shown.touches(s, p, room) { return .Some(i.id.clone()) }
+        if i.kind is .Arrow | .Ink | .Frame || !board.holds(board.grown(d.shown.bounds(s), room * 2.0), p) { continue }
         let body = d.shown.slots[s].body()
         body.box = board.grown(body.box, room)
         if body.depth(p) > 1.0 { continue }
