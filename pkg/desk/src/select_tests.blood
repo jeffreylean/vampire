@@ -231,3 +231,12 @@ test "command and a click open a link" {
     h.click(50.0, 30.0, CMD)
     assert h.d.take_asks() == [Ask.Open { link: "canvas:notes" }] && h.d.take_asks().len() == 0
 }
+
+test "a move along one axis leaves the other to whoever changes it meanwhile" {
+    let h = sit(PAIR, 1.0)?
+    h.drag(50.0, 30.0, 90.0, 30.0, NONE)
+    let e = h.d.asks_for(h.t)
+    h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":5,"y":50}}"#)?)
+    h.d.taken(e.key, 2, 2)
+    assert h.box("a").x == 40.0 && h.box("a").y == 50.0
+}

@@ -53,7 +53,8 @@ fn Sync.fresh(mut s: Sync) -> str {
 /// Do something and queue it for the server, leaving out ops that change nothing. Answers the ids
 /// `base` may be different by.
 fn Sync.commit(mut s: Sync, move ops: Vec<board.Op>) -> Vec<str> fails { board.Bad } {
-    let some = [o.clone() for o in board.stamp(move ops, s.by) if s.matters(o)]
+    let some: Vec<board.Op> = []
+    for o in board.stamp(move ops, s.by) { if s.what_changes(o) is .Some(c) { some.push(c.clone()) } }
     if some.len() == 0 { return [] }
     let turn = s.fresh()
     let ids: Vec<str> = []
@@ -61,16 +62,22 @@ fn Sync.commit(mut s: Sync, move ops: Vec<board.Op>) -> Vec<str> fails { board.B
     move ids
 }
 
-priv fn Sync.matters(s: Sync, o: board.Op) -> bool {
-    match o {
+priv fn Sync.what_changes(s: Sync, o: board.Op) -> Option<board.Op> {
+    let changes = match o {
         .Put { item, top: _ } => !(s.base.copy_of(item.id) is .Some(i) && i == item)
-        .Set { to } => if s.base.copy_of(to.item.id) is .Some(i) {
-            let after = i.clone()
-            after.patch(to)
-        } else { false }
+        .Set { to } => {
+            let was = s.base.copy_of(to.item.id)?
+            let now = was.clone()
+            if now.patch(to) && now.kind == was.kind {
+                let new = now.differs(was).bits
+                return .Some(.Set { to: board.Patch { item: to.item.clone(), has: board.Fields { bits: to.has.bits & new }, clear: board.Fields { bits: to.clear.bits & new } } })
+            }
+            now != was
+        }
         .Del { id } => s.base.find(id) is .Some(_)
         .Title { to } => s.base.title != to
     }
+    if changes { .Some(o.clone()) } else { .None }
 }
 
 /// What a request has at most beside its ops: `by`, `turn` and `key`.

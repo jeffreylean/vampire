@@ -145,7 +145,10 @@ together. `key` is unique to the request, so one sent twice is taken once. What 
 time is its log replayed up to that time: replay, lectures and drawing timed to speech all stand on
 this, so nothing that shows may change without an entry.
 
-One gesture is one entry. A drag sends its result when it ends, not every step.
+One gesture is one entry. A drag sends its result when it ends, not every step. A page sends only the
+fields that a gesture changed, so two people can change different things about one item at once. A text
+that is centred or lined up on the right, and as wide as its words, moves its `x` as it is typed, so there
+typing and someone else's move at the same moment still meet: the later one wins.
 
 **Undo** is an entry too: the inverse of the ops being undone, worked out from the board they were
 applied to. An inverse `set` gives a field back only if it still holds the value being undone, so

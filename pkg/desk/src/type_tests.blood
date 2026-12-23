@@ -116,3 +116,14 @@ test "a style can be changed in the middle of typing" {
     let _ = h.key("Escape", NONE)
     assert h.item("a").size == 40.0 && h.item("a").text == "In a" && h.sent() == 3
 }
+
+test "new words are sent alone, so that where others put the item meanwhile stays" {
+    let h = sit(PAIR, 1.0)?
+    h.double(50.0, 30.0)
+    h.words("New")
+    let _ = h.key("Escape", NONE)
+    let e = h.d.asks_for(h.t)
+    h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":40,"y":50}}"#)?)
+    h.d.taken(e.key, 2, 2)
+    assert h.item("a").text == "New" && h.box("a").x == 40.0 && h.box("a").y == 50.0
+}
