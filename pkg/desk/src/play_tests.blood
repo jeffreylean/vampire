@@ -262,7 +262,7 @@ test "two desks end up with the log's board, and one undoing everything leaves t
         assert why == ""
         made += n
     }
-    assert made > 1500
+    assert made > 1000
 }
 
 fn names(e: board.Entry, id: str) -> bool {

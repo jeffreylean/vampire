@@ -17,18 +17,16 @@ test "double click and enter edit, and each edit is one entry" {
     }
 }
 
-test "keys typed on a selected item go to its words, and digits to the tools" {
+test "a letter is a tool's also with something selected, and a letter while typing is not" {
     let h = sit(PAIR, 1.0)?
     h.click(50.0, 30.0, NONE)
-    assert !h.key("r", NONE) && h.d.editing() is .Some(e) && e.id == "a"
-    assert !h.key("e", NONE) && h.d.tool is .Select
-    h.words("re")
-    let _ = h.key("Escape", NONE)
-    assert !h.key("日", NONE) && h.d.editing() is .Some(_)
-    let _ = h.key("Escape", NONE)
-    assert !h.tell(.Key { key: "Process", code: "KeyN", mods: NONE }) && h.d.editing() is .Some(_)
-    let _ = h.key("Escape", NONE)
-    assert h.key("2", NONE) && h.d.tool is .Rect && h.d.editing() is .None
+    assert h.key("r", NONE) && h.d.tool is .Rect && h.d.editing() is .None && h.item("a").text == ""
+    let _ = h.key("v", NONE)
+    h.click(50.0, 30.0, NONE)
+    assert h.tell(.Key { key: "Process", code: "KeyN", mods: NONE }) && h.d.tool is .Note
+    let _ = h.key("1", NONE)
+    h.click(50.0, 30.0, NONE)
+    assert h.key("Enter", NONE) && !h.key("r", NONE) && !h.key("2", NONE) && h.d.tool is .Select && h.d.editing() is .Some(_)
 }
 
 test "text begins on empty canvas with a double click or the tool, and an empty one goes" {
