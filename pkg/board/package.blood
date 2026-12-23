@@ -1,0 +1,9 @@
+/// What is on a canvas, the ops that change it, the timed log, and the geometry of it all.
+Package {
+    name: "board"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "pixel", source: .Path { path: "../pixel" }, caps: [] }]
+    caps: []
+    test_caps: []
+}
