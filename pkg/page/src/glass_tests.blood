@@ -1,0 +1,146 @@
+/// A frame drawn in parts is the same as one drawn whole, whatever happens.
+namespace page
+
+@derive(Copy)
+struct Dice { left: u64 }
+
+fn Dice.of(mut r: Dice, n: u64) -> u64 {
+    r.left = r.left.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (r.left >> 33) % n
+}
+
+fn Dice.pt(mut r: Dice, w: f32, h: f32) -> pixel.Pt { pixel.pt(r.of(w.to_u64()).to_f32(), r.of(h.to_u64()).to_f32()) }
+
+fn inter() -> Vec<pixel.Font> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<pixel.Font> = []
+    for w in ["400", "600"] {
+        let bytes = std.sys.Fs.read("web/Inter-$w.ttf")?
+        if pixel.Font.open(move bytes) is .Some(f) { out.push(move f) }
+    }
+    move out
+}
+
+const SOME: str = "
+    {\"id\":\"f\",\"kind\":\"frame\",\"x\":20,\"y\":20,\"w\":420,\"h\":300,\"text\":\"Frame\"},
+    {\"id\":\"a\",\"kind\":\"card\",\"x\":60,\"y\":60,\"w\":160,\"text\":\"Auth\\nChecks the token\",\"hue\":\"blue\"},
+    {\"id\":\"b\",\"kind\":\"rect\",\"x\":300,\"y\":180,\"w\":120,\"h\":80,\"text\":\"Work\",\"rough\":1,\"fill\":\"hatch\"},
+    {\"id\":\"c\",\"kind\":\"ellipse\",\"x\":120,\"y\":240,\"w\":130,\"h\":90,\"turn\":0.4,\"fill\":\"solid\",\"hue\":\"green\"},
+    {\"id\":\"n\",\"kind\":\"note\",\"x\":480,\"y\":60,\"w\":120,\"h\":120,\"text\":\"Remember\",\"hue\":\"yellow\",\"group\":\"g\"},
+    {\"id\":\"t\",\"kind\":\"text\",\"x\":500,\"y\":240,\"text\":\"Some words\\nin two rows\",\"group\":\"g\"},
+    {\"id\":\"x\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\",\"text\":\"reads\"},
+    {\"id\":\"y\",\"kind\":\"arrow\",\"from\":\"n\",\"to\":\"c\",\"route\":\"elbow\",\"dash\":\"dashed\",\"tail\":\"dot\"},
+    {\"id\":\"m\",\"kind\":\"ink\",\"nib\":\"marker\",\"x\":60,\"y\":80,\"width\":18,\"hue\":\"yellow\",\"pts\":[0,0,0.5,60,4,0.5,140,0,0.5]}"
+
+fn some_desk(fonts: Vec<pixel.Font>) -> desk.Desk needs { std.sys.Clock } fails { board.Bad } {
+    let m = if fonts.len() > 0 { pixel.Measure.of(fonts) } else { pixel.Measure.even() }
+    let on = board.Board.of(board.Canvas.read("{\"items\":[$SOME]}")?, move m)
+    let d = provide { std.sys.Random.Fixed } { new_desk(move on, 0) }
+    let _ = d.feed(.Size { w: 640.0, h: 400.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 })
+    move d
+}
+
+fn glass_on(d: desk.Desk, fonts: Vec<pixel.Font>, dpr: f32) -> Glass {
+    let g = Glass.new()
+    for f in fonts { g.type.add(f.clone()) }
+    g.size((640.0 * dpr).to_u64(), (400.0 * dpr).to_u64(), dpr)
+    g.show_board(d.shown, false)
+    move g
+}
+
+priv fn wild(mut r: Dice, d: desk.Desk, held: bool) -> desk.Event {
+    let mods = desk.Mods { shift: r.of(8) == 0, alt: r.of(12) == 0, cmd: r.of(12) == 0 }
+    let (at, some, few) = (r.pt(640.0, 400.0), r.of(90).to_f32() - 45.0, r.of(9))
+    let none = desk.Mods {}
+    match r.of(if d.editing() is .Some(_) { 14 } else { 24 }) {
+        0 | 1 => return if held { .Up { id: 1, at, mods } } else { .Down { id: 1, by: .Mouse, button: if few == 0 { 1 } else { 0 }, at, press: 0.5, mods } }
+        2 => return .Wheel { at, dx: at.x % 60.0 - 30.0, dy: some, mods: none }
+        3 => if few < 3 { return .Wheel { at, dx: 0.0, dy: some * 0.6, mods: desk.Mods { cmd: true } } }
+        4 => if d.editing() is .Some(e) { return .Words { text: "${e.text} and" } }
+        5 => if !held { return .Key { key: "Enter", code: "Enter", mods: none } }
+        6 => return .Key { key: "Escape", code: "Escape", mods: none }
+        14 | 15 => if !held { return .Key { key: "vrelkmapt"[few..few + 1].clone(), code: "", mods: none } }
+        16 => if !held { return .Key { key: "z", code: "KeyZ", mods: desk.Mods { cmd: true } } }
+        17 => if !held && few < 2 { return .Key { key: "a", code: "KeyA", mods: desk.Mods { cmd: true } } }
+        18 => return .Key { key: "Shift", code: "ShiftLeft", mods }
+        _ => {}
+    }
+    .Move { id: 1, at, press: 0.5, mods }
+}
+
+/// How many pixels of two frames differ by more than the edge of a curve does when a pan rounds it otherwise.
+priv fn differ(a: pixel.Surface, b: pixel.Surface) -> u64 {
+    let n: u64 = 0
+    for i in 0..a.px.len() {
+        for s in [0u32, 8, 16] {
+            let (p, q) = (a.px[i] >> s & 0xff, b.px[i] >> s & 0xff)
+            if (if p > q { p - q } else { q - p }) > 24 {
+                n += 1
+                break
+            }
+        }
+    }
+    n
+}
+
+fn pass(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.millis(ms)) }
+
+test "a frame drawn in parts is the same as one drawn whole" (seed: u64) {
+    provide { std.sys.SystemFs, std.sys.Clock.Test } {
+        let fonts = inter()?
+        assert fonts.len() == 2
+        let r = Dice { left: seed }
+        let dpr: f32 = if r.of(2) == 0 { 1.0 } else { 2.0 }
+        let d = some_desk(fonts)?
+        let g = glass_on(d, fonts, dpr)
+        let b = bars.Bars.new()
+        let _ = b.feed(.Size { w: 640.0, h: 400.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }, mut d)
+        let held = false
+        for step in 0..60u64 {
+            for _ in 0..=r.of(3) {
+                pass(16)
+                let e = wild(mut r, d, held)
+                if e is .Down { .. } | .Up { .. } { held = !held }
+                if !b.feed(e, mut d) { let _ = d.feed(e) }
+            }
+            for a in d.take_asks() { b.ask(a, mut d) }
+            if b.tick(d) is .Some(part) { g.soil_page(part) }
+            if d.is_busy() { let _ = d.feed(.Tick) }
+            let _ = g.frame(mut d, mut b)
+            let fresh = glass_on(d, fonts, dpr)
+            let _ = fresh.frame(mut d, mut b)
+            assert (step, differ(g.screen, fresh.screen)) == (step, 0)
+        }
+    }
+}
+
+test "nothing is drawn when nothing changed" {
+    provide { std.sys.Clock.Test } {
+        let d = some_desk([])?
+        let g = glass_on(d, [], 1.0)
+        let b = bars.Bars.new()
+        assert g.frame(mut d, mut b).len() > 0
+        assert g.frame(mut d, mut b).len() == 0
+        let _ = d.feed(.Move { id: 1, at: pixel.pt(540.0, 120.0), press: 0.0, mods: desk.Mods {} })
+        let n: u64 = 0
+        for c in g.frame(mut d, mut b) { n += (c.x1 - c.x0) * (c.y1 - c.y0) }
+        assert n > 0 && n < 640 * 400 / 5
+    }
+}
+
+test "frames that keep being slow are drawn with fewer pixels, and sharp ones follow" {
+    provide { std.sys.Clock.Test } {
+        let d = some_desk([])?
+        let g = glass_on(d, [], 2.0)
+        let b = bars.Bars.new()
+        for _ in 0..20u64 {
+            pass(40)
+            let _ = d.feed(.Wheel { at: pixel.pt(300.0, 200.0), dx: 0.0, dy: 3.0, mods: desk.Mods { cmd: true } })
+            let _ = g.frame(mut d, mut b)
+            g.took(30.0)
+        }
+        assert g.share == 0.5 && g.screen.w == 640 && g.due() is .Some(_)
+        pass(1000)
+        let _ = g.frame(mut d, mut b)
+        assert g.share == 1.0 && g.screen.w == 1280 && g.due() is .None
+    }
+}
