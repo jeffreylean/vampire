@@ -3,7 +3,7 @@ namespace pixel
 /// Draw a plate where the view puts it, inside the clip.
 pub fn Surface.plate(mut s: Surface, p: Plate, v: View, mut t: Type, pics: Pictures) {
     if p.alpha <= 0.0 { return }
-    let at = Place.of(v, p.turn, p.about)
+    let at = Place.on_screen(v, p.turn, p.about)
     if p.alpha >= 1.0 || p.marks.len() == 1 {
         for m in p.marks { s.mark(m, at, p.alpha.min(1.0), mut t, pics) }
         return
@@ -129,8 +129,8 @@ priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8]
         for g in line.gaps { s.gap(face, g.c, text[g.from..g.to], size, g.at, at, color, alpha, mut t) }
         return
     }
-    let start = at.at(from)
-    let (pen, base) = (start.x, start.y.round())
+    let start = at.pixel(from)
+    let (pen, base) = (start.x.to_f64(), (start.y + 0.5).floor())
     let quarters = (tall * 4.0 + 0.5).to_u64()
     let strength = cover(alpha)
     let i: u64 = 0
@@ -139,16 +139,16 @@ priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8]
         let code = letter(text, mut i)
         let x = pen
         let step = t.measure.advance(face, code)
-        pen += step * tall
-        if pen < s.clip.x0.to_f32() - tall { continue }
-        if x > s.clip.x1.to_f32() + tall { break }
+        pen += (step * tall).to_f64()
+        if pen < (s.clip.x0.to_f32() - tall).to_f64() { continue }
+        if x > (s.clip.x1.to_f32() + tall).to_f64() { break }
         let (f, g) = t.find(face, code)
         if g > 0 {
             let left = x.floor()
             let q = t.get(f, g, quarters, ((x - left) * 4.0).to_u64() & 3)
-            s.glyph(q, (left + q.dx).to_i64(), (base + q.dy).to_i64(), t.atlas, color, strength)
+            s.glyph(q, (left.to_f32() + q.dx).to_i64(), (base + q.dy).to_i64(), t.atlas, color, strength)
         } else if step > 0.0 && shows(code) {
-            let on = pt(from.x + (x - start.x) / at.k, from.y + (base - start.y) / at.k)
+            let on = pt(from.x + (x - start.x.to_f64()).to_f32() / at.k, from.y + (base - start.y) / at.k)
             s.gap(face, code, text[begun..i], size, on, at, color, alpha, mut t)
         }
     }
@@ -165,7 +165,7 @@ priv fn Surface.gap(mut s: Surface, face: u64, code: u32, text: [u8], size: f32,
     let tint: Option<u32> = if g.tint { .Some(color) } else { .None }
     let k = tall / g.size.to_f32()
     if at.s == 0.0 && (k - 1.0).abs() < 0.04 {
-        let p = at.at(from)
+        let p = at.pixel(from)
         let whole = Place { from: pt(0.0, 0.0), to: pt(0.0, 0.0), c: 1.0, s: 0.0, k: 1.0 }
         s.art(g.art, Box { x: (p.x + g.dx).round(), y: (p.y + g.dy).round(), w: g.art.w.to_f32(), h: g.art.h.to_f32() }, whole, alpha, tint)
         return

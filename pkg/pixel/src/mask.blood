@@ -24,10 +24,29 @@ fn Place.of(v: View, turn: f32, about: Pt) -> Place {
     Place { from: about, to: pt((about.x - v.cam.x) * v.k, (about.y - v.cam.y) * v.k), c: std.f32.cos(turn) * v.k, s: std.f32.sin(turn) * v.k, k: v.k }
 }
 
+priv const SUBPIXELS: f32 = 1024.0
+
+fn snap_pixel(x: f32) -> f32 { (x * SUBPIXELS).round() / SUBPIXELS }
+
+/// Camera position in pixels. Whole-pixel pans keep the same fractional offset.
+pub fn View.offset(v: View) -> Pt { pt(snap_pixel(v.cam.x * v.k), snap_pixel(v.cam.y * v.k)) }
+
+fn Place.on_screen(v: View, turn: f32, about: Pt) -> Place {
+    let cam = v.offset()
+    let to = pt(snap_pixel(about.x * v.k) - cam.x, snap_pixel(about.y * v.k) - cam.y)
+    Place { from: about, to, ..Place.of(v, turn, about) }
+}
+
 @inline
 fn Place.at(m: Place, p: Pt) -> Pt {
     let (x, y) = (p.x - m.from.x, p.y - m.from.y)
     pt(m.to.x + x * m.c - y * m.s, m.to.y + x * m.s + y * m.c)
+}
+
+@inline
+fn Place.pixel(m: Place, p: Pt) -> Pt {
+    let local = Place { to: pt(0.0, 0.0), ..m }.at(p)
+    pt(m.to.x + snap_pixel(local.x), m.to.y + snap_pixel(local.y))
 }
 
 /// The upright box around a box once it is on the frame.
@@ -77,68 +96,60 @@ fn Mask.fill(mut m: Mask, t: Trail) {
 }
 
 priv fn Mask.edge(mut m: Mask, p: Pt, q: Pt) {
-    let (w, h) = (m.w.to_f32(), m.h.to_f32())
-    if p.y == q.y || p.y.min(q.y) >= h || p.y.max(q.y) <= 0.0 || p.x.min(q.x) >= w { return }
+    let h = m.h.to_f32()
+    if p.y == q.y || p.y.min(q.y) >= h || p.y.max(q.y) <= 0.0 || p.x.min(q.x) >= m.w.to_f32() { return }
     let (a, b, dir): (Pt, Pt, f32) = if p.y < q.y { (p, q, 1.0) } else { (q, p, -1.0) }
-    let slope = (b.x - a.x) / (b.y - a.y)
+    let slope = (b.x - a.x).to_f64() / (b.y - a.y).to_f64()
     let (y0, y1) = (a.y.max(0.0), b.y.min(h))
-    if a.x.min(b.x) >= 0.0 && a.x.max(b.x) <= w {
-        m.slope(a, slope, y0, y1, dir)
-        return
-    }
-    let (l, r) = if slope == 0.0 { (y0, y0) } else { (a.y - a.x / slope, a.y + (w - a.x) / slope) }
-    let (s, t) = (l.min(r).max(y0).min(y1), l.max(r).max(y0).min(y1))
-    for part in [(y0, s), (s, t), (t, y1)] {
-        if part.1 <= part.0 { continue }
-        let x = a.x + ((part.0 + part.1) * 0.5 - a.y) * slope
-        if x < w { m.slope(a, slope, part.0, part.1, dir) }
+    let x = a.x.to_f64() + (y0 - a.y).to_f64() * slope
+    for y in y0.to_u64()..y1.ceil().to_u64() {
+        let low = (y.to_f32() + 1.0).min(y1)
+        let next = a.x.to_f64() + (low - a.y).to_f64() * slope
+        let height = (low - y.to_f32().max(y0)) * dir
+        m.row_edge(y, x.min(next), x.max(next), height)
+        x = next
     }
 }
 
-/// The piece of a line through `a` between two heights; left of the mask it runs down the side. Each cell gets how
-/// much area it adds from there to the right, so a running sum along a row is the coverage.
+priv const AREA_STEPS: f32 = SUBPIXELS * SUBPIXELS
+
+@inline(always)
 @overflow(wrap)
-priv fn Mask.slope(mut m: Mask, a: Pt, slope: f32, y0: f32, y1: f32, dir: f32) {
-    let w = m.w.to_f32()
-    let y = y0.to_u64()
-    let end = y1.ceil().to_u64()
-    let x = (a.x + (y0 - a.y) * slope).max(0.0).min(w)
-    while y < end {
-        let row = y * m.stride
-        let low = (y.to_f32() + 1.0).min(y1)
-        let next = (a.x + (low - a.y) * slope).max(0.0).min(w)
-        let d = (low - y.to_f32().max(y0)) * dir
-        let (l, r) = (x.min(next), x.max(next))
-        let li = l.to_u64()
-        let ri = r.ceil().to_u64()
-        let lf = li.to_f32()
-        if ri <= li + 1 {
-            let part = 0.5 * (x + next) - lf
-            m.cells[row + li] += d - d * part
-            m.cells[row + li + 1] += d * part
-            m.touch(y, li, li + 1)
-        } else {
-            let k = 1.0 / (r - l)
-            let f0 = 1.0 - (l - lf)
-            let a0 = 0.5 * k * f0 * f0
-            let f1 = r - ri.to_f32() + 1.0
-            let am = 0.5 * k * f1 * f1
-            m.cells[row + li] += d * a0
-            if ri == li + 2 {
-                m.cells[row + li + 1] += d * (1.0 - a0 - am)
-            } else {
-                let a1 = k * (0.5 + f0)
-                m.cells[row + li + 1] += d * (a1 - a0)
-                for i in li + 2..ri - 1 { m.cells[row + i] += d * k }
-                let a2 = a1 + (ri - li - 3).to_f32() * k
-                m.cells[row + ri - 1] += d * (1.0 - a2 - am)
-            }
-            m.cells[row + ri] += d * am
-            m.touch(y, li, ri)
-        }
-        x = next
-        y += 1
+priv fn Mask.row_edge(mut m: Mask, y: u64, left: f64, right: f64, height: f32) {
+    let row = y * m.stride
+    let first = left.to_u64()
+    if first >= m.w { return }
+    if right <= 0.0 {
+        m.cells[row] += height
+        m.touch(y, 0, 0)
+        return
     }
+    if left >= 0.0 && right <= (first + 1).to_f64() {
+        let part = ((left - first.to_f64()) + (right - first.to_f64())).to_f32() * 0.5
+        let area = (height * part * AREA_STEPS).round() / AREA_STEPS
+        m.cells[row + first] += height - area
+        m.cells[row + first + 1] += area
+        m.touch(y, first, first + 1)
+        return
+    }
+    let end = least(right.ceil().to_u64(), m.w)
+    let scale = height / (right - left).to_f32()
+    let previous: f32 = 0.0
+    for i in first..end {
+        let start = i.to_f64()
+        let area = if left > start {
+            let span = (start + 1.0 - left).to_f32()
+            0.5 * span * span * scale
+        } else if right < start + 1.0 {
+            let span = (right - start).to_f32()
+            height - 0.5 * span * span * scale
+        } else { (start + 0.5 - left).to_f32() * scale }
+        let covered = (area * AREA_STEPS).round() / AREA_STEPS
+        m.cells[row + i] += covered - previous
+        previous = covered
+    }
+    m.cells[row + end] += height - previous
+    m.touch(y, first, end)
 }
 
 /// How far a dash's line runs and how far it is to the next, before the round ends are put on.
@@ -175,7 +186,7 @@ fn Mask.stroke(mut m: Mask, t: Trail, rad: f32, beat: (f32, f32)) {
                 let n = ((gone + from * len - on) / pitch).ceil().max(0.0)
                 while n * pitch <= gone + to * len {
                     let (f, g) = (((n * pitch - gone) / len).max(0.0), ((n * pitch + on - gone) / len).min(1.0))
-                    m.capsule(pt(a.x + dx * f, a.y + dy * f), pt(a.x + dx * g, a.y + dy * g), rad)
+                    m.capsule(pt(a.x + snap_pixel(dx * f), a.y + snap_pixel(dy * f)), pt(a.x + snap_pixel(dx * g), a.y + snap_pixel(dy * g)), rad)
                     n += 1.0
                 }
             }
@@ -246,6 +257,8 @@ fn Trail.lay(mut t: Trail, path: [Seg], at: Place, slack: f32) {
     t.pts.clear()
     t.ends.clear()
     let begun: u64 = 0
+    let offset = at.to
+    let at = Place { to: pt(0.0, 0.0), ..at }
     let start = at.to
     let here = start
     for seg in path {
@@ -282,6 +295,7 @@ fn Trail.lay(mut t: Trail, path: [Seg], at: Place, slack: f32) {
         }
     }
     t.end(mut begun)
+    for p in mut t.pts { p = pt(snap_pixel(p.x) + offset.x, snap_pixel(p.y) + offset.y) }
 }
 
 priv fn Trail.go(mut t: Trail, begun: u64, from: Pt, to: Pt, slack: f32) {

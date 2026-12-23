@@ -56,12 +56,12 @@ pub fn Surface.set_clip(mut s: Surface, x: f32, y: f32, w: f32, h: f32) {
 /// Narrow drawing to the pixels a mark with this reach can touch, including its smooth edge.
 pub fn Surface.clip_to(mut s: Surface, b: Box, v: View) {
     s.reset_clip()
-    s.clip = s.clip.over(b, Place.of(v, 0.0, v.cam)) ?? Clip { x0: 0, y0: 0, x1: 0, y1: 0 }
+    s.clip = s.clip.over(b, Place.on_screen(v, 0.0, pt(0.0, 0.0))) ?? Clip { x0: 0, y0: 0, x1: 0, y1: 0 }
 }
 
 /// Whether a plate with this reach can touch the current clip.
 pub fn Surface.sees(s: Surface, b: Box, v: View) -> bool {
-    s.clip.over(b, Place.of(v, 0.0, v.cam)) is .Some(_)
+    s.clip.over(b, Place.on_screen(v, 0.0, pt(0.0, 0.0))) is .Some(_)
 }
 
 const EDGE_PIXELS: f32 = 1.0
@@ -157,6 +157,11 @@ priv fn dab4(mut px: [u32], i: u64, color: u32, level: simd<f32, 4>) {
     for j in i..px.len() { px[j] = mix(px[j], color, each[j - i]) }
 }
 
+@inline
+priv fn fill_cover(sum: f32, full: simd<f32, 4>) -> u32 {
+    std.simd.u32x4.lane(whole4(std.simd.f32x4.splat(sum.abs().min(1.0)) * full), 0)
+}
+
 /// Paint the shape in the mask, and leave the mask empty for the next.
 @overflow(wrap)
 fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
@@ -182,7 +187,7 @@ fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
                 let v = std.simd.f32x4.load_slice(cells, at)
                 std.simd.f32x4.store_slice(zero, mut cells, at)
                 if summed {
-                    if at > x { run(mut line[x..least(at, w)], color, cover(sum.abs().min(1.0) * alpha)) }
+                    if at > x && sum != 0.0 { run(mut line[x..least(at, w)], color, fill_cover(sum, full)) }
                     let c = std.simd.f32x4.to_array(v)
                     let c0 = sum + c[0]
                     let c1 = c0 + c[1]
@@ -194,7 +199,7 @@ fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
                 dab4(mut line, at, color, v * full)
             }
         }
-        if summed && x < w { run(mut line[x..w], color, cover(sum.abs().min(1.0) * alpha)) }
+        if summed && x < w && sum != 0.0 { run(mut line[x..w], color, fill_cover(sum, full)) }
     }
 }
 
@@ -206,12 +211,12 @@ fn Surface.shade(mut s: Surface, b: RRect, hid: RRect, blur: f32, at: Place, col
     let (hw, hh) = (b.w * 0.5 * at.k, b.h * 0.5 * at.k)
     if hw <= 0.0 || hh <= 0.0 || alpha <= 0.0 { return }
     let r = (b.r * at.k).min(hw).min(hh)
-    let mid = at.at(pt(b.x + b.w * 0.5, b.y + b.h * 0.5))
+    let mid = at.pixel(pt(b.x + b.w * 0.5, b.y + b.h * 0.5))
     let (c, n) = (at.c / at.k, at.s / at.k)
     let (ow, oh) = (hw + soft * 0.5, hh + soft * 0.5)
     let (y0, y1) = cells(mid.y - ow * n.abs() - oh * c.abs(), mid.y + ow * n.abs() + oh * c.abs(), s.clip.y0, s.clip.y1)
     let inset = (hid.r * at.k * 0.3).max(1.0)
-    let over = at.at(pt(hid.x + hid.w * 0.5, hid.y + hid.h * 0.5))
+    let over = at.pixel(pt(hid.x + hid.w * 0.5, hid.y + hid.h * 0.5))
     let (iw, ih) = (hid.w * 0.5 * at.k - inset, hid.h * 0.5 * at.k - inset)
     let zero = std.simd.f32x4.splat(0.0)
     let one = std.simd.f32x4.splat(1.0)
@@ -233,7 +238,7 @@ fn Surface.shade(mut s: Surface, b: RRect, hid: RRect, blur: f32, at: Place, col
                 x = h1
                 continue
             }
-            let end = if x < h0 { h0 } else { x1 }
+            let end = least(if x < h0 { h0 } else { x1 }, if x < g0 { g0 } else { x1 })
             if x >= g0 && x < g1 {
                 let v = std.f32.clamp(0.5 - (past - r) * (1.0 / soft), 0.0, 1.0)
                 let to = least(end, g1)

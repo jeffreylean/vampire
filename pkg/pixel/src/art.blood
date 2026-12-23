@@ -79,8 +79,8 @@ fn Surface.art(mut s: Surface, a: Art, box: Box, at: Place, alpha: f32, tint: Op
     let (w, h) = (box.w * at.k, box.h * at.k)
     if w <= 0.0 || h <= 0.0 { return }
     let (c, n) = (at.c / at.k, at.s / at.k)
-    let o = at.at(pt(box.x, box.y))
-    let mid = at.at(pt(box.x + box.w * 0.5, box.y + box.h * 0.5))
+    let o = at.pixel(pt(box.x, box.y))
+    let mid = at.pixel(pt(box.x + box.w * 0.5, box.y + box.h * 0.5))
     let around = at.around(box)
     let (y0, y1) = cells(around.y - 0.5, around.y + around.h + 0.5, s.clip.y0, s.clip.y1)
     let l = a.level((w * 0.75).min(h * 0.75 * a.w.to_f32() / a.h.to_f32()))

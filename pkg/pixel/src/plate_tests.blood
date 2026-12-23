@@ -116,7 +116,7 @@ test "drawing in a clip changes nothing outside it, and the same inside as witho
                 part.plate(p, v, mut t, checks())
                 for y in 0..160u64 { for x in 0..200u64 {
                     let inside = x >= 37 && x < 127 && y >= 31 && y < 101
-                    if inside { assert near(red(part, x, y), red(whole, x, y), 2) } else { assert part.px[y * 200 + x] == rgb(GROUND) }
+                    if inside { assert part.px[y * 200 + x] == whole.px[y * 200 + x] } else { assert part.px[y * 200 + x] == rgb(GROUND) }
                 } }
             }
         }
@@ -265,4 +265,31 @@ test "the far edge of a wide picture samples the last columns" {
     let t = Type.new()
     s.plate(plate([.Picture { src: "wide", box, alpha: 1.0 }]), View { cam: pt(32768.0, 0.0), k: 1.0 }, mut t, pics)
     assert red(s, 0, 0) == 255 && red(s, 6, 0) == 0
+}
+
+test "whole pixel pans keep every letter at the same subpixel position" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        let words = plate([.Words { face: 0, size: 16.0, at: pt(20.0, 38.0), text: std.bytes.of_str("The quick brown fox jumps over the lazy dog and runs off the page"), color: 0, alpha: 1.0 }])
+        let pics = Pictures.new()
+        for k in [3.0f32, 2.5, 2.0, 1.5, 1.25, 1.1, 1.0] {
+            let cam = pt(11.0, 11.0)
+            let s = Surface.new(400, 120)
+            s.clear(rgb(GROUND))
+            s.plate(words, View { cam, k }, mut t, pics)
+            for _ in 0..10u64 {
+                cam = pt(cam.x + 7.0 / k, cam.y + 3.0 / k)
+                s.scroll(-7, -3)
+                for band in [Clip { x0: 393, y0: 0, x1: 400, y1: 117 }, Clip { x0: 0, y0: 117, x1: 400, y1: 120 }] {
+                    s.clip = band
+                    s.clear(rgb(GROUND))
+                    s.plate(words, View { cam, k }, mut t, pics)
+                }
+            }
+            let whole = Surface.new(s.w, s.h)
+            whole.clear(rgb(GROUND))
+            whole.plate(words, View { cam, k }, mut t, pics)
+            assert s.px == whole.px
+        }
+    }
 }
