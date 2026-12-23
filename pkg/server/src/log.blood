@@ -20,10 +20,10 @@ fn Log.size(l: Log) -> u64 { if l.n() == 0 { 0 } else { l.ends[l.n() - 1] } }
 
 /// Read a canvas's log. A last line cut short by a crash is dropped from the file. From a line that
 /// is wrong in any other way on, the file is cut too, but first it is kept whole beside the log.
-fn Log.open(dir: str) -> Log needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let path = log_path(dir)
     let text = std.sys.Fs.read(path)?
-    let l = Log { dir: dir.clone(), board: board.Board.new(pixel.Measure.even()), t: 0, ends: [], keys: Map.new() }
+    let l = Log { dir: dir.clone(), board: board.Board.new(measure.clone()), t: 0, ends: [], keys: Map.new() }
     while l.size() < text.len() {
         let from = l.size()
         let end = std.bytes.find_byte(text, from, text.len(), '\n')

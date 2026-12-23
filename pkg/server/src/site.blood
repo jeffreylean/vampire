@@ -2,6 +2,7 @@ namespace vampire
 
 struct Room {
     store: Store
+    press: Press
     /// The live streams that browsers hold, each with which browser it is.
     lives: Vec<(http.ConnId, str)>
 }
@@ -17,6 +18,8 @@ priv const TRASH: u32 = 8
 priv const COPY: u32 = 9
 priv const KEEP: u32 = 10
 priv const ASSET: u32 = 11
+priv const EXPORT: u32 = 12
+priv const GLYPHS: u32 = 13
 
 const OPS_BYTES: u64 = 8 * 1024 * 1024
 const ASSET_BYTES: u64 = 30 * 1024 * 1024
@@ -44,6 +47,8 @@ layer Site(room: std.sync.Shared<std.sync.Mutex<Room>>, port: u16, web: str): ht
         b.add(.Post, "/api/canvases/{name}/copy", COPY)?
         b.add(.Post, "/api/canvases/{name}/assets", KEEP)?
         b.add(.Get, "/api/canvases/{name}/assets/{src}", ASSET)?
+        b.add(.Get, "/api/canvases/{name}/export", EXPORT)?
+        b.add(.Post, "/api/glyphs", GLYPHS)?
     }
 
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
@@ -140,6 +145,15 @@ priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http
             ASSET => {
                 let (bytes, kind) = r.store.asset(name, req.param(1) ?? "")?
                 reply(200, move bytes, kind, "public, max-age=31536000, immutable")
+            }
+            EXPORT => {
+                let i = r.store.at(name)?
+                let (bytes, kind) = r.press.print(r.store, name, r.store.open[i].board, req.query())?
+                reply(200, move bytes, kind, "no-store")
+            }
+            GLYPHS => {
+                r.press.keep(req.query(), req.body_bytes())?
+                json(200, b"{}")
             }
             _ => {
                 let path = std.text.from_utf8_lossy(req.path())

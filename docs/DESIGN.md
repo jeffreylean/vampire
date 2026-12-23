@@ -184,8 +184,8 @@ The server listens on loopback only, port 1897. It refuses a request whose `Host
 | `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n", "t"}`, the last entry the canvas has; then an `entry` event for each entry; `gone` when it goes to the trash |
 | `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP |
 | `GET /api/canvases/:name/assets/:src` | the file |
-| `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture |
-| `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures |
+| `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture; `ids` bring their groups and what lies in their frames |
+| `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | `{}`; keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures. The first for each `c` and `face` stays |
 
 A page opens `live` first, then reads the canvas, then applies events with a higher `n`. When an event's
 `n` isn't the next one, or `at` is ahead of the page, it asks for `log?after=`.
@@ -198,6 +198,7 @@ An error is `{"error"}` with the status to match. Ops have at most 8 MB, picture
 comes from its title when it is made and never changes; the title does, by a `title` op.
 
 **On disk:** `~/Library/Application Support/Vampire/canvases/<name>/` holds `log.jsonl` and `assets/`.
+Glyphs from pages are in `glyphs/` beside `canvases/`.
 `$VAMPIRE_DATA` or `--data` puts it elsewhere. An entry is on disk before it is answered or sent on. A
 torn last line, from a crash in the middle of a write, is dropped on opening. From a line that is wrong
 in any other way on, the log is cut, and the whole of it is kept beside as `log.bad.jsonl`.

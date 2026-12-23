@@ -57,7 +57,9 @@ priv fn run(o: Options) needs { std.sys.Host, std.tasks.Tasks } fails { Stop } {
 }
 
 priv fn serve(port: u16, data: str, web: str) needs { std.sys.Host, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
-    let room = std.sync.Shared.new_mutex(Room { store: Store.new(data)?, lives: [] })
+    let press = Press.open("$data/glyphs", web)?
+    let store = Store.new(data, press.type.measure.clone())?
+    let room = std.sync.Shared.new_mutex(Room { store: move store, press: move press, lives: [] })
     defer std.sync.Shared.release_mutex(move room)
     provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: WAITING_MAX }) } {
         let config = http.ServerConfig { port, config: http.Config { max_body: BODY_MAX } }
