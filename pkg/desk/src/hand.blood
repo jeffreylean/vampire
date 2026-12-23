@@ -657,7 +657,7 @@ priv fn Desk.rub(d: Desk, mut ids: Set<str>, from: pixel.Pt, to: pixel.Pt) {
         for s in d.shown.order {
             let it = d.shown.slots[s].item
             if it.lock || ids.contains(it.id) || !d.shown.touches(s, q, slack) { continue }
-            for x in d.unit(it.id) { ids.insert(x.clone()) }
+            for x in d.unit(it.id) { if !d.locked(x) { ids.insert(x.clone()) } }
         }
     }
 }

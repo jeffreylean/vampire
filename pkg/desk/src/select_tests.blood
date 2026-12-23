@@ -240,3 +240,22 @@ test "a move along one axis leaves the other to whoever changes it meanwhile" {
     h.d.taken(e.key, 2, 2)
     assert h.box("a").x == 40.0 && h.box("a").y == 50.0
 }
+
+test "a turned frame takes what is in it when it goes, not what is only in its upright bounds" {
+    for group in ["", ",\"group\":\"q\""] {
+        let h = sit("{\"id\":\"f\",\"kind\":\"frame\",\"w\":300,\"h\":300,\"turn\":0.7854,\"z\":-1$group},{\"id\":\"in\",\"x\":120,\"y\":120,\"w\":60,\"h\":60},{\"id\":\"corner\",\"x\":-50,\"y\":-50,\"w\":30,\"h\":30},{\"id\":\"mate\",\"x\":600,\"w\":50,\"h\":50$group}", 1.0)?
+        h.d.pick(h.d.unit("f"))
+        assert h.key("Delete", NONE)
+        assert h.d.shown.find("f") is .None && h.d.shown.find("in") is .None && h.d.shown.find("corner") is .Some(_)
+    }
+}
+
+test "what is locked stays when its frame is deleted or its group is rubbed out" {
+    let h = sit("{\"id\":\"f\",\"kind\":\"frame\",\"w\":300,\"h\":300,\"z\":-1},{\"id\":\"in\",\"x\":20,\"y\":20,\"w\":60,\"h\":60},{\"id\":\"held\",\"x\":120,\"y\":120,\"w\":60,\"h\":60,\"lock\":true},{\"id\":\"m\",\"x\":600,\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"q\"},{\"id\":\"n\",\"x\":700,\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"q\"},{\"id\":\"fast\",\"x\":800,\"w\":50,\"h\":50,\"group\":\"q\",\"lock\":true}", 1.0)?
+    h.d.pick(["f"])
+    assert h.key("Delete", NONE)
+    assert h.d.shown.find("f") is .None && h.d.shown.find("in") is .None && h.d.shown.find("held") is .Some(_)
+    let _ = h.key("e", NONE)
+    h.drag(580.0, 25.0, 620.0, 25.0, NONE)
+    assert h.d.shown.find("m") is .None && h.d.shown.find("n") is .None && h.d.shown.find("fast") is .Some(_)
+}
