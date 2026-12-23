@@ -1,0 +1,128 @@
+namespace vampire
+
+fn put_a() -> Ask { .Add { name: "shelf", key: "a" } }
+
+fn del_b() -> Ask { .Add { name: "shelf", key: "b" } }
+
+fn copying() -> Vec<Ask> { [.Make, .Keep { name: "c" }, .Double { name: "c" }] }
+
+/// With all that can go wrong beside a power cut. `settles` is what the server lacks for that; see the known bugs.
+fn Plan.rough(p: Plan) -> Plan { Plan { kills: true, fails: true, settles: true, ..p.clone() } }
+
+/// Go through everything that can happen, however often the power is cut.
+fn Plan.explored(p: Plan, name: str) -> verify.Proof<Act> {
+    let all = verify.spec<Plan, World, Act>(p.clone()).try_explore(.{ name: name.clone(), max_states: .Some(10_000) })
+    move all.verdict
+}
+
+fn Plan.prove(p: Plan, name: str) needs { std.test.Asserts } { p.explored(name).assert_proved() }
+
+test "whenever the power is cut, all entries that were answered are there after a start, and one sent again is there once" {
+    Plan { asks: [put_a(), del_b()], canvases: 1 }.prove("log")
+}
+
+test "so they are when the program is killed or a write fails, if what it then finds goes to disk first" {
+    Plan { asks: [put_a(), del_b()], canvases: 1 }.rough().prove("rough log")
+}
+
+test "a canvas is made, copied with its pictures and thrown away whole or not at all" {
+    for p in [Plan { asks: [.Make, .Trash { name: "c" }], canvases: 2 }, Plan { asks: copying(), canvases: 2 }, Plan { asks: [.Trash { name: "shelf" }], canvases: 2 }] {
+        p.prove("canvases")
+        p.rough().prove("rough canvases")
+    }
+}
+
+test "the list says what is in the logs, whatever became of its summaries" {
+    let p = Plan { asks: [.Make, .Add { name: "c", key: "b" }, .List], canvases: 1 }
+    p.prove("list")
+    p.rough().prove("rough list")
+}
+
+test "a long mix of all requests and mishaps loses nothing" (seed: u64) {
+    let asks: Vec<Ask> = [put_a(), del_b(), .Trash { name: "shelf" }, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List]
+    asks.append_move(copying())
+    let p = Plan { asks, canvases: 3 }
+    for q in [p.clone(), p.rough()] { verify.spec<Plan, World, Act>(q.clone()).try_campaign(.{ name: "mix", seed: seed * 1000, trials: 4, max_steps: 80 }).assert_ok() }
+}
+
+test "a server that forgets to sync, or to cut a log before it writes, is caught" {
+    let cases: Vec<(str, Flaw, Vec<Ask>, str)> = [
+        ("no sync of a line", .SyncsNoLine, [del_b()], "answered")
+        ("no sync of a new file", .SyncsNoNewFile, [del_b()], "whole")
+        ("no sync of a folder", .SyncsNoFolder, [del_b()], "answered")
+        ("no cut before a write", .CutsNoFile, [put_a(), del_b()], "memory")
+    ]
+    verify.assert_all_break([verify.breaks(c.0, Plan { asks: c.2.clone(), canvases: 1, flaw: c.1 }.explored(c.0), op: .Some(c.3.clone())) for c in cases])
+}
+
+test "every way that the simulated power cut can go is among those tried" {
+    let p = Plan { asks: [], canvases: 2, copies_share_bytes: false }
+    let ready = p.after([.Do { ask: .Start }, .Do { ask: .Make }, .Do { ask: .Make }, .Do { ask: .Keep { name: "c" } }])
+    let double: Ask = .Double { name: "c" }
+    for ask in [double, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List] {
+        for at in 0..=p.serve(ready.disk, ask, .None).0.changes.len() {
+            let disk = p.next(ready, .Stop { ask: ask.clone(), at }).disk.clone()
+            let tried = [image(after_power_cut(disk, c).0) for c in power_cuts(disk)]
+            for seed in 0..50 {
+                let left = disk.clone()
+                std.sim.sim_fs_crash(mut left, seed)
+                assert tried.contains(image(left))
+            }
+        }
+    }
+}
+
+/// What is left when the disk keeps nothing that wasn't synced.
+fn bare_cut() -> Act { .CutPower { choices: [] } }
+
+/// The laws that are broken after these steps, by name.
+fn Plan.broken_by(p: Plan, acts: Vec<Act>) -> Vec<str> { [l.0.clone() for l in p.laws_broken(p.after(acts))] }
+
+// The tests below pass while a bug is there and fail once it is mended. Then the bug's `Plan` belongs in the
+// proofs above, and its test can go.
+
+test "known bug: an entry is lost when it was answered after the program was killed and started again, and the power is cut" {
+    let p = Plan { asks: [], canvases: 1, kills: true }
+    let before_line_is_synced: Vec<Act> = [.Do { ask: .Start }, .Stop { ask: del_b(), at: 2 }]
+    let before_folder_of_shelf_is_synced: Vec<Act> = [.Stop { ask: .Start, at: 12 }]
+    for killed in [before_line_is_synced, before_folder_of_shelf_is_synced] {
+        let acts = killed.clone()
+        acts.append_move([.Do { ask: .Start }, .Do { ask: del_b() }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }])
+        assert p.broken_by(acts) == ["answered"]
+        assert p.rough().broken_by(acts) == []
+    }
+}
+
+test "known bug: an entry is lost when its sync failed, it was sent again and answered, and the power is cut" {
+    let p = Plan { asks: [], canvases: 1 }
+    let sync_fails: Act = .Fail { ask: del_b(), at: 2, kept: 0 }
+    let sent_again: Vec<Act> = [.Do { ask: .Start }, sync_fails, .Do { ask: del_b() }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }]
+    assert p.broken_by(sent_again) == ["answered"]
+    assert p.rough().broken_by(sent_again) == []
+}
+
+test "known bug: a copy that was answered loses its pictures in a power cut, where the system copies their bytes" {
+    let copied: Vec<Act> = [.Do { ask: .Start }, .Do { ask: .Make }, .Do { ask: .Keep { name: "c" } }, .Do { ask: .Double { name: "c" } }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }]
+    assert Plan { asks: [], canvases: 2, copies_share_bytes: false }.broken_by(copied) == ["pictures"]
+    assert Plan { asks: [], canvases: 2 }.broken_by(copied) == []
+}
+
+test "known bug: a power cut that leaves zeros where a line was to be leads to a log.bad, though nothing is lost" {
+    let p = Plan { asks: [], canvases: 1 }
+    let cut = p.after([.Do { ask: .Start }, .Stop { ask: del_b(), at: 2 }])
+    let bad: u64 = 0
+    for choices in power_cuts(cut.disk) {
+        let left = p.next(p.next(cut, .CutPower { choices: choices.clone() }), .Do { ask: .Start })
+        let after = p.next(left, .Do { ask: del_b() })
+        assert p.laws_broken(after) == []
+        if after.disk.live.files.contains("/canvases/shelf/log.bad.jsonl") { bad += 1 }
+    }
+    assert bad > 0
+}
+
+test "known bug: when the disk is full while the shelf is thrown away, there is no shelf until the next start" {
+    let p = Plan { asks: [], canvases: 1 }
+    let no_new_shelf = p.after([.Do { ask: .Start }, .Fail { ask: .Trash { name: "shelf" }, at: 4, kept: 0 }])
+    assert !no_new_shelf.disk.live.files.contains("/canvases/shelf/log.jsonl")
+    assert p.laws_broken(p.next(no_new_shelf, .Do { ask: .Start })) == []
+}

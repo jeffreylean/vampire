@@ -1,0 +1,275 @@
+namespace vampire
+
+/// What the server can be made to forget, to see that the proofs notice.
+@derive(Copy)
+enum Flaw { None, SyncsNoLine, SyncsNoNewFile, SyncsNoFolder, CutsNoFile }
+
+/// The change to the disk, counted from 0, in front of which the program stops, or which fails with `kept` of
+/// its bytes written.
+@derive(Copy)
+struct Halt { at: u64, dies: bool, kept: u64 = 0 }
+
+/// A simulated disk, and what happens to the program that uses it.
+struct Rig {
+    fs: std.sim.SimFs
+    flaw: Flaw = .None
+    copies_share_bytes: bool = true
+    halt: Option<Halt> = .None
+    /// How many bytes each change so far was to write.
+    changes: Vec<u64> = []
+    down: bool = false
+    /// The change that the halt kept from being made.
+    doing: Option<std.sim.SimOp> = .None
+}
+
+fn new_disk() -> std.sim.SimFs { std.sim.sim_fs(std.sim.SimFsFaults { eio_at: 0, space: 0 }) }
+
+fn Rig.run(mut r: Rig, op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.IoError } {
+    match op {
+        .Write { path, bytes } => r.duplicate(path, bytes)?
+        .MakeDirAll { path } => {
+            for at in 1..=path.len() {
+                if at < path.len() && path.byte(at) != '/' || r.fs.live.dirs.contains(path[..at]) { continue }
+                let _ = r.change(.CreateDir { path: path[..at].clone() })?
+            }
+            .Done
+        }
+        .RemoveTree { path } => {
+            let all: Vec<str> = [k.clone() for k in r.fs.live.files.keys_view() if std.sim.mem_tree_under(k, path)]
+            for d in r.fs.live.dirs.items_view() { if std.sim.mem_tree_under(d, path) { all.push(d.clone()) } }
+            all.sort_by { (a: str, b: str) -> Ordering => b.cmp(a) }
+            for k in all { let _ = r.change(.Remove { path: k.clone() })? }
+            .Done
+        }
+        .Stat { path } => r.dated(std.sim.sim_fs_run(mut r.fs, op)?, path)
+        .StatFd { fd } => r.dated(std.sim.sim_fs_run(mut r.fs, op)?, r.path_of(fd))
+        .WriteAt { .. } | .WriteFd { .. } | .Truncate { .. } | .Sync { .. } | .Rename { .. } | .Remove { .. } | .CreateDir { .. } => r.change(op)?
+        .Open { how, .. } if how is .CreateNew => r.change(op)?
+        .Open { how, .. } if how is .Read | .ReadWrite => std.sim.sim_fs_run(mut r.fs, op)?
+        .Close { .. } | .Read { .. } | .ReadAt { .. } | .List { .. } | .Exists { .. } | .Resolve { .. } => std.sim.sim_fs_run(mut r.fs, op)?
+        _ => fail std.sys.IoError { kind: .Invalid, path: "a call that this disk doesn't know" }
+    }
+}
+
+/// As the system copies a file: under another name first, and not synced. A copy that shares its bytes with
+/// a file already on disk has them there too.
+fn Rig.duplicate(mut r: Rig, path: str, bytes: Vec<u8>) -> std.sim.SimOut fails { std.sys.IoError } {
+    let aside = "$path.blood-tmp-copy"
+    let .Fd { raw: fd } = r.change(.Open { path: aside.clone(), how: .CreateNew })? else { fail std.sys.IoError { kind: .Invalid, path: aside } }
+    let _ = r.change(.WriteFd { fd, bytes: bytes.clone() })?
+    if r.copies_share_bytes { let _ = std.sim.sim_fs_run(mut r.fs, .Sync { fd })? }
+    let _ = std.sim.sim_fs_run(mut r.fs, .Close { fd })?
+    r.change(.Rename { from: aside, to: path.clone() })?
+}
+
+fn Rig.change(mut r: Rig, op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.IoError } {
+    if r.down { fail std.sys.IoError { kind: .Other { code: std.os.EIO }, path: "" } }
+    r.changes.push(bytes_of(op))
+    if r.halt is .Some(h) && h.at == r.changes.len() - 1 {
+        if h.kept > 0 { let _ = std.sim.sim_fs_run(mut r.fs, first_of(op, h.kept))? }
+        r.down = h.dies
+        r.doing = .Some(op.clone())
+        fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: "" }
+    }
+    let skips = match op {
+        .Truncate { .. } => r.flaw is .CutsNoFile
+        .Sync { fd } if r.is_folder(fd) => r.flaw is .SyncsNoFolder
+        .Sync { fd } => if is_scrap(r.path_of(fd)) { r.flaw is .SyncsNoNewFile } else { r.flaw is .SyncsNoLine }
+        _ => false
+    }
+    if skips { .Done } else { std.sim.sim_fs_run(mut r.fs, op)? }
+}
+
+fn Rig.is_folder(r: Rig, fd: i32) -> bool { r.fs.fds[(fd - 3).to_u64()] is .Some(d) && d.dir }
+
+fn Rig.path_of(r: Rig, fd: i32) -> str { if r.fs.fds[(fd - 3).to_u64()] is .Some(d) { d.path.clone() } else { "" } }
+
+/// A file that holds something else was written at another time.
+fn Rig.dated(r: Rig, was: std.sim.SimOut, path: str) -> std.sim.SimOut {
+    let .Meta { stat } = was else { return was.clone() }
+    if r.fs.live.files.get_view(path) is .Some(bytes) { stat.modified = std.time.Timestamp { ns: (bytes.hash() >> 2).to_i64() } }
+    .Meta { stat }
+}
+
+layer RigDisk(cell: std.sync.Shared<std.sync.Mutex<Rig>>): std.sim.Disk {
+    fn run(op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.IoError } { std.sync.Shared.with_mutex(cell) { mut r => r.run(op)? } }
+    fn crash(_seed: u64) {}
+    fn crash_from(mut _t: std.Tape) {}
+    fn faults(_f: std.sim.SimFsFaults) {}
+    fn faults_from(mut _t: std.Tape, _max_eio_op: u64, _max_space: u64) {}
+}
+
+fn rig_in(move cell: std.sync.Shared<std.sync.Mutex<Rig>>) -> Rig {
+    let rig = std.sync.Shared.with_mutex(cell) { mut r => std.mem.replace(mut r, Rig { fs: new_disk() }) }
+    std.sync.Shared.release_mutex(move cell)
+    move rig
+}
+
+/// What the server never reads again: a canvas that was being made, a file that was being written beside its
+/// place, and a log that was put aside.
+fn is_scrap(path: str) -> bool { path.starts_with("/$HALF_MADE/") || path.contains(".blood-tmp-") || path.contains("/log.bad") }
+
+/// A summary cut short is as good as none.
+fn is_spoilt(path: str, bytes: Vec<u8>) -> bool { path.ends_with("/about.json") && (bytes.len() == 0 || bytes[bytes.len() - 1] != '}') }
+
+/// What a tier of the disk holds, in an order that doesn't depend on how it came there.
+fn tier_of(tree: std.sim.MemTree, ino: Map<str, u64>, mut ids: Vec<u64>, mut out: std.bytes.Bytes) {
+    let names: Vec<str> = []
+    for k in tree.files.keys_view() { if !is_scrap(k) && tree.files.get_view(k) is .Some(bytes) && !is_spoilt(k, bytes) { names.push(k.clone()) } }
+    for d in tree.dirs.items_view() { if !is_scrap(d) { names.push(d.clone()) } }
+    names.sort()
+    for k in names {
+        out.push_str(k)
+        out.push_byte(0)
+        if tree.files.get_view(k) is .Some(bytes) {
+            out.push_u64(rank(mut ids, ino.lookup(k) ?? 0))
+            out.push_byte(0)
+            out.push_bytes(bytes.view_of())
+        }
+        out.push_byte('\n')
+    }
+}
+
+fn rank(mut ids: Vec<u64>, id: u64) -> u64 {
+    if ids.find_index({ x => x == id }) is .Some(i) { return i }
+    ids.push(id)
+    ids.len() - 1
+}
+
+/// The disk as text, the same for two disks that neither the server nor a power cut can tell apart. The last
+/// byte is 1 when a power cut changes nothing.
+fn image(fs: std.sim.SimFs) -> Vec<u8> {
+    let ids: Vec<u64> = []
+    let live = std.bytes.Bytes.new()
+    tier_of(fs.live, fs.ino, mut ids, mut live)
+    let disk = std.bytes.Bytes.new()
+    tier_of(fs.disk, fs.disk_ino, mut ids, mut disk)
+    let more = std.bytes.Bytes.new()
+    for k in fs.live.files.keys_view() {
+        if is_scrap(k) { continue }
+        let id = fs.ino.lookup(k) ?? 0
+        let flushed = fs.synced.lookup(id) ?? []
+        if fs.live.files.get_view(k) is .Some(bytes) && bytes != flushed {
+            more.push_str(k)
+            more.push_byte(1)
+            more.push_bytes(flushed)
+        }
+    }
+    for r in fs.pending {
+        for k in fs.ino.keys_view() {
+            if !is_scrap(k) && (fs.ino.lookup(k) ?? 0) == r.id {
+                more.push_str(r.from)
+                more.push_byte(2)
+                more.push_str(k)
+            }
+        }
+    }
+    for o in fs.same_parent_origins {
+        if !is_scrap(o.cur) {
+            more.push_str(o.from)
+            more.push_byte(3)
+            more.push_str(o.cur)
+        }
+    }
+    let settled = live.view_of().eq(disk.view_of()) && more.len() == 0
+    if !settled {
+        live.push_byte(4)
+        live.push_bytes(disk)
+        live.push_byte(5)
+        live.push_bytes(more)
+    }
+    live.push_byte(if settled { 1 } else { 0 })
+    live.into_vec()
+}
+
+fn is_settled(image: Vec<u8>) -> bool { image[image.len() - 1] == 1 }
+
+/// The disk after a power cut that goes by these choices, and by 0 for each that is missing.
+fn after_power_cut(fs: std.sim.SimFs, choices: Vec<u64>) -> (std.sim.SimFs, std.Tape) {
+    let left = fs.clone()
+    let t = std.Tape.replaying_strict(choices)
+    std.sim.sim_fs_crash_from(mut left, mut t)
+    (move left, move t)
+}
+
+/// Every choice that the simulated power cut can make, but for those that leave a disk which another leaves too.
+/// It first chooses for each folder whether its new names are there, then for each file what is in it.
+fn power_cuts(fs: std.sim.SimFs) -> Vec<Vec<u64>> {
+    let folders = fs.live.dirs.len()
+    let none = Vec.filled(folders, 0u64)
+    let (plain, files_plain) = after_power_cut(fs, none)
+    let landings: Vec<Vec<u64>> = [none.clone()]
+    for i in 0..folders {
+        let one = none.clone()
+        one[i] = 1
+        let (left, files) = after_power_cut(fs, one)
+        if files.at == files_plain.at && image(left) == image(plain) { continue }
+        for k in 0..landings.len() {
+            let more = landings[k].clone()
+            more[i] = 1
+            landings.push(move more)
+        }
+    }
+    let seen: Set<Vec<u8>> = Set.new()
+    let out: Vec<Vec<u64>> = []
+    for landing in landings {
+        let files = after_power_cut(fs, landing).1.at - folders
+        let cuts: Vec<Vec<u64>> = [landing.clone()]
+        for i in 0..files {
+            let ends = file_cuts(fs, joined(landing, Vec.filled(i, 0u64)), files - i - 1)
+            let longer: Vec<Vec<u64>> = []
+            for c in cuts { for e in ends { longer.push(joined(c, e)) } }
+            cuts = move longer
+        }
+        for c in cuts { if seen.insert(image(after_power_cut(fs, c).0)) { out.push(c.clone()) } }
+    }
+    move out
+}
+
+/// The choices for the file that comes after these, when `later` files come after it, but for those that leave
+/// in it what another leaves too.
+fn file_cuts(fs: std.sim.SimFs, before: Vec<u64>, later: u64) -> Vec<Vec<u64>> {
+    let seen: Set<Vec<u8>> = Set.new()
+    let out: Vec<Vec<u64>> = []
+    let todo: Vec<Vec<u64>> = [[]]
+    while todo.len() > 0 {
+        let own = todo.pop() ?? []
+        let choices = joined(before, own)
+        let (left, t) = after_power_cut(fs, joined(choices, [std.u64.MAX]))
+        if t.bad is .Some(more) && more.at == choices.len() && t.at > choices.len() + later {
+            for i in 0..more.width { todo.push(joined(own, [more.width - 1 - i])) }
+        } else if seen.insert(image(left)) { out.push(move own) }
+    }
+    move out
+}
+
+fn joined(a: Vec<u64>, b: Vec<u64>) -> Vec<u64> {
+    let out = a.clone()
+    out.append_move(b.clone())
+    move out
+}
+
+/// As if the system had written out all that it still held.
+fn write_out(mut fs: std.sim.SimFs) {
+    if is_settled(image(fs)) { return }
+    let all = fs.live.files.keys()
+    all.append_move(fs.live.dirs.items())
+    for path in all {
+        try {
+            if std.sim.sim_fs_run(mut fs, .Open { path: path.clone(), how: .Read })? is .Fd { raw: fd } {
+                let _ = std.sim.sim_fs_run(mut fs, .Sync { fd })?
+                let _ = std.sim.sim_fs_run(mut fs, .Close { fd })?
+            }
+        } catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+fn bytes_of(op: std.sim.SimOp) -> u64 { match op { .WriteAt { bytes, .. } | .WriteFd { bytes, .. } => bytes.len(), _ => 0 } }
+
+fn first_of(op: std.sim.SimOp, n: u64) -> std.sim.SimOp {
+    match op {
+        .WriteAt { fd, at, bytes } => .WriteAt { fd, at, bytes: bytes[..n].to_vec() }
+        .WriteFd { fd, bytes } => .WriteFd { fd, bytes: bytes[..n].to_vec() }
+        _ => op.clone()
+    }
+}
