@@ -70,7 +70,6 @@ fn Hand.round(mut h: Hand, b: pixel.Box, width: f32) -> Vec<Vec<Dab>> {
     move out
 }
 
-/// The same line gone along again by hand.
 fn Hand.along(mut h: Hand, line: Vec<Dab>, width: f32) -> Vec<Dab> {
     let w = h.waver()
     let (from, to) = (h.off(0.7 * h.much), h.off(0.7 * h.much))
@@ -82,7 +81,7 @@ fn Hand.along(mut h: Hand, line: Vec<Dab>, width: f32) -> Vec<Dab> {
         if i > 0 { d += board.far(board.from_to(line[i - 1].at, line[i].at)) }
         let side = board.aside(board.unit(board.from_to(line[if i > 0 { i - 1 } else { 0 }].at, line[pixel.least(i + 1, line.len() - 1)].at)))
         let t = d / len.max(0.01)
-        out.push(Dab { at: board.plus(line[i].at, side, from + (to - from) * t + w.at(d) * 0.9 * h.much), r: pressed(width, d, len, w) })
+        out.push(Dab { at: board.plus(line[i].at, side, from + (to - from) * t + w.at(d * 0.4) * 1.4 * h.much), r: pressed(width, d, len, w) })
     }
     move out
 }
