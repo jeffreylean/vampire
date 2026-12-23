@@ -68,9 +68,9 @@ test "a canvas comes back" {
     let b = Board.new(pixel.Measure.even())
     let _ = b.apply(Entry.read(r#"{"ops":[{"op":"title","to":"T"},{"op":"put","item":{"id":"b","text":"x"}},{"op":"put","item":{"id":"a","kind":"arrow","from":"b"}}]}"#)?.ops)
     let out = std.bytes.Bytes.new()
-    b.write("t-1", 7, mut out)
+    b.write("t-1", 7, 1766500000123, mut out)
     let c = Canvas.read(out)?
-    assert c.n == 7 && c.name == "t-1"
+    assert c.n == 7 && c.t == 1766500000123 && c.name == "t-1"
     assert Board.of(move c, pixel.Measure.even()) == b
 }
 

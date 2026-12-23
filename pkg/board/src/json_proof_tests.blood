@@ -21,7 +21,7 @@ fn with(b: Board, e: Entry) -> Board {
 
 fn opened_again(b: Board) -> Option<Board> {
     let out = std.bytes.Bytes.new()
-    b.write("c", 1, mut out)
+    b.write("c", 1, 1, mut out)
     try { .Some(Board.of(Canvas.read(out)?, b.measure.clone())) } catch { Bad { why: _ } => .None }
 }
 

@@ -26,7 +26,7 @@ pub fn bench_replay_10k(mut b: std.perf.Bencher) -> u64 {
 
 pub fn bench_read_10k(mut b: std.perf.Bencher) -> u64 {
     let out = std.bytes.Bytes.new()
-    replay(long_log(10_000), 1_000_000, pixel.Measure.even()).write("c", 1, mut out)
+    replay(long_log(10_000), 1_000_000, pixel.Measure.even()).write("c", 1, 1, mut out)
     let sum: u64 = 0
     while b.step() { sum += (Canvas.read(out) ?? Canvas { name: "", title: "", n: 0, items: [] }).items.len() }
     sum

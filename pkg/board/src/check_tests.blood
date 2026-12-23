@@ -24,7 +24,7 @@ fn read_again(e: Entry) -> str {
 
 fn comes_back(b: Board) -> bool {
     let out = std.bytes.Bytes.new()
-    b.write("c", 1, mut out)
+    b.write("c", 1, 1, mut out)
     try { Board.of(Canvas.read(out)?, pixel.Measure.even()) == b } catch { Bad { why: _ } => false }
 }
 
