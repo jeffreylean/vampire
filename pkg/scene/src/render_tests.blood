@@ -1,0 +1,59 @@
+namespace scene
+
+priv fn face(y: f32, color: u32) -> Mesh {
+    let vertices: Vec<Vertex> = []
+    for p in [math.Vec3.new(-0.9, y, -0.8), math.Vec3.new(0.9, y, -0.8), math.Vec3.new(0.0, y, 0.8)] {
+        vertices.push(Vertex { position: p, normal: math.Vec3.NEG_Y, color })
+    }
+    Mesh { vertices: move vertices, triangles: [(0, 1, 2)] }
+}
+
+test "the nearer face wins in either order" {
+    let camera = Camera { yaw: 0.0, pitch: 0.0 }
+    let lights = Lights { ambient: 1.0, sky: 0.0, diffuse: 0.0, gloss: 0.0, rim: 0.0 }
+    let first = render([face(-0.4, 0xff0000), face(0.4, 0x00ff00)], camera, lights, 65, 55)
+    let last = render([face(0.4, 0x00ff00), face(-0.4, 0xff0000)], camera, lights, 65, 55)
+    assert first.px[27 * 65 + 32] == pixel.rgb(0xff0000)
+    assert first.px == last.px
+}
+
+test "a transparent background and smooth edges keep the face's colour" {
+    let pic = render([face(0.0, 0xff0000)], Camera { yaw: 0.0, pitch: 0.0 }, Lights {}, 65, 55)
+    assert pic.px[0] == 0
+    let edge: u64 = 0
+    for color in pic.px {
+        if color >> 24 > 0 && color >> 24 < 255 {
+            assert (color & 0xffffff) == (pic.px[27 * 65 + 32] & 0xffffff)
+            edge += 1
+        }
+    }
+    assert edge > 20
+}
+
+test "a full turn restores the picture" {
+    let meshes = [face(0.0, 0x7554c9)]
+    let a = render(meshes, Camera {}, Lights {}, 64, 64)
+    let b = render(meshes, Camera { yaw: 0.7 + std.f32.TAU }, Lights {}, 64, 64)
+    assert a.px == b.px
+}
+
+test "empty and degenerate meshes leave the picture clear" {
+    let flat = face(0.0, 0x7554c9)
+    flat.triangles = [(0, 0, 1), (0, 1, 3)]
+    let pic = render([Mesh { vertices: [], triangles: [] }, move flat], Camera {}, Lights {}, 17, 19)
+    assert pic.px.len() == 17 * 19
+    for c in pic.px { assert c == 0 }
+}
+
+test "the camera follows its target and z points up" {
+    let m = face(0.0, 0xff0000)
+    m.vertices[2].color = 0x0000ff
+    let offset = math.Vec3.new(12.0, 0.0, -8.0)
+    for v in mut m.vertices { v.position = v.position.add(offset) }
+    let camera = Camera { yaw: 0.0, pitch: 0.0, target: offset }
+    let pic = render([move m], camera, Lights {}, 65, 55)
+    let top = pic.px[17 * 65 + 32]
+    let bottom = pic.px[37 * 65 + 32]
+    assert ((top >> 16) & 255) > (top & 255)
+    assert ((bottom >> 16) & 255) < (bottom & 255)
+}
