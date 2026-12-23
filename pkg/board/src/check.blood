@@ -6,6 +6,8 @@ namespace board
 pub struct Bad { why: str }
 
 pub const OPS_MAX: u64 = 5000
+/// The most a request may measure as JSON; the server reads no more than this.
+pub const ENTRY_BYTES: u64 = 8 * 1024 * 1024
 pub const TITLE_MAX: u64 = 200
 const NAME_MAX: u64 = 64
 
@@ -51,7 +53,7 @@ fn Entry.keeps_rules(e: Entry) fails { Bad } {
     for i in 0..e.ops.len() { try { e.ops[i].keeps_rules()? } catch { Bad { why } => fail Bad { why: "op ${i + 1}: $why" } } }
 }
 
-priv fn Op.keeps_rules(o: Op) fails { Bad } {
+fn Op.keeps_rules(o: Op) fails { Bad } {
     match o {
         .Put { item, top: _ } => item.keeps_rules(item.kind.fields())?
         .Set { to } => to.item.keeps_rules(to.has)?

@@ -9,6 +9,13 @@ fn why_not(e: Entry, on: Board) -> str {
     } catch { Bad { why } => move why }
 }
 
+fn Dice.allowed(mut d: Dice, on: Board, most: u64) -> Vec<Op> {
+    loop {
+        let o = d.ops(most)
+        if why_not(asked(o), on).is_empty() { return o }
+    }
+}
+
 fn read_again(e: Entry) -> str {
     let out = std.bytes.Bytes.new()
     e.write(mut out)
@@ -82,11 +89,8 @@ test "an entry made here is refused for the same reasons as one that is read" {
 test "what the check lets through can be read back, and so can the canvas it leaves and the undo of it" (seed: u64) {
     let d = Dice { at: seed * 6007 + 11 }
     let b = blank()
-    let through: u64 = 0
     for _ in 0..60u64 {
-        let e = asked(d.ops(4))
-        if !why_not(e, b).is_empty() { continue }
-        through += 1
+        let e = asked(d.allowed(b, 4))
         assert read_again(e) == "taken"
         let deed = b.perform(e.ops)
         assert comes_back(b)
@@ -97,5 +101,17 @@ test "what the check lets through can be read back, and so can the canvas it lea
             assert comes_back(b)
         }
     }
-    assert through > 30
+}
+
+test "a deed that was written down can still be undone, and only as far as nobody changed it since" (seed: u64) {
+    let d = Dice { at: seed * 7001 + 3 }
+    let b = blank()
+    let _ = b.apply(d.allowed(b, 9))
+    for _ in 0..60u64 {
+        let deed = b.perform(d.allowed(b, 4))
+        let out = std.bytes.Bytes.new()
+        deed.write(mut out)
+        let _ = b.apply(d.allowed(b, 2))
+        assert b.inverse(Deed.read(out)?) == b.inverse(deed)
+    }
 }

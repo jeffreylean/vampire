@@ -160,6 +160,71 @@ pub fn Entry.write(e: Entry, mut out: std.bytes.Bytes) {
     out.push_str("]}")
 }
 
+/// What some ops did, so that they can still be undone after the program has started again.
+pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
+    let d = parse(text)?
+    let n = d.root()
+    only(n, "a deed", ["title", "was"])?
+    let title = ["", ""]
+    if n.get("title") is .Some(t) { for i in 0..2u64 { if t.at(i) is .Some(v) { title[i] = v.as_str() ?? "" } } }
+    let (changed, was): (Vec<str>, Vec<Was>) = ([], [])
+    if n.get("was") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(w) {
+            only(w, "an item of a deed", ["before", "then"])?
+            let before: Option<Item> = if w.get("before") is .Some(v) { .Some(read_item(v)?.item) } else { .None }
+            let .Some(v) = w.get("then") else { fail Bad { why: "\"then\" is missing" } }
+            let then = read_op(v)?
+            then.keeps_rules()?
+            let (id, after): (str, Option<Item>) = match then {
+                .Put { item, top: _ } => (item.id.clone(), .Some(item.clone()))
+                .Set { to } => {
+                    let i = before.clone() ?? fail Bad { why: "\"before\" is missing" }
+                    let _ = i.patch(to)
+                    (i.id.clone(), .Some(i))
+                }
+                .Del { id } => (id.clone(), .None)
+                .Title { to: _ } => fail Bad { why: "\"then\" is a title" }
+            }
+            changed.push(id.clone())
+            was.push(Was { id: move id, before: move before, after: move after })
+        }
+    }
+    Deed { changed: move changed, was: move was, title: (title[0].clone(), title[1].clone()) }
+}
+
+pub fn Deed.write(d: Deed, mut out: std.bytes.Bytes) {
+    out.push_str("{\"title\":[")
+    std.json.push_str(mut out, d.title.0)
+    out.push_byte(',')
+    std.json.push_str(mut out, d.title.1)
+    out.push_str("],\"was\":[")
+    let first = true
+    for w in d.was {
+        if w.before is .None && w.after is .None { continue }
+        out.push_str(if first { "{" } else { ",{" })
+        first = false
+        if w.before is .Some(i) {
+            out.push_str("\"before\":")
+            i.write(false, mut out)
+            out.push_byte(',')
+        }
+        out.push_str("\"then\":")
+        w.then().write(mut out)
+        out.push_byte('}')
+    }
+    out.push_str("]}")
+}
+
+priv fn Was.then(w: Was) -> Op {
+    let .Some(after) = w.after else { return .Del { id: w.id.clone() } }
+    if w.before is .Some(before) {
+        let has = after.differs(before)
+        if !has.has(.Kind) { return .Set { to: Patch { item: after.clone(), has, clear: Fields.none() } } }
+    }
+    .Put { item: after.clone(), top: false }
+}
+
 pub fn Op.write(o: Op, mut out: std.bytes.Bytes) {
     match o {
         .Put { item, top } => {
