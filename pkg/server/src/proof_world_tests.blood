@@ -313,9 +313,7 @@ fn Plan.laws_broken(p: Plan, w: World) -> Vec<(str, str)> {
     }
     let rig = rig_in(move cell)
     out.append_move(move found)
-    for k in rig.fs.live.files.keys_view() {
-        if k.contains("/log.bad") && rig.fs.live.files.get_view(k) is .Some(log) && !log.contains(0) { out.push(("no log.bad", "there is $k, though the disk left no zeros in the log")) }
-    }
+    for k in rig.fs.live.files.keys_view() { if k.contains("/log.bad") { out.push(("no log.bad", "there is $k")) } }
     move out
 }
 

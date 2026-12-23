@@ -107,19 +107,6 @@ test "known bug: a copy that was answered loses its pictures in a power cut, whe
     assert Plan { asks: [], canvases: 2 }.broken_by(copied) == []
 }
 
-test "known bug: a power cut that leaves zeros where a line was to be leads to a log.bad, though nothing is lost" {
-    let p = Plan { asks: [], canvases: 1 }
-    let cut = p.after([.Do { ask: .Start }, .Stop { ask: del_b(), at: 2 }])
-    let bad: u64 = 0
-    for choices in power_cuts(cut.disk) {
-        let left = p.next(p.next(cut, .CutPower { choices: choices.clone() }), .Do { ask: .Start })
-        let after = p.next(left, .Do { ask: del_b() })
-        assert p.laws_broken(after) == []
-        if after.disk.live.files.contains("/canvases/shelf/log.bad.jsonl") { bad += 1 }
-    }
-    assert bad > 0
-}
-
 test "known bug: when the disk is full while the shelf is thrown away, there is no shelf until the next start" {
     let p = Plan { asks: [], canvases: 1 }
     let no_new_shelf = p.after([.Do { ask: .Start }, .Fail { ask: .Trash { name: "shelf" }, at: 4, kept: 0 }])

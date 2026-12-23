@@ -35,7 +35,7 @@ fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys
         let whole = end < text.len()
         let e = l.next(text[from..end]) catch {
             board.Bad { why } => {
-                if whole || !is_torn(text[from..]) {
+                if !is_torn(text[from..]) {
                     let kept = free_path("$dir/log.bad", ".jsonl")?
                     std.sys.Fs.write_durable(kept, text, .Stable)?
                     std.sys.Stdio.eprintln("Line ${l.n() + 1} of $path is wrong: $why. The canvas is as it was before that line, and the whole log is kept in $kept.")
@@ -50,10 +50,14 @@ fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys
     move l
 }
 
-/// Whether a crash can have left this at the end of a log: an entry that stops before its end.
+/// Whether a crash can have left this at the end of a log: an entry that stops before its end, or one with
+/// zeros where the disk made room for bytes that never came.
 priv fn is_torn(tail: [u8]) -> bool {
+    let last = tail.len() - 1
+    if std.bytes.find_byte(tail, 0, last, '\n') < last { return false }
+    if std.bytes.find_byte(tail, 0, tail.len(), 0) < tail.len() { return true }
     let f = std.json.Framer.new()
-    tail[0] == '{' && f.feed(tail) is .NeedMore
+    tail[0] == '{' && tail[last] != '\n' && f.feed(tail) is .NeedMore
 }
 
 /// Read the line after those already taken, if it may follow them.

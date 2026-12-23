@@ -64,7 +64,7 @@ test "a request sent twice is taken once, also after a restart" {
     }
 }
 
-test "a last line cut short is dropped, and the next one is whole" {
+test "a last line that didn't get to the disk whole is dropped, and the next one is whole" {
     provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
@@ -74,10 +74,17 @@ test "a last line cut short is dropped, and the next one is whole" {
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
         let next: [u8] = "{\"n\":3,\"t\":6,\"by\":\"me\",\"ops\":[{\"op\":\"title\",\"to\":\"\\\"é画\"}]}"
-        for cut in 1..next.len() {
-            let torn = std.bytes.of_str(good)
-            torn.push_bytes(next[..cut])
-            std.sys.Fs.write(log_path(dir), torn)?
+        let torn = [next[..cut].to_vec() for cut in 1..next.len()]
+        for hole in [0..20, 20..40, 40..next.len(), 0..next.len(), next.len()..next.len() + 1] {
+            let line = next.to_vec()
+            line.push('\n')
+            for k in hole { line[k] = 0 }
+            torn.push(move line)
+        }
+        for line in torn {
+            let text = std.bytes.of_str(good)
+            text.push_bytes(line)
+            std.sys.Fs.write(log_path(dir), text)?
             assert ids(s.open[s.at("c")?]) == "a"
             assert std.sys.Fs.read_text(log_path(dir))? == good
         }
@@ -117,7 +124,7 @@ test "a bad line in the middle leaves the canvas as it was before it, and the wh
     }
 }
 
-test "a wrong last line is kept beside the log though no line end follows it" {
+test "a wrong last line is kept beside the log, with a line end or without" {
     provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
@@ -127,7 +134,7 @@ test "a wrong last line is kept beside the log though no line end follows it" {
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
         let k: u64 = 0
-        for bad in ["{\"n\":9,\"t\":6,\"ops\":[]}", "{\"n\":3,\"t\":6,\"key\":\"1\",\"ops\":[]}", "{\"n\":3,\"t\":6,colour:1", "\u{0}\u{0}", "12"] {
+        for bad in ["{\"n\":9,\"t\":6,\"ops\":[]}", "{\"n\":3,\"t\":6,\"key\":\"1\",\"ops\":[]}", "{\"n\":3,\"t\":6,colour:1", "{\"n\":3,\"t\":6\n", "12"] {
             k += 1
             add_text(log_path(dir), bad)?
             assert ids(s.open[s.at("c")?]) == "a"
