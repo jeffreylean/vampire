@@ -119,7 +119,7 @@ pub fn Desk.feed(mut d: Desk, e: Event, t: f64) -> bool {
         .Up { id, at, mods } => d.up(id, at, mods)
         .Cancel { id } => {
             d.fingers.retain { f => f.id != id }
-            if id == d.hand.id { d.give_up() }
+            if id == d.hand.id && d.is_dragging() { d.give_up() }
             d.pan = .Still
         }
         .Leave => {

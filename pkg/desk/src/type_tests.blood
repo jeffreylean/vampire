@@ -142,3 +142,16 @@ test "words that are opened and left as they were send nothing, whatever others 
     let _ = h.key("Escape", NONE)
     assert h.sent() == 0 && h.d.shown.find("a") is .None && h.calm()
 }
+
+test "words being typed stay when a pan is cancelled" {
+    let h = sit(PAIR, 1.0)?
+    h.double(50.0, 30.0)
+    h.words("Half a thou")
+    let at = h.d.on_page(pixel.pt(700.0, 700.0))
+    let _ = h.tell(.Down { id: 5, by: .Mouse, button: 1, at, press: 0.5, mods: NONE })
+    let _ = h.tell(.Move { id: 5, at: pixel.pt(at.x + 30.0, at.y), press: 0.5, mods: NONE })
+    let _ = h.tell(.Cancel { id: 5 })
+    assert h.d.pan is .Still && h.d.editing() is .Some(e) && e.text == "Half a thou"
+    let _ = h.key("Escape", NONE)
+    assert h.item("a").text == "Half a thou" && h.sent() == 1
+}

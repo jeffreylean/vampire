@@ -46,7 +46,7 @@ fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press
     if by is .Touch {
         d.fingers.push(Finger { id, at })
         if d.fingers.len() > 1 {
-            if !(d.doing is .Type { .. }) { d.give_up() }
+            if d.is_dragging() { d.give_up() }
             let most = d.fingers.len()
             d.pan = if d.pan is .Pinch { since, moved, .. } { .Pinch { most, since, moved } } else { .Pinch { most, since: d.now, moved: false } }
             return
@@ -271,12 +271,12 @@ priv fn Desk.tap(mut d: Desk, tap: Tap) {
     }
 }
 
-fn Desk.give_up(mut d: Desk) {
-    if d.is_dragging() {
-        let was = std.mem.take(mut d.was_picked)
-        d.pick(was)
-        d.inside = std.mem.take(mut d.was_inside)
-    }
+fn Desk.give_up(mut d: Desk)
+    requires d.is_dragging()
+{
+    let was = std.mem.take(mut d.was_picked)
+    d.pick(was)
+    d.inside = std.mem.take(mut d.was_inside)
     if d.doing is .Laser { d.laser.clear() }
     d.doing = .Nothing
     d.rest()
