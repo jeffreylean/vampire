@@ -9,9 +9,9 @@ priv struct Options {
 
 priv struct Stop { why: str }
 
-priv const WAITING_MAX: u64 = 1_000_000
+priv const NO_LIMIT: u64 = std.u64.MAX
 
-priv const BODY_MAX: u64 = 1 << 30
+priv const BODY_MAX: u64 = std.num.max(OPS_BYTES, ASSET_BYTES)
 
 pub fn main() -> u8 needs { std.sys.Host } {
     provide { std.tasks.PoolTasks } {
@@ -61,7 +61,7 @@ priv fn serve(port: u16, data: str, web: str) needs { std.sys.Host, std.tasks.Ta
     let store = Store.new(data, press.type.measure.clone())?
     let room = std.sync.Shared.new_mutex(Room { store: move store, press: move press, lives: [] })
     defer std.sync.Shared.release_mutex(move room)
-    provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: WAITING_MAX }) } {
+    provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: NO_LIMIT }) } {
         let config = http.ServerConfig { port, config: http.Config { max_body: BODY_MAX } }
         let (srv, handle) = http.BoundServer.bind(move config) catch {
             std.sys.IoError { kind, .. } => fail Stop { why: if kind == std.sys.io_of(std.os.EADDRINUSE, "").kind { "port $port is taken; choose another with --port" } else { "can't use port $port: $kind" } }

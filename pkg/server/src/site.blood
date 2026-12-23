@@ -102,8 +102,8 @@ priv fn refused(status: u16, why: str) -> http.Response {
     json(status, out.into_vec())
 }
 
-priv fn reply(status: u16, move bytes: Vec<u8>, kind: str, keep: str) -> http.Response {
-    http.Response.bytes(status, move bytes).with_content_type(kind).with_header("Cache-Control", keep).with_header("X-Content-Type-Options", "nosniff")
+priv fn reply(status: u16, move bytes: Vec<u8>, kind: str, cache_control: str) -> http.Response {
+    http.Response.bytes(status, move bytes).with_content_type(kind).with_header("Cache-Control", cache_control).with_header("X-Content-Type-Options", "nosniff")
 }
 
 priv fn json(status: u16, move text: Vec<u8>) -> http.Response {
