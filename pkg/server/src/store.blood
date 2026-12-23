@@ -145,7 +145,7 @@ priv fn Store.found(s: Store, title: str, log: [u8], n: u64, t: u64, assets: Opt
     let text = std.bytes.Bytes.from_vec(log.to_vec())
     text.push_str(line_of(board.Entry { n: n + 1, t, by: "", turn: "", key: "", ops: [.Title { to: title.clone() }] }))
     text.push_byte('\n')
-    std.sys.Fs.write(log_path(made), text.into_vec())?
+    std.sys.Fs.write_durable(log_path(made), text.into_vec(), .Stable)?
     s.move_to(made, s.place(name))?
     Named { name: move name, title: title.clone() }
 }
@@ -196,7 +196,7 @@ fn Store.keep(s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs } fa
     let path = "$dir/assets/$src"
     if !std.sys.Fs.exists(path)? {
         std.sys.Fs.make_dir_all("$dir/assets")?
-        std.sys.Fs.write(path, bytes.to_vec())?
+        std.sys.Fs.write_durable(path, bytes, .Stable)?
     }
     Asset { src: move src, w: h.w, h: h.h }
 }

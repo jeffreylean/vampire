@@ -37,7 +37,7 @@ fn Log.open(dir: str) -> Log needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
             board.Bad { why } => {
                 if whole {
                     let kept = free_path("$dir/log.bad", ".jsonl")?
-                    std.sys.Fs.write(kept, text.clone())?
+                    std.sys.Fs.write_durable(kept, text, .Stable)?
                     std.sys.Stdio.eprintln("Line ${l.n() + 1} of $path is wrong: $why. The canvas is as it was before that line, and the whole log is kept in $kept.")
                 }
                 write_from(path, from, b"")?
