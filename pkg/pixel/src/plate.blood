@@ -117,7 +117,7 @@ priv fn Surface.mark(mut s: Surface, m: Mark, at: Place, fade: f32, mut t: Type,
 }
 
 priv fn Surface.fill(mut s: Surface, path: [Seg], at: Place, c: Clip, color: u32, alpha: f32) {
-    s.trail.lay(path, at, 0.0)
+    s.trail.lay(path, at, 0.1)
     s.mask.open(c)
     s.mask.fill(s.trail)
     s.paint(color, alpha)

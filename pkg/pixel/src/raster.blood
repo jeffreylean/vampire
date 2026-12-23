@@ -201,10 +201,20 @@ fn Surface.shade(mut s: Surface, b: RRect, hid: RRect, blur: f32, at: Place, col
         let (h0, h1) = if ht > hf { (least(most(hf.ceil().to_u64(), x0), x1), least(most(ht.floor().to_u64(), x0), x1)) } else { (x1, x1) }
         let line = s.px.slice_mut(y * s.w, y * s.w + x1)
         let dy = y.to_f32() + 0.5 - mid.y
+        let past = dy.abs() - hh + r
+        let (g0, g1) = if n == 0.0 && past > 0.0 { cells(mid.x - hw + r + 0.5, mid.x + hw - r - 0.5, x0, x1) } else { (x1, x1) }
         let x = x0
         while x < x1 {
             if x >= h0 && x < h1 {
                 x = h1
+                continue
+            }
+            let end = if x < h0 { h0 } else { x1 }
+            if x >= g0 && x < g1 {
+                let v = std.f32.clamp(0.5 - (past - r) * (1.0 / soft), 0.0, 1.0)
+                let to = least(end, g1)
+                run(mut line[x..to], color, (v * v * (3.0 - v - v) * alpha.min(1.0) * 256.0 + 0.5).to_u32())
+                x = to
                 continue
             }
             let dx = std.simd.f32x4.splat(x.to_f32() + 0.5 - mid.x) + steps
@@ -214,7 +224,6 @@ fn Surface.shade(mut s: Surface, b: RRect, hid: RRect, blur: f32, at: Place, col
             let d = root4(ax * ax + ay * ay) + std.simd.f32x4.min(std.simd.f32x4.max(qx, qy), zero) - std.simd.f32x4.splat(r)
             let v = std.simd.f32x4.clamp(std.simd.f32x4.splat(0.5) - d * std.simd.f32x4.splat(1.0 / soft), 0.0, 1.0)
             let level = v * v * (one + one + one - v - v) * full
-            let end = if x < h0 { h0 } else { x1 }
             if (level >= std.simd.f32x4.splat(0.5)).any() { dab4(mut line[..end], x, color, level) }
             x = least(x + 4, end)
         }

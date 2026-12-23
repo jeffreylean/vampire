@@ -162,6 +162,18 @@ test "a shadow is dark near its box, gone further off, and left out where it is 
     assert red(s, 80, 48) < 160 && red(s, 80, 43) > red(s, 80, 48) && red(s, 80, 38) == 255
 }
 
+test "a shadow is the same whether it is drawn upright or turned by a hair" {
+    let b = RRect { x: 40.2, y: 40.6, w: 90.0, h: 50.0, r: 9.0 }
+    for hid in [b, RRect { y: 34.0, ..b }, RRect { x: 60.0, w: 30.0, ..b }] {
+        for blur in [3.0f32, 16.0, 70.0] {
+            let one = plate([.Shade { box: b, hid, blur, color: 0, alpha: 0.8 }])
+            let other = Plate { marks: one.marks.clone(), turn: 0.00001, about: pt(85.0, 65.0), alpha: 1.0 }
+            let (upright, turned) = (frame([move one], 1.0), frame([move other], 1.0))
+            for y in 0..160u64 { for x in 0..200u64 { assert near(red(upright, x, y), red(turned, x, y), 2) } }
+        }
+    }
+}
+
 test "a shrunk picture takes in every pixel and a missing one leaves a quiet box" {
     let s = frame([plate([.Picture { src: "columns", box: Box { x: 10.0, y: 10.0, w: 16.0, h: 16.0 }, alpha: 1.0 }, .Picture { src: "none", box: Box { x: 60.0, y: 10.0, w: 40.0, h: 40.0 }, alpha: 1.0 }])], 1.0)
     for y in 11..25u64 { for x in 11..25u64 { assert near(red(s, x, y), 128, 3) } }
