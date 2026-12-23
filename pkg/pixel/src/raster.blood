@@ -319,9 +319,12 @@ priv fn slide(mut px: [u32], to: u64, from: u64, n: u64) {
 }
 
 /// A small square of whole pixels, for things too small to have a shape.
-pub fn Surface.speck(mut s: Surface, x: f32, y: f32, side: u64, color: u32) {
+pub fn Surface.speck(mut s: Surface, x: f32, y: f32, side: u64, color: u32) { s.bar(x, y, side, side, color) }
+
+/// A rectangle of whole pixels, its top left at the one nearest.
+pub fn Surface.bar(mut s: Surface, x: f32, y: f32, w: u64, h: u64, color: u32) {
     let (left, top) = ((x + 0.5).floor(), (y + 0.5).floor())
-    let (x0, x1) = cells(left, left + side.to_f32(), s.clip.x0, s.clip.x1)
-    let (y0, y1) = cells(top, top + side.to_f32(), s.clip.y0, s.clip.y1)
+    let (x0, x1) = cells(left, left + w.to_f32(), s.clip.x0, s.clip.x1)
+    let (y0, y1) = cells(top, top + h.to_f32(), s.clip.y0, s.clip.y1)
     for j in y0..y1 { for i in x0..x1 { s.px[j * s.w + i] = color } }
 }

@@ -48,16 +48,9 @@ priv fn Item.words_unplaced(i: Item) -> Vec<Words> {
 
 /// How wide text is without breaking it, and its longest word, both rounded up.
 priv fn Words.widths(w: Words, text: [u8], m: pixel.Measure) -> (f32, f32) {
-    let (all, word): (f32, f32) = (0.0, 0.0)
+    let all: f32 = 0.0
     for r in m.rows(w.face, w.size, 0.0, text[w.from..w.to]) { all = all.max(r.w) }
-    let from = w.from
-    for i in w.from..=w.to {
-        if i == w.to || text[i] == ' ' || text[i] == '\n' {
-            word = word.max(m.width(w.face, w.size, text[from..i]))
-            from = i + 1
-        }
-    }
-    (all.ceil() + w.box.x, word.ceil() + w.box.x)
+    (all.ceil() + w.box.x, m.longest(w.face, w.size, text[w.from..w.to]).ceil() + w.box.x)
 }
 
 /// Break the parts into lines for a width. Answers how wide the longest is and how high they all are.

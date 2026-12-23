@@ -23,3 +23,29 @@ test "a row is as wide as its text" {
     let m = Measure.even()
     for r in m.rows(0, 10.0, 45.0, b.view_of()) { assert (r.w - m.width(0, 10.0, b[r.from..r.to])).abs() < 0.01 }
 }
+
+test "a line also breaks after a hyphen, around a long dash, and between Chinese letters" {
+    assert broken("well-known", 40.0) == "well-|known|"
+    assert broken("2024-12", 40.0) == "2024-1|2|"
+    assert broken("ab—cdef", 40.0) == "ab—|cdef|"
+    assert broken("hi 你好世界", 40.0) == "hi 你好|世界|"
+    // A stop never begins a line.
+    assert broken("你好世界。", 40.0) == "你好世|界。|"
+    assert Measure.even().longest(0, 10.0, std.bytes.of_str("one three-fold 你好。")) == 36.0
+}
+
+test "an emoji of several code points is one letter" {
+    let m = Measure.even()
+    for text in ["👍🏽", "👨‍👩‍👧", "🇲🇾", "❤️", "1️⃣", "🏴󠁧󠁢󠁳󠁣󠁴󠁿"] {
+        let b = std.bytes.of_str(text)
+        let i: u64 = 0
+        assert letter(b, mut i) >= JOINED && i == b.len() && m.width(0, 10.0, b) == 10.0
+    }
+    for text in ["a", "é", "你", "👍", "1"] {
+        let b = std.bytes.of_str(text)
+        let (i, k): (u64, u64) = (0, 0)
+        assert letter(b, mut i) == scalar(b, mut k) && i == b.len()
+    }
+    // Two flags beside each other are two.
+    assert m.width(0, 10.0, std.bytes.of_str("🇲🇾🇸🇬")) == 20.0
+}

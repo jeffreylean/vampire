@@ -17,9 +17,11 @@ pub struct Type {
     given: Map<u64, Vec<Stamp>>
     asked: Set<Lack>
     lacks: Vec<Lack>
+    /// What the codes in `lacks` stand for, as text.
+    spelled: Map<u32, str>
 }
 
-/// A glyph the fonts don't have, wanted at `size` pixels to the em.
+/// A glyph the fonts don't have, wanted at `size` pixels to the em. `c` is what `letter` answers.
 @derive(Copy, Eq, Hash, Show)
 pub struct Lack { c: u32, face: u64, size: u32 }
 
@@ -28,10 +30,10 @@ struct Stamp { size: u32, dx: f32, dy: f32, art: Art, tint: bool }
 struct Line { path: Vec<Seg>, gaps: Vec<Gap> }
 
 @derive(Copy)
-struct Gap { c: u32, at: Pt }
+struct Gap { c: u32, at: Pt, from: u64, to: u64 }
 
 pub fn Type.new() -> Type {
-    Type { fonts: [], measure: Measure.even(), atlas: [], cache: Map.new(), mask: Mask.new(), trail: Trail.new(), given: Map.new(), asked: Set.new(), lacks: [] }
+    Type { fonts: [], measure: Measure.even(), atlas: [], cache: Map.new(), mask: Mask.new(), trail: Trail.new(), given: Map.new(), asked: Set.new(), lacks: [], spelled: Map.new() }
 }
 
 pub fn Type.add(mut t: Type, move f: Font) {
@@ -43,6 +45,9 @@ pub fn Type.add(mut t: Type, move f: Font) {
 
 /// The glyphs met and lacked since this was last asked. Each is told once; answer with `give`.
 pub fn Type.lacking(mut t: Type) -> Vec<Lack> { std.mem.take(mut t.lacks) }
+
+/// A letter that was lacking, as text.
+pub fn Type.spell(t: Type, c: u32) -> str { t.spelled.get(c) ?? "" }
 
 /// Hand over a glyph the fonts lack: `w` by `h` pixels of straight RGBA, the left edge `dx` right of
 /// the pen and the top `dy` below the baseline (so mostly negative). One drawn all in black takes the
@@ -89,10 +94,13 @@ fn step_of(size: f32) -> u32 {
     if n <= 48 { std.num.max(n, 8) } else { std.num.min((n + 15) / 16 * 16, 256) }
 }
 
-fn Type.want(mut t: Type, face: u64, c: u32, size: f32) {
+fn Type.want(mut t: Type, face: u64, c: u32, text: [u8], size: f32) {
     if t.fonts.len() == 0 { return }
     let l = Lack { c, face: least(face, 1), size: step_of(size) }
-    if t.asked.insert(l) { t.lacks.push(l) }
+    if t.asked.insert(l) {
+        t.lacks.push(l)
+        t.spelled.insert(c, std.text.from_utf8_lossy(text))
+    }
 }
 
 /// The font a face is drawn with, and its glyph for a code point; 0 when it has none.
@@ -113,10 +121,11 @@ fn Type.line(t: Type, face: u64, size: f32, at: Pt, text: [u8]) -> Line {
     let x = at.x
     let i: u64 = 0
     while i < text.len() {
-        let c = scalar(text, mut i)
+        let from = i
+        let c = letter(text, mut i)
         let (f, g) = t.find(face, c)
         let step = t.measure.advance(face, c)
-        if g > 0 { t.fonts[f].outline(g, size, pt(x, at.y), mut out.path) } else if step > 0.0 && shows(c) { out.gaps.push(Gap { c, at: pt(x, at.y) }) }
+        if g > 0 { t.fonts[f].outline(g, size, pt(x, at.y), mut out.path) } else if step > 0.0 && shows(c) { out.gaps.push(Gap { c, at: pt(x, at.y), from, to: i }) }
         x += step * size
     }
     move out

@@ -12,6 +12,7 @@ pub enum Seg { Move { p: Pt }, Line { p: Pt }, Cubic { b: Pt, c: Pt, p: Pt }, Cl
 pub enum Dash { Solid, Dashed, Dotted }
 
 /// Colours are 0xRRGGBB.
+@derive(Eq, Show)
 pub enum Mark {
     /// Nonzero winding.
     Fill { path: Vec<Seg>, color: u32, alpha: f32 }

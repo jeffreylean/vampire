@@ -131,7 +131,7 @@ priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8]
     if at.s != 0.0 || tall > KEPT {
         let line = t.line(face, size, from, text)
         s.fill(line.path, at, c, color, alpha)
-        for g in line.gaps { s.gap(face, g.c, size, g.at, at, c, color, alpha, mut t) }
+        for g in line.gaps { s.gap(face, g.c, text[g.from..g.to], size, g.at, at, c, color, alpha, mut t) }
         return
     }
     let start = at.at(from)
@@ -140,7 +140,8 @@ priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8]
     let strength = cover(alpha)
     let i: u64 = 0
     while i < text.len() {
-        let code = scalar(text, mut i)
+        let begun = i
+        let code = letter(text, mut i)
         let x = pen
         let step = t.measure.advance(face, code)
         pen += step * tall
@@ -153,15 +154,15 @@ priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8]
             s.glyph(q, (left + q.dx).to_i64(), (base + q.dy).to_i64(), t.atlas, color, strength)
         } else if step > 0.0 && shows(code) {
             let on = pt(from.x + (x - start.x) / at.k, from.y + (base - start.y) / at.k)
-            s.gap(face, code, size, on, at, c, color, alpha, mut t)
+            s.gap(face, code, text[begun..i], size, on, at, c, color, alpha, mut t)
         }
     }
 }
 
 /// A glyph the fonts lack: the one from outside, or a box until there is one.
-priv fn Surface.gap(mut s: Surface, face: u64, code: u32, size: f32, from: Pt, at: Place, c: Clip, color: u32, alpha: f32, mut t: Type) {
+priv fn Surface.gap(mut s: Surface, face: u64, code: u32, text: [u8], size: f32, from: Pt, at: Place, c: Clip, color: u32, alpha: f32, mut t: Type) {
     let tall = size * at.k
-    t.want(face, code, tall)
+    t.want(face, code, text, tall)
     let .Some(g) = t.stamp(face, code, step_of(tall)) else {
         s.fill(t.hole(face, code, size, from), at, c, color, alpha * HOLE)
         return

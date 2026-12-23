@@ -40,6 +40,7 @@ priv fn Font.advances(f: Font) -> Vec<f32> {
 /// The advance of a code point the fonts don't have: a full em for the wide scripts and emoji, so a
 /// text is as wide with their glyphs as without, and nothing for the marks that only join others.
 priv fn stranger(c: u32) -> f32 {
+    if c >= JOINED { return 1.0 }
     if c >= 0x200b && c < 0x2010 || c >= 0xfe00 && c < 0xfe10 || c == 0xfeff || c >= 0xe0000 { return 0.0 }
     if c >= 0x1100 && c < 0x1160 || c >= 0x2e80 && c < 0xd7a4 || c >= 0xf900 && c < 0xfb00 || c >= 0xff00 && c < 0xff61 || c >= 0x1f000 { 1.0 } else { 0.6 }
 }
@@ -54,22 +55,40 @@ pub fn Measure.advance(m: Measure, face: u64, c: u32) -> f32 {
 pub fn Measure.width(m: Measure, face: u64, size: f32, text: [u8]) -> f32 {
     let w: f32 = 0.0
     let i: u64 = 0
-    while i < text.len() { w += m.advance(face, scalar(text, mut i)) }
+    while i < text.len() { w += m.advance(face, letter(text, mut i)) }
     w * size
 }
 
+/// The width of the longest piece of a text that a line doesn't break inside of.
+pub fn Measure.longest(m: Measure, face: u64, size: f32, text: [u8]) -> f32 {
+    let (best, w): (f32, f32) = (0.0, 0.0)
+    let was: u32 = 32
+    let i: u64 = 0
+    while i < text.len() {
+        let c = letter(text, mut i)
+        if c <= 32 || parts(was, c) { w = 0.0 }
+        if c > 32 { w += m.advance(face, c) }
+        best = best.max(w)
+        was = c
+    }
+    best * size
+}
+
 /// Break a text into lines no wider than `width`, or only at its newlines when `width` is 0. Words
-/// stay whole while they fit on a line by themselves. There is always at least one row, and a text
+/// stay whole while they fit on a line by themselves, but for the places `parts` tells. There is always at least one row, and a text
 /// that ends in a newline has an empty one after it, for the caret.
 pub fn Measure.rows(m: Measure, face: u64, size: f32, width: f32, text: [u8]) -> Vec<Row> {
     let out: Vec<Row> = []
     let from: u64 = 0
     let (stop, next): (u64, u64) = (0, 0)
     let (w, at_stop): (f32, f32) = (0.0, 0.0)
+    let was: u32 = 32
     let i: u64 = 0
     while i < text.len() {
         let here = i
-        let c = scalar(text, mut i)
+        let c = letter(text, mut i)
+        let split = parts(was, c)
+        was = c
         if c == 10 {
             out.push(Row { from, to: here, w })
             from = i
@@ -84,6 +103,11 @@ pub fn Measure.rows(m: Measure, face: u64, size: f32, width: f32, text: [u8]) ->
             next = i
             w += step
             continue
+        }
+        if split && here > from {
+            stop = here
+            at_stop = w
+            next = here
         }
         if width > 0.0 && w + step > width && here > from {
             if next > from {
