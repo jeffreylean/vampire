@@ -1,0 +1,53 @@
+namespace board
+
+fn long_log(n: u64) -> Vec<Entry> {
+    let d = Dice { at: 1 }
+    let out: Vec<Entry> = []
+    let solid = n - n / 4
+    for k in 0..n {
+        let i = Item.new("item-$k", if k >= solid { .Arrow } else if k % 2 == 0 { .Card } else { .Rect })
+        i.x = d.float(9000.0)
+        i.y = d.float(9000.0)
+        if k >= solid {
+            i.line.from.id = "item-${d.roll(solid)}"
+            i.line.to.id = "item-${d.roll(solid)}"
+        } else { i.text = "Item number $k\nwith a line or two of words under it" }
+        out.push(Entry { n: k + 1, t: k, by: "me", turn: "t", key: "k$k", ops: [.Put { item: move i, top: true }] })
+    }
+    move out
+}
+
+pub fn bench_replay_10k(mut b: std.perf.Bencher) -> u64 {
+    let log = long_log(10_000)
+    let sum: u64 = 0
+    while b.step() { sum += replay(log, 1_000_000, pixel.Measure.even()).len() }
+    sum
+}
+
+pub fn bench_read_10k(mut b: std.perf.Bencher) -> u64 {
+    let out = std.bytes.Bytes.new()
+    replay(long_log(10_000), 1_000_000, pixel.Measure.even()).write("c", 1, mut out)
+    let sum: u64 = 0
+    while b.step() { sum += (Canvas.read(out) ?? Canvas { name: "", title: "", n: 0, items: [] }).items.len() }
+    sum
+}
+
+priv fn bench_set(mut b: std.perf.Bencher, n: u64) -> u64 {
+    let board = replay(long_log(n), 1_000_000, pixel.Measure.even())
+    let moves: Vec<Vec<Op>> = []
+    for x in [1.0f32, 2.0] {
+        let i = Item.new("item-7", .Rect)
+        i.x = x
+        moves.push([.Set { to: Patch.of(move i, [.X]) }])
+    }
+    let sum: u64 = 0
+    while b.step() {
+        sum += board.apply(moves[0]).len()
+        sum += board.apply(moves[1]).len()
+    }
+    sum
+}
+
+pub fn bench_two_sets_on_10k(mut b: std.perf.Bencher) -> u64 { bench_set(mut b, 10_000) }
+
+pub fn bench_two_sets_on_100(mut b: std.perf.Bencher) -> u64 { bench_set(mut b, 100) }
