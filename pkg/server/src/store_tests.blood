@@ -290,6 +290,8 @@ test "the shelf is there from the start but not in the list, and a canvas titled
         let after = Store.new(tmp.path())?
         assert ids(after.open[after.at("shelf")?]) == "a"
         assert after.list()? == [Row { name: "shelf-2", title: "Shelf", changed: 6, items: 0 }]
+        after.trash("shelf")?
+        assert ids(after.open[after.at("shelf")?]).is_empty()
     }
 }
 

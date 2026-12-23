@@ -37,8 +37,12 @@ fn Store.new(dir: str, move measure: pixel.Measure = pixel.Measure.even()) -> St
     std.sys.Fs.remove_tree("$dir/$HALF_MADE")?
     for part in ["canvases", "trash", HALF_MADE] { std.sys.Fs.make_dir_all("$dir/$part")? }
     let s = Store { dir: dir.clone(), measure: move measure, open: [] }
-    if !std.sys.Fs.exists(s.place(SHELF))? { let _ = s.found(SHELF, "Shelf", "", 0, now_ms(), .None)? }
+    s.need_shelf()?
     move s
+}
+
+priv fn Store.need_shelf(s: Store) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(s.place(SHELF))? { let _ = s.found(SHELF, "Shelf", "", 0, now_ms(), .None)? }
 }
 
 /// Lower case only: to a Mac's disk `A` and `a` are the same folder.
@@ -175,10 +179,11 @@ priv fn slug(title: str) -> str {
     if out.len() == 0 { "canvas" } else { std.text.from_utf8_lossy(out) }
 }
 
-fn Store.trash(mut s: Store, name: str) needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+fn Store.trash(mut s: Store, name: str) needs { std.sys.Fs, std.sys.Clock } fails { Refusal, std.sys.IoError } {
     let dir = s.folder(name)?
     s.forget(name)
     s.move_durably(dir, free_path("${s.dir}/trash/$name", "")?)?
+    s.need_shelf()?
 }
 
 priv fn Store.move_durably(s: Store, from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
