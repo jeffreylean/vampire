@@ -3,20 +3,23 @@ namespace scene
 test "each shape fits in a picture and takes light" {
     let shapes: Vec<Mesh> = [ripple(0x3b8a55), knot(0x7554c9), globe(0x2f72c4), cube(0xc8443f)]
     for mesh in move shapes {
-        let pic = render([move mesh], Camera {}, Lights {}, 96, 80)
-        let covered: u64 = 0
-        let first: u32 = 0
-        let shaded = false
-        for i in 0..pic.px.len() {
-            let c = pic.px[i]
-            if c >> 24 == 255 {
-                if first == 0 { first = c }
-                if c != first { shaded = true }
-                covered += 1
+        let meshes = [move mesh]
+        for (w, h) in [(300u64, 300u64), (96, 80), (80, 96)] {
+            let pic = render(meshes, Camera {}, Lights {}, w, h)
+            let covered: u64 = 0
+            let first: u32 = 0
+            let shaded = false
+            for i in 0..pic.px.len() {
+                let c = pic.px[i]
+                if c >> 24 == 255 {
+                    if first == 0 { first = c }
+                    if c != first { shaded = true }
+                    covered += 1
+                }
+                if i % w == 0 || i % w == w - 1 || i < w || i >= w * (h - 1) { assert c == 0 }
             }
-            if i % 96 == 0 || i % 96 == 95 || i < 96 || i >= 96 * 79 { assert c == 0 }
+            assert covered > 1000
+            assert shaded
         }
-        assert covered > 1000
-        assert shaded
     }
 }
