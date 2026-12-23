@@ -18,8 +18,8 @@ fn Log.n(l: Log) -> u64 { l.ends.len() }
 
 fn Log.size(l: Log) -> u64 { if l.n() == 0 { 0 } else { l.ends[l.n() - 1] } }
 
-/// Read a canvas's log. A last line cut short by a crash is dropped from the file. From a line that
-/// is wrong in any other way on, the file is cut too, but first it is kept whole beside the log.
+/// Read a canvas's log. From the first line that can't follow those before it on, the file is cut, but
+/// first it is kept whole beside the log, unless that line is only what a crash left of the last one.
 fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let path = log_path(dir)
     let text = std.sys.Fs.read(path)?
@@ -28,13 +28,9 @@ fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys
         let from = l.size()
         let end = std.bytes.find_byte(text, from, text.len(), '\n')
         let whole = end < text.len()
-        try {
-            let e = l.next(text[from..end])?
-            l.take(e, end + 1)
-            if !whole { write_from(path, end, b"\n")? }
-        } catch {
+        let e = l.next(text[from..end]) catch {
             board.Bad { why } => {
-                if whole {
+                if whole || !is_torn(text[from..]) {
                     let kept = free_path("$dir/log.bad", ".jsonl")?
                     std.sys.Fs.write_durable(kept, text, .Stable)?
                     std.sys.Stdio.eprintln("Line ${l.n() + 1} of $path is wrong: $why. The canvas is as it was before that line, and the whole log is kept in $kept.")
@@ -42,10 +38,17 @@ fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys
                 write_from(path, from, b"")?
                 break
             }
-            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         }
+        l.take(e, end + 1)
+        if !whole { write_from(path, end, b"\n")? }
     }
     move l
+}
+
+/// Whether a crash can have left this at the end of a log: an entry that stops before its end.
+priv fn is_torn(tail: [u8]) -> bool {
+    let f = std.json.Framer.new()
+    tail[0] == '{' && f.feed(tail) is .NeedMore
 }
 
 /// Read the line after those already taken, if it may follow them.

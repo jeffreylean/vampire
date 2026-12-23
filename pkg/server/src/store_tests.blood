@@ -66,9 +66,14 @@ test "a last line cut short is dropped, and the next one is whole" {
         let _ = s.add("c", put("a", "1"), 5)?
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
-        add_text(log_path(dir), "{\"n\":3,\"t\":6,\"by\":\"me\",\"tu")?
-        assert ids(s.open[s.at("c")?]) == "a"
-        assert std.sys.Fs.read_text(log_path(dir))? == good
+        let next: [u8] = "{\"n\":3,\"t\":6,\"by\":\"me\",\"ops\":[{\"op\":\"title\",\"to\":\"\\\"é画\"}]}"
+        for cut in 1..next.len() {
+            let torn = std.bytes.of_str(good)
+            torn.push_bytes(next[..cut])
+            std.sys.Fs.write(log_path(dir), torn)?
+            assert ids(s.open[s.at("c")?]) == "a"
+            assert std.sys.Fs.read_text(log_path(dir))? == good
+        }
         assert count(dir, "log.bad")? == 0
         assert s.add("c", put("b", "2"), 7)?.0.n == 3
         std.sys.Fs.write(log_path(dir), std.bytes.of_str(good[..good.len() - 1].clone()))?
@@ -101,6 +106,27 @@ test "a bad line in the middle leaves the canvas as it was before it, and the wh
         assert s.add("c", put("b", "2"), 7)?.0.n == 3
         let after = Store.new(tmp.path())?
         assert ids(after.open[after.at("c")?]) == "a b"
+    }
+}
+
+test "a wrong last line is kept beside the log though no line end follows it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vampire")?
+        defer tmp.close()?
+        let s = Store.new(tmp.path())?
+        let _ = s.make("c", 1)?
+        let _ = s.add("c", put("a", "1"), 5)?
+        let dir = s.folder("c")?
+        let good = std.sys.Fs.read_text(log_path(dir))?
+        let k: u64 = 0
+        for bad in ["{\"n\":9,\"t\":6,\"ops\":[]}", "{\"n\":3,\"t\":6,\"key\":\"1\",\"ops\":[]}", "{\"n\":3,\"t\":6,colour:1", "\u{0}\u{0}", "12"] {
+            k += 1
+            add_text(log_path(dir), bad)?
+            assert ids(s.open[s.at("c")?]) == "a"
+            assert std.sys.Fs.read_text(log_path(dir))? == good
+            assert count(dir, "log.bad")? == k
+            assert std.sys.Fs.read_text(if k == 1 { "$dir/log.bad.jsonl" } else { "$dir/log.bad-$k.jsonl" })? == "$good$bad"
+        }
     }
 }
 
