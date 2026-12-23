@@ -117,7 +117,8 @@ pub fn Board.family(b: Board, ids: Vec<str>) -> Vec<str> {
 
 priv fn outermost(group: str) -> str { group[0..group.find("/") ?? group.len()] }
 
-priv fn Board.frames(b: Board, frame: u64, slot: u64) -> bool {
+/// Whether an item lies wholly in a frame, both given by their slots.
+pub fn Board.frames(b: Board, frame: u64, slot: u64) -> bool {
     let f = b.slots[frame].body()
     if !meets(b.bounds(frame), grown(b.bounds(slot), 1.0)) { return false }
     for p in b.rim(slot) { if f.depth(p) > 1.0001 { return false } }
