@@ -300,8 +300,14 @@ than that entry. While there is no canvas under that name, the page keeps the te
 
 ## The page
 
-`web/host.js` turns the browser's events into calls to `canvas_*` and does what comes back: requests,
-the clipboard, files, the camera. It decides nothing that Blood could.
+`page.Page` holds the bars and the canvases at hand, the open one first. The browser tells it things as
+`page.News`, through the `canvas_*` exports, and it asks for things of `page.Browser`. That service never
+waits: what comes of a thing asked is told later.
+
+The JavaScript in `web/` is the other side of the service, and decides nothing that Blood could:
+`hand.js` has pointers, wheels and keys, `field.js` the text field, `clip.js` the clipboard, files,
+pictures, the camera and letters, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
+`vampire.do("…")` in the console, or in a script, asks for what `Page.order` lists.
 
 **Events** go to `Bars.feed` first, then to `Desk.feed` if the bars leave them. What the desk asks
 (`take_asks`) goes to `Bars.ask`, and what only a browser can do comes out of `Bars.take_wishes`. While
@@ -334,22 +340,37 @@ way for a finger. The bars wait until the last pointer is up before changing how
 **A frame** has two surfaces. `ground` has the items, kept between frames and drawn only where they
 changed. `screen` is what is shown: for each part of it that changed, the ground is laid down, then what
 the desk puts on top (selection, handles, guides), then the bars. Only those parts are handed to the
-browser. The camera is moved by whole pixels of the screen, so a pan can slide the ground.
+browser. The camera is moved by whole pixels of the screen, so a pan can slide the ground. Nothing is
+drawn while nothing changes. When whole frames keep taking over 20 ms they get three quarters of the
+pixels each way, then half, until there is a pause.
 
 **Typing.** One real text field lies over the words being typed, on the canvas or in a bar, so every
 language, the clipboard and spelling work as in any page. It has the page's fonts and turns with its item.
+The words under it are left out of the drawing, and it stands so that no letter moves when typing begins
+or ends. It is a `textarea`, but for a card, whose title and body have different sizes: there it is an
+editable element with a line in each `div`.
 
 **Letters.** The bars use a third face for titles. Both measurement and drawing fall back to bold Inter
 for letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks, and one large one
 of each goes to the server for its own pictures.
 
-**The address** is `/#<name>`, so a canvas can be bookmarked and Back works. The camera of each canvas, the
-light, and requests not yet answered are kept in the browser.
+**The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens
+the canvas used last, or the newest, or makes one.
+
+**What the browser keeps**, in `localStorage`: the camera of each canvas (`view/<name>`), the canvas used
+last (`last`), the light once it is chosen (`light`), and requests not yet answered
+(`unsent/<name>/<tab>`). A tab holds a Web Lock with its name for as long as it lives. Another page takes up
+what a tab left only once it gets that lock, so it is sent once, whichever tab was closed.
+
+**A picture a canvas lacks**, because its item was pasted or came from the shelf, is looked for on the shelf
+and in the other canvases, and copied from there. A picture larger than the server takes is made smaller
+first.
 
 **The shelf** is a canvas like any other, called `shelf`: each of its outermost groups, frames and loose
 items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,
 for as long as the shelf is open; `Wish.Shelve` has the ops for either. Agents can fill it as they fill any
-canvas. It isn't in the list.
+canvas. It isn't in the list. The page reads it when it is first wanted, asks for what is new while it is
+open on the page, and puts each thing kept there to the right of the others.
 
 **Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
 ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The
