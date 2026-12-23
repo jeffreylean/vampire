@@ -55,7 +55,7 @@ fn Store.folder(s: Store, name: str) -> str needs { std.sys.Fs } fails { Refusal
 fn Store.at(mut s: Store, name: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
     let dir = s.folder(name)?
     if s.open.find_index({ l => l.dir == dir }) is .Some(i) {
-        if std.sys.Fs.stat(log_path(dir))?.len == s.open[i].size() { return i }
+        if std.sys.Fs.stat(log_path(dir))? == s.open[i].file { return i }
         s.forget(name)
     }
     let l = Log.open(dir, s.measure)?

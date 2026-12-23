@@ -130,6 +130,22 @@ test "a wrong last line is kept beside the log though no line end follows it" {
     }
 }
 
+test "a log changed by someone else is read again, though it is as long as before" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vampire")?
+        defer tmp.close()?
+        let s = Store.new(tmp.path())?
+        let _ = s.make("c", 1)?
+        let _ = s.add("c", put("a", "1"), 5)?
+        let path = log_path(s.folder("c")?)
+        std.sys.Fs.write(path, std.bytes.of_str(std.sys.Fs.read_text(path)?.replace("\"a\"", "\"b\"")))?
+        assert ids(s.open[s.at("c")?]) == "b"
+        let _ = s.add("c", put("d", "2"), 6)?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(std.sys.Fs.read_text(path)?.replace("\"d\"", "\"e\"")))?
+        assert ids(s.open[s.at("c")?]) == "b e"
+    }
+}
+
 test "time never goes back, though the clock does" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
