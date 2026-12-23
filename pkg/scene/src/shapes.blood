@@ -1,0 +1,99 @@
+namespace scene
+
+priv fn Mesh.quad(mut m: Mesh, a: u32, b: u32, c: u32, d: u32) {
+    m.triangles.push((a, b, c))
+    m.triangles.push((a, c, d))
+}
+
+priv fn circle(n: u64) -> Vec<(f32, f32)> {
+    let points = Vec.with_capacity<(f32, f32)>(n)
+    for i in 0..n {
+        let a = i.to_f32() / n.to_f32() * std.f32.TAU
+        points.push((std.f32.cos(a), std.f32.sin(a)))
+    }
+    points
+}
+
+priv fn grid(move vertices: Vec<Vertex>, nu: u64, nv: u64, closed: bool) -> Mesh {
+    let m = Mesh { vertices: move vertices, triangles: Vec.with_capacity(2 * nu * nv), closed }
+    for v in 0..nv {
+        for u in 0..nu {
+            let a = (v * nu + u).to_u32()
+            let b = (v * nu + (u + 1) % nu).to_u32()
+            m.quad(a, a + nu.to_u32(), b + nu.to_u32(), b)
+        }
+    }
+    m
+}
+
+priv fn swell(r: f32) -> f32 { 0.28 * std.f32.cos(12.0 * r) / (1.0 + r * 0.8) }
+
+pub fn ripple(color: u32) -> Mesh {
+    let (nu, nv): (u64, u64) = (96, 60)
+    let ring = circle(nu)
+    let vertices = Vec.with_capacity<Vertex>(nu * (nv + 1))
+    for j in 0..=nv {
+        let r = j.to_f32() / nv.to_f32() * 1.42
+        let z = swell(r)
+        let slope = if j == 0 { 0.0 } else { (swell(r + 0.012) - swell(r - 0.012)) / 0.024 }
+        for (x, y) in ring {
+            let normal = math.Vec3.new(-slope * x, -slope * y, 1.0).normalize_or_zero()
+            vertices.push(Vertex { position: math.Vec3.new(r * x, r * y, z), normal, color })
+        }
+    }
+    grid(move vertices, nu, nv, false)
+}
+
+priv fn knot_at(t: f32) -> math.Vec3 {
+    let r = 0.78 + 0.32 * std.f32.cos(3.0 * t)
+    math.Vec3.new(r * std.f32.cos(2.0 * t), -r * std.f32.sin(2.0 * t), 0.42 * std.f32.sin(3.0 * t))
+}
+
+pub fn knot(color: u32) -> Mesh {
+    let (nu, nv): (u64, u64) = (14, 160)
+    let ring = circle(nu)
+    let vertices = Vec.with_capacity<Vertex>(nu * (nv + 1))
+    for j in 0..=nv {
+        let t = (j % nv).to_f32() / nv.to_f32() * std.f32.TAU
+        let c = knot_at(t)
+        let along = knot_at(t + 0.01).sub(c).normalize_or_zero()
+        let side = along.cross(math.Vec3.Z).normalize_or_zero()
+        let up = side.cross(along)
+        for (x, y) in ring {
+            let normal = side.scale(x).add(up.scale(y))
+            vertices.push(Vertex { position: c.add(normal.scale(0.19)), normal, color })
+        }
+    }
+    grid(move vertices, nu, nv, true)
+}
+
+/// A sphere of radius one.
+pub fn globe(color: u32) -> Mesh {
+    let (nu, nv): (u64, u64) = (56, 36)
+    let ring = circle(nu)
+    let vertices = Vec.with_capacity<Vertex>(nu * (nv + 1))
+    for j in 0..=nv {
+        let lat = j.to_f32() / nv.to_f32() * std.f32.TAU * 0.5
+        let (r, z) = (std.f32.sin(lat), std.f32.cos(lat))
+        for (x, y) in ring {
+            let normal = math.Vec3.new(r * x, r * y, z)
+            vertices.push(Vertex { position: normal, normal, color })
+        }
+    }
+    grid(move vertices, nu, nv, true)
+}
+
+pub fn cube(color: u32) -> Mesh {
+    let m = Mesh { vertices: [], triangles: [], closed: true }
+    for normal in [math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Y, math.Vec3.NEG_Y, math.Vec3.Z, math.Vec3.NEG_Z] {
+        let u = if normal.z == 0.0 { math.Vec3.Z } else { math.Vec3.X }
+        let v = normal.cross(u)
+        let at = m.vertices.len().to_u32()
+        for (x, y) in [(-1.0f32, -1.0f32), (1.0f32, -1.0f32), (1.0f32, 1.0f32), (-1.0f32, 1.0f32)] {
+            let position = normal.add(u.scale(x)).add(v.scale(y)).scale(0.72)
+            m.vertices.push(Vertex { position, normal, color })
+        }
+        m.quad(at, at + 1, at + 2, at + 3)
+    }
+    m
+}
