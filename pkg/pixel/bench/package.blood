@@ -1,0 +1,9 @@
+/// How long a frame takes to draw, in WebAssembly. `run.sh` builds and times it.
+Package {
+    name: "bench"
+    version: "0.1.0"
+    src: "src"
+    entry: "bench.root"
+    deps: [Dep { name: "pixel" }]
+    ffi: Ffi { symbols: ["bench_*"] }
+}

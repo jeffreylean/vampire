@@ -1,0 +1,244 @@
+namespace pixel
+
+/// The file so far: its objects, numbered from 1, and the strengths of ink it uses, in thousandths.
+struct Pdf { objects: Vec<Vec<u8>>, drawn: Vec<u64>, alphas: Set<u64> }
+
+/// A PDF page is at most this many points each way.
+priv const PAGE_MAX: f32 = 14400.0
+
+/// The part of the plane inside `box` as a PDF, 96 units to the inch. Without a `ground` it is paper.
+pub fn pdf_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: Type, pics: Pictures) -> Vec<u8> {
+    let k = (PAGE_MAX / box.w.max(box.h).max(1.0)).min(0.75)
+    let f = Pdf { objects: [[], [], [], []], drawn: [], alphas: Set.new() }
+    let b = std.bytes.Bytes.new()
+    put_matrix(mut b, [k, 0.0, 0.0, 0.0 - k, 0.0 - box.x * k, (box.y + box.h) * k])
+    if ground is .Some(c) {
+        put_color(mut b, c, "rg")
+        put_nums(mut b, [box.x, box.y, box.w, box.h])
+        b.push_str("re f\n")
+    }
+    for p in plates {
+        if p.alpha <= 0.0 { continue }
+        b.push_str("q\n")
+        if p.turn != 0.0 {
+            let m = Place.of(View { cam: pt(0.0, 0.0), k: 1.0 }, p.turn, p.about)
+            let o = m.at(pt(0.0, 0.0))
+            put_matrix(mut b, [m.c, m.s, 0.0 - m.s, m.c, o.x, o.y])
+        }
+        if p.alpha < 1.0 {
+            let inner = std.bytes.Bytes.new()
+            for piece in p.pieces(t, pics) { f.piece(piece, mut inner) }
+            let around = Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            for m in p.marks { around = around.with(m.reach(t.measure)) }
+            let head = std.bytes.Bytes.new()
+            head.push_str("/Type /XObject /Subtype /Form /Group << /S /Transparency >> /Resources 4 0 R /BBox [")
+            put_nums(mut head, [around.x, around.y, around.x + around.w, around.y + around.h])
+            head.push_str("]")
+            let id = f.stream(head.view_of(), inner.view_of())
+            f.draw(id, p.alpha, mut b)
+        } else {
+            for piece in p.pieces(t, pics) { f.piece(piece, mut b) }
+        }
+        b.push_str("Q\n")
+    }
+    let content = f.stream([], b.view_of())
+    let notes = std.bytes.Bytes.new()
+    for l in links {
+        if !l.opens() { continue }
+        let n = std.bytes.Bytes.new()
+        n.push_str("<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [")
+        put_nums(mut n, [(l.box.x - box.x) * k, (box.y + box.h - l.box.y - l.box.h) * k, (l.box.x + l.box.w - box.x) * k, (box.y + box.h - l.box.y) * k])
+        n.push_str("] /A << /S /URI /URI (")
+        for c in std.bytes.of_str(l.to) {
+            if c == '(' || c == ')' || c == '\\' { n.push_byte('\\') }
+            if c > 32 && c < 127 { n.push_byte(c) } else {
+                n.push_byte('%')
+                n.push_hex(c.to_u64(), 2, .Upper)
+            }
+        }
+        n.push_str(") >> >>")
+        f.objects.push(n.into_vec())
+        notes.push_str("${f.objects.len()} 0 R ")
+    }
+    f.objects[0] = std.bytes.of_str("<< /Type /Catalog /Pages 2 0 R >>")
+    f.objects[1] = std.bytes.of_str("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    let page = std.bytes.Bytes.new()
+    page.push_str("<< /Type /Page /Parent 2 0 R /Group << /S /Transparency /CS /DeviceRGB >> /MediaBox [0 0 ")
+    put_nums(mut page, [box.w * k, box.h * k])
+    page.push_str("] /Resources 4 0 R /Contents $content 0 R /Annots [")
+    page.push_bytes(notes.view_of())
+    page.push_str("] >>")
+    f.objects[2] = page.into_vec()
+    let with = std.bytes.Bytes.new()
+    with.push_str("<< /XObject << ")
+    for id in f.drawn { with.push_str("/X$id $id 0 R ") }
+    with.push_str(">> /ExtGState << ")
+    for a in f.alphas.items_view() {
+        with.push_str("/A$a << /ca ")
+        put_num(mut with, a.to_f32() / 1000.0, 3)
+        with.push_str(" /CA ")
+        put_num(mut with, a.to_f32() / 1000.0, 3)
+        with.push_str(" >> ")
+    }
+    with.push_str(">> >>")
+    f.objects[3] = with.into_vec()
+    f.whole()
+}
+
+/// The smallest box around both; one without a size counts for nothing.
+priv fn Box.with(a: Box, b: Box) -> Box {
+    if a.w <= 0.0 && a.h <= 0.0 { return b }
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y))
+    Box { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+priv fn Pdf.whole(f: Pdf) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    // Four bytes above 127 tell programs that move the file that it isn't text.
+    b.push_bytes(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    let starts: Vec<u64> = []
+    for i in 0..f.objects.len() {
+        starts.push(b.len())
+        b.push_str("${i + 1} 0 obj\n")
+        b.push_bytes(f.objects[i])
+        b.push_str("\nendobj\n")
+    }
+    let table = b.len()
+    b.push_str("xref\n0 ${starts.len() + 1}\n0000000000 65535 f \n")
+    for at in starts {
+        let unit: u64 = 1_000_000_000
+        while unit > 0 {
+            b.push_byte('0' + (at / unit % 10).to_u8())
+            unit /= 10
+        }
+        b.push_str(" 00000 n \n")
+    }
+    b.push_str("trailer\n<< /Size ${starts.len() + 1} /Root 1 0 R >>\nstartxref\n$table\n%%EOF\n")
+    b.into_vec()
+}
+
+/// Add a stream, packed; answers its number. `head` is what its dictionary says besides its length.
+priv fn Pdf.stream(mut f: Pdf, head: [u8], data: [u8]) -> u64 {
+    let packed = std.compress.deflate.deflate_zlib(data)
+    let b = std.bytes.Bytes.new()
+    b.push_str("<< ")
+    b.push_bytes(head)
+    b.push_str(" /Filter /FlateDecode /Length ${packed.len()} >>\nstream\n")
+    b.push_bytes(packed)
+    b.push_str("\nendstream")
+    f.objects.push(b.into_vec())
+    f.objects.len()
+}
+
+priv fn Pdf.draw(mut f: Pdf, id: u64, alpha: f32, mut b: std.bytes.Bytes) {
+    f.drawn.push(id)
+    f.strength(alpha, mut b)
+    b.push_str("/X$id Do\n")
+}
+
+priv fn Pdf.strength(mut f: Pdf, alpha: f32, mut b: std.bytes.Bytes) {
+    let a = (std.f32.clamp(alpha, 0.0, 1.0) * 1000.0 + 0.5).to_u64()
+    let _ = f.alphas.insert(a)
+    b.push_str("/A$a gs\n")
+}
+
+/// `with` is `rg` to fill, `RG` to stroke.
+priv fn put_color(mut b: std.bytes.Bytes, color: u32, with: str) {
+    for shift in [16u32, 8, 0] {
+        put_num(mut b, (color >> shift & 0xff).to_f32() / 255.0, 4)
+        b.push_byte(' ')
+    }
+    b.push_str(with)
+    b.push_byte('\n')
+}
+
+priv fn put_matrix(mut b: std.bytes.Bytes, m: [f32; 6]) {
+    for v in m {
+        put_num(mut b, v, 6)
+        b.push_byte(' ')
+    }
+    b.push_str("cm\n")
+}
+
+priv fn put_lines(mut b: std.bytes.Bytes, path: [Seg]) {
+    for seg in path {
+        match seg {
+            .Move(p) => {
+                put_nums(mut b, [p.x, p.y])
+                b.push_str("m\n")
+            }
+            .Line(p) => {
+                put_nums(mut b, [p.x, p.y])
+                b.push_str("l\n")
+            }
+            .Cubic { b: c, c: d, p } => {
+                put_nums(mut b, [c.x, c.y, d.x, d.y, p.x, p.y])
+                b.push_str("c\n")
+            }
+            .Close => b.push_str("h\n")
+        }
+    }
+}
+
+priv fn Pdf.piece(mut f: Pdf, p: Piece, mut b: std.bytes.Bytes) {
+    match p {
+        .Fill { path, color, alpha } => {
+            f.strength(alpha, mut b)
+            put_color(mut b, color, "rg")
+            put_lines(mut b, path)
+            b.push_str("f\n")
+        }
+        .Stroke { path, width, dash, color, alpha } => {
+            f.strength(alpha, mut b)
+            put_color(mut b, color, "RG")
+            put_nums(mut b, [width])
+            b.push_str("w 1 J 1 j [")
+            let (on, off) = dash.beat(width)
+            if off > 0.0 { put_nums(mut b, [on, off]) }
+            b.push_str("] 0 d\n")
+            put_lines(mut b, path)
+            b.push_str("S\n")
+        }
+        .Shade { box, hid, blur, color, alpha } => {
+            // PDF can't blur, but a shadow is smooth: a picture of it at one pixel to the unit will do.
+            let all = reach_of(box, blur)
+            let k = (512.0 / all.w.max(all.h)).min(1.0)
+            let (w, h) = (most((all.w * k).ceil().to_u64(), 1), most((all.h * k).ceil().to_u64(), 1))
+            let s = Surface.new(w, h)
+            s.shade(box, RRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0, r: 0.0 }, blur, Place.of(View { cam: pt(all.x, all.y), k }, 0.0, pt(0.0, 0.0)), 0xffffff, 1.0)
+            let mask = [(v & 0xff).to_u8() for v in s.px]
+            let id = f.image(1, 1, [(color >> 16 & 0xff).to_u8(), (color >> 8 & 0xff).to_u8(), (color & 0xff).to_u8()], w, h, mask)
+            b.push_str("q\n")
+            put_lines(mut b, rounded(RRect { x: all.x, y: all.y, w: all.w, h: all.h, r: 0.0 }))
+            put_lines(mut b, under(hid))
+            b.push_str("W* n\n")
+            f.stretch(id, Box { x: all.x, y: all.y, w: w.to_f32() / k, h: h.to_f32() / k }, alpha, mut b)
+            b.push_str("Q\n")
+        }
+        .Image { box, w, h, rgba, alpha } => {
+            let rgb: Vec<u8> = Vec.with_capacity(w * h * 3)
+            let mask: Vec<u8> = Vec.with_capacity(w * h)
+            for i in 0..w * h {
+                rgb.push_bytes(rgba[i * 4..i * 4 + 3])
+                mask.push(rgba[i * 4 + 3])
+            }
+            let id = f.image(w, h, rgb, w, h, mask)
+            b.push_str("q\n")
+            f.stretch(id, box, alpha, mut b)
+            b.push_str("Q\n")
+        }
+    }
+}
+
+/// An image fills a unit square with its top at 1; put that over a box.
+priv fn Pdf.stretch(mut f: Pdf, id: u64, box: Box, alpha: f32, mut b: std.bytes.Bytes) {
+    put_matrix(mut b, [box.w, 0.0, 0.0, 0.0 - box.h, box.x, box.y + box.h])
+    f.draw(id, alpha, mut b)
+}
+
+/// Add an image `w` by `h` and how much of it shows, which may be of another size.
+priv fn Pdf.image(mut f: Pdf, w: u64, h: u64, rgb: [u8], mw: u64, mh: u64, mask: [u8]) -> u64 {
+    let form = "/Type /XObject /Subtype /Image /BitsPerComponent 8 /Interpolate true"
+    let m = f.stream(std.bytes.of_str("$form /ColorSpace /DeviceGray /Width $mw /Height $mh"), mask)
+    f.stream(std.bytes.of_str("$form /ColorSpace /DeviceRGB /Width $w /Height $h /SMask $m 0 R"), rgb)
+}

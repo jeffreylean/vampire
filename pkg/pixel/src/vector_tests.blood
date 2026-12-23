@@ -1,0 +1,68 @@
+namespace pixel
+
+priv fn drawing() -> (Vec<Plate>, Pictures) {
+    let pics = Pictures.new()
+    assert pics.put("dot", 1, 1, [10u8, 20, 30, 255])
+    let b = RRect { x: 10.0, y: 10.0, w: 40.0, h: 30.0, r: 4.0 }
+    let marks: Vec<Mark> = [
+        .Shade { box: b, hid: b, blur: 8.0, color: 0, alpha: 0.25 }
+        .Stroke { path: [.Move(pt(1.0, 2.0)), .Line(pt(30.5, 40.25))], width: 2.0, dash: .Dashed, color: 0xc8443f, alpha: 0.5 }
+        .Picture { src: "dot", box: Box { x: 60.0, y: 10.0, w: 20.0, h: 20.0 }, alpha: 1.0 }
+        .Picture { src: "none", box: Box { x: 60.0, y: 40.0, w: 20.0, h: 20.0 }, alpha: 1.0 }
+    ]
+    ([Plate { marks: move marks, turn: 0.5, about: pt(50.0, 50.0), alpha: 0.5 }], move pics)
+}
+
+priv const AREA: Box = Box { x: -10.0, y: -20.0, w: 120.0, h: 100.0 }
+
+priv fn links() -> Vec<Link> {
+    let b = Box { x: 10.0, y: 10.0, w: 40.0, h: 30.0 }
+    [Link { box: b, to: "https://a.b/?x=\"1\"&y=(2)" }, Link { box: b, to: "javascript:alert(1)" }]
+}
+
+test "an SVG holds what was drawn, its links, and no scripts" {
+    let (plates, pics) = drawing()
+    let s = std.text.from_utf8(svg_of(plates, AREA, .Some(0xf6f5f2), links(), Type.new(), pics))?
+    for part in [
+        "viewBox=\"-10 -20 120 100\"", "fill=\"#f6f5f2\"", "rotate(28.6479 50 50)", "opacity=\"0.5\""
+        "M1 2 L30.5 40.25 ", "stroke=\"#c8443f\" stroke-opacity=\"0.5\" stroke-dasharray=\"8 8\"", "feGaussianBlur"
+        "href=\"data:image/png;base64,", "fill=\"#808080\"", "<a href=\"https://a.b/?x=&quot;1&quot;&amp;y=(2)\""
+    ] { assert s.contains(part) }
+    assert !s.contains("javascript")
+}
+
+priv fn streams(d: [u8]) -> str fails { std.NotFound, std.compress.deflate.Error } {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find(d, at, d.len(), b" >>\nstream\n") + 11
+        if at >= d.len() { return out }
+        let got = std.compress.deflate.inflate_zlib(d[at..std.bytes.find(d, at, d.len(), b"\nendstream")], std.compress.deflate.Options.default())?
+        out.push(std.text.from_utf8_lossy(got))
+    }
+}
+
+test "a PDF reads back as one page with what was drawn and its link" {
+    let (plates, pics) = drawing()
+    let d = pdf_of(plates, AREA, .None, links(), Type.new(), pics)
+    let doc = pdf.parse_doc(d)?
+    let _ = pdf.check_doc(d, mut doc)?
+    assert pdf.collect_pages(d, mut doc)?.len() == 1
+    let raw = std.text.from_utf8_lossy(d)
+    assert raw.contains("/MediaBox [0 0 90 75 ]") && raw.contains("/URI (https://a.b/?x=\"1\"&y=\\(2\\))") && !raw.contains("javascript")
+    assert raw.contains("/Rect [15 30 45 52.5 ]")
+    let inside = streams(d)?
+    for part in ["1 2 m\n30.5 40.25 l\nS", "[8 8 ] 0 d", "0.7843 0.2667 0.2471 RG", "0.502 0.502 0.502 rg"] { assert inside.contains(part) }
+}
+
+test "text needs no font in either" {
+    provide { std.sys.Host } {
+        let t = Type.new()
+        let .Some(f) = Font.open(std.sys.Fs.read("web/Inter-400.ttf")?) else { return }
+        t.add(move f)
+        let words = [Plate { marks: [.Words { face: 0, size: 20.0, at: pt(0.0, 20.0), text: std.bytes.of_str("Hi 漢"), color: 0x112233, alpha: 1.0 }], turn: 0.0, about: pt(0.0, 0.0), alpha: 1.0 }]
+        let s = std.text.from_utf8(svg_of(words, AREA, .None, [], t, Pictures.new()))?
+        assert s.contains("fill=\"#112233\"/>") && s.contains("fill=\"#112233\" fill-opacity=\"0.22\"") && !s.contains("<text")
+        assert streams(pdf_of(words, AREA, .None, [], t, Pictures.new()))?.contains("0.0667 0.1333 0.2 rg")
+    }
+}

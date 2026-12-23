@@ -1,5 +1,5 @@
 /// The colours: Vampire by night and by day.
-namespace vampire
+namespace page
 
 /// How many signal colours there are.
 pub const HUES: u64 = 5

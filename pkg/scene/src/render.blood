@@ -1,0 +1,208 @@
+/// Right-handed, z up. At zero yaw and pitch the eye looks along +y.
+namespace scene
+
+@derive(Copy)
+pub struct Vertex {
+    position: math.Vec3
+    /// Unit length.
+    normal: math.Vec3
+    /// 0xRRGGBB
+    color: u32
+}
+
+pub struct Mesh {
+    vertices: Vec<Vertex>
+    triangles: Vec<(u32, u32, u32)>
+    /// Closed meshes have counterclockwise faces seen from outside.
+    closed: bool = false
+}
+
+@derive(Copy)
+pub struct Camera {
+    /// Radians about z, then above the horizontal.
+    yaw: f32 = 0.7
+    pitch: f32 = 0.55
+    distance: f32 = 3.9
+    target: math.Vec3 = math.Vec3.ZERO
+}
+
+@derive(Copy)
+pub struct Lights {
+    /// Direction toward the sun in world coordinates.
+    sun: math.Vec3 = math.Vec3 { x: -0.4, y: -0.6, z: 0.8 }
+    ambient: f32 = 0.20
+    sky: f32 = 0.16
+    diffuse: f32 = 0.74
+    gloss: f32 = 1.0
+    rim: f32 = 0.12
+}
+
+@derive(Copy)
+struct Lit { x: f32, y: f32, z: f32, r: f32, g: f32, b: f32 }
+
+struct Samples { w: u64, h: u64, px: Vec<u32>, z: Vec<f32> }
+
+priv const SAMPLES_PER_PIXEL: u64 = 2
+priv const HALF_FOV_RADIANS: f32 = 0.34
+
+priv fn wrapped_and_rounded(a: f32) -> f32 {
+    let turn = a - (a / std.f32.TAU).floor() * std.f32.TAU
+    (turn * 100000.0).round() / 100000.0
+}
+
+/// A picture the caller can keep. Each pixel is straight RGBA, transparent off the mesh.
+pub fn render(meshes: [Mesh], camera: Camera, lights: Lights, w: u64, h: u64) -> pixel.Surface {
+    let out = pixel.Surface.new(w, h)
+    if w == 0 || h == 0 { return out }
+    let stride = (w + 3) / 4 * 4
+    let rows = h * SAMPLES_PER_PIXEL
+    let count = stride * rows
+    let s = Samples { w: stride, h: rows, px: Vec.filled(count, 0), z: Vec.filled(count, 0.0) }
+    let yaw = wrapped_and_rounded(camera.yaw)
+    let pitch = wrapped_and_rounded(camera.pitch)
+    let right = math.Vec3.new(std.f32.cos(yaw), std.f32.sin(yaw), 0.0)
+    let back = right.cross(math.Vec3.Z).scale(std.f32.cos(pitch)).add(math.Vec3.Z.scale(std.f32.sin(pitch)))
+    let up = back.cross(right)
+    let sun = lights.sun.normalize_or_zero()
+    let half = sun.add(back).normalize_or_zero()
+    let focal = pixel.least(w, h).to_f32() / std.f32.tan(HALF_FOV_RADIANS)
+    let lit: Vec<Lit> = []
+    for mesh in meshes {
+        lit.clear()
+        lit.reserve(mesh.vertices.len())
+        for v in mesh.vertices {
+            let p = v.position.sub(camera.target)
+            let depth = camera.distance - p.dot(back)
+            let z = if depth > 0.0 { 1.0 / depth } else { 0.0 }
+            let x = (w.to_f32() + p.dot(right) * focal * z) * 0.5
+            let y = h.to_f32() - p.dot(up) * focal * z
+            let n = v.normal
+            let day = n.dot(sun).max(0.0)
+            let sky = n.z * 0.5 + 0.5
+            let shine = n.dot(half).max(0.0)
+            let s2 = shine * shine
+            let s8 = s2 * s2 * s2 * s2
+            let s16 = s8 * s8
+            let gleam = (s8 * 10.0 + s16 * s16 * 150.0) * lights.gloss
+            let rim = 1.0 - n.dot(back).abs()
+            let light = lights.ambient + sky * lights.sky + day * lights.diffuse + rim * rim * lights.rim
+            let r = ((v.color >> 16) & 255).to_f32()
+            let g = ((v.color >> 8) & 255).to_f32()
+            let b = (v.color & 255).to_f32()
+            lit.push(Lit { x, y, z, r: (r * light + gleam).min(255.0) + 0.5,
+                g: (g * light + gleam).min(255.0) + 0.5, b: (b * light + gleam).min(255.0) + 0.5 })
+        }
+        for (i, j, k) in mesh.triangles {
+            if i.to_u64() >= lit.len() || j.to_u64() >= lit.len() || k.to_u64() >= lit.len() { continue }
+            let (a, b, c) = (lit[i.to_u64()], lit[j.to_u64()], lit[k.to_u64()])
+            if a.z > 0.0 && b.z > 0.0 && c.z > 0.0 { tri(mut s, a, b, c, mesh.closed) }
+        }
+    }
+    resolve(s, mut out)
+    out
+}
+
+@overflow(wrap)
+priv fn resolve(s: Samples, mut out: pixel.Surface) {
+    let (w, h, stride) = (out.w, out.h, s.w)
+    let zero = std.simd.u32x4.splat(0)
+    let mask = std.simd.u32x4.splat(0x7f7f7f7f)
+    let half_alpha = std.simd.u32x4.splat(0x7fffffff)
+    for y in 0..h {
+        let x: u64 = 0
+        while x < w {
+            let at = SAMPLES_PER_PIXEL * y * stride + x
+            let a = std.simd.u32x4.load_slice(s.px, at)
+            let b = std.simd.u32x4.load_slice(s.px, at + stride)
+            let both = (a & b) + (((a ^ b) >> 1) & mask)
+            let one = (a | b) & half_alpha
+            let rgba = std.simd.u32x4.select((a == zero) | (b == zero), one, both)
+            if x + 4 <= w {
+                std.simd.u32x4.store_slice(rgba, mut out.px, y * w + x)
+            } else {
+                let tail = rgba.to_array()
+                for i in 0..(w - x) { out.px[y * w + x + i] = tail[i] }
+            }
+            x += 4
+        }
+    }
+}
+
+/// Clip a row against one edge, whose weight is positive inside.
+@inline
+priv fn clip(mut lo: f32, mut hi: f32, weight: f32, slope: f32) {
+    if slope > 0.0000001 { lo = lo.max(-weight / slope) }
+    if slope < -0.0000001 { hi = hi.min(-weight / slope) }
+}
+
+/// Keep the nearest sample at each point. Reciprocal depth grows toward the eye.
+@overflow(wrap)
+priv fn tri(mut s: Samples, a: Lit, b: Lit, c: Lit, closed: bool) {
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if (closed && area > 0.0) || area.abs() < 0.0001 { return }
+    let k = 1.0 / area
+    let (x0, x1) = pixel.cells(a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x), 0, s.w)
+    let (y0, y1) = pixel.cells(a.y.min(b.y).min(c.y), a.y.max(b.y).max(c.y), 0, s.h)
+    if x0 >= x1 || y0 >= y1 { return }
+    let bx = (c.y - a.y) * k
+    let by = (a.x - c.x) * k
+    let cx = (a.y - b.y) * k
+    let cy = (b.x - a.x) * k
+    let zx = (b.z - a.z) * bx + (c.z - a.z) * cx
+    let red_x = (b.r - a.r) * bx + (c.r - a.r) * cx
+    let green_x = (b.g - a.g) * bx + (c.g - a.g) * cx
+    let blue_x = (b.b - a.b) * bx + (c.b - a.b) * cx
+    let zero = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let ramp = std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let bxs = std.simd.f32x4.splat(bx)
+    let cxs = std.simd.f32x4.splat(cx)
+    let zxs = std.simd.f32x4.splat(zx)
+    let steps = std.simd.u32x4.from_array([0, 1, 2, 3])
+    let red_step = steps * std.simd.u32x4.splat(fixed(red_x))
+    let green_step = steps * std.simd.u32x4.splat(fixed(green_x))
+    let blue_step = steps * std.simd.u32x4.splat(fixed(blue_x))
+    let red = std.simd.u32x4.splat(0xff)
+    let green = std.simd.u32x4.splat(0xff00)
+    let blue = std.simd.u32x4.splat(0xff0000)
+    let solid = std.simd.u32x4.splat(0xff00_0000)
+    for y in y0..y1 {
+        let ox = (if y % SAMPLES_PER_PIXEL == 0 { 0.25 } else { 0.75 }) - a.x
+        let fy = y.to_f32() + 0.5 - a.y
+        let b0 = ox * bx + fy * by
+        let c0 = ox * cx + fy * cy
+        let (lo, hi) = (x0.to_f32(), x1.to_f32())
+        clip(mut lo, mut hi, b0, bx)
+        clip(mut lo, mut hi, c0, cx)
+        clip(mut lo, mut hi, 1.0 - b0 - c0, -bx - cx)
+        if lo > hi { continue }
+        let x = lo.to_u64() / 4 * 4
+        let end = pixel.least(hi.to_u64() + 1, x1)
+        let row = y * s.w
+        while x < end {
+            let fx = x.to_f32()
+            let at = std.simd.f32x4.splat(fx) + ramp
+            let wb = std.simd.f32x4.splat(b0) + at * bxs
+            let wc = std.simd.f32x4.splat(c0) + at * cxs
+            let inside = (wb >= zero) & (wc >= zero) & (wb + wc <= one)
+            let (ub, uc) = (b0 + fx * bx, c0 + fx * cx)
+            let z = std.simd.f32x4.splat(a.z + ub * (b.z - a.z) + uc * (c.z - a.z)) + ramp * zxs
+            let was = std.simd.f32x4.load_slice(s.z, row + x)
+            let win = inside & (z > was)
+            if win.any() {
+                std.simd.f32x4.store_slice(std.simd.f32x4.select(win, z, was), mut s.z, row + x)
+                let r = (std.simd.u32x4.splat(fixed(a.r + ub * (b.r - a.r) + uc * (c.r - a.r))) + red_step) >> 16 & red
+                let g = (std.simd.u32x4.splat(fixed(a.g + ub * (b.g - a.g) + uc * (c.g - a.g))) + green_step) >> 8 & green
+                let blue_bits = (std.simd.u32x4.splat(fixed(a.b + ub * (b.b - a.b) + uc * (c.b - a.b))) + blue_step) & blue
+                let old = std.simd.u32x4.load_slice(s.px, row + x)
+                std.simd.u32x4.store_slice(std.simd.u32x4.select(win, r | g | blue_bits | solid, old), mut s.px, row + x)
+            }
+            x += 4
+        }
+    }
+}
+
+/// A value in 65536ths, negatives wrapped round.
+@inline
+@overflow(wrap)
+priv fn fixed(v: f32) -> u32 { (v * 65536.0).to_i32().cast_unsigned() }

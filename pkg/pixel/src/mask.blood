@@ -1,0 +1,308 @@
+namespace pixel
+
+struct Mask {
+    x: u64
+    y: u64
+    w: u64
+    h: u64
+    summed: bool
+    stride: u64
+    words: u64
+    cells: Vec<f32>
+    /// A bit for every four cells: whether any of them was written.
+    hit: Vec<u64>
+}
+
+/// A path as straight pieces in pixels: `ends` says where each part of it stops in `pts`.
+struct Trail { pts: Vec<Pt>, ends: Vec<u64>, bent: f32 }
+
+@derive(Copy)
+struct Place { from: Pt, to: Pt, c: f32, s: f32, k: f32 }
+
+fn Place.of(v: View, turn: f32, about: Pt) -> Place {
+    if turn == 0.0 { return Place { from: v.cam, to: pt(0.0, 0.0), c: v.k, s: 0.0, k: v.k } }
+    Place { from: about, to: pt((about.x - v.cam.x) * v.k, (about.y - v.cam.y) * v.k), c: std.f32.cos(turn) * v.k, s: std.f32.sin(turn) * v.k, k: v.k }
+}
+
+@inline
+fn Place.at(m: Place, p: Pt) -> Pt {
+    let (x, y) = (p.x - m.from.x, p.y - m.from.y)
+    pt(m.to.x + x * m.c - y * m.s, m.to.y + x * m.s + y * m.c)
+}
+
+/// The upright box around a box once it is on the frame.
+fn Place.around(m: Place, b: Box) -> Box {
+    let mid = m.at(pt(b.x + b.w * 0.5, b.y + b.h * 0.5))
+    let (w, h) = (b.w * m.c.abs() + b.h * m.s.abs(), b.w * m.s.abs() + b.h * m.c.abs())
+    Box { x: mid.x - w * 0.5, y: mid.y - h * 0.5, w, h }
+}
+
+fn Mask.new() -> Mask { Mask { x: 0, y: 0, w: 0, h: 0, summed: false, stride: 0, words: 0, cells: [], hit: [] } }
+
+fn Mask.open(mut m: Mask, c: Clip) {
+    m.x = c.x0
+    m.y = c.y0
+    m.w = c.x1 - c.x0
+    m.h = c.y1 - c.y0
+    m.stride = (m.w + 5) / 4 * 4
+    m.words = (m.stride / 4 + 63) / 64
+    if m.cells.len() < m.stride * m.h { m.cells = Vec.filled(m.stride * m.h, 0.0) }
+    if m.hit.len() < m.words * m.h { m.hit = Vec.filled(m.words * m.h, 0) }
+}
+
+/// Say that the cells `from..=to` of row `y` were written.
+@inline
+@overflow(wrap)
+priv fn Mask.touch(mut m: Mask, y: u64, from: u64, to: u64) {
+    let row = y * m.words
+    for b in from / 4..=to / 4 { m.hit[row + b / 64] |= 1 << (b & 63) }
+}
+
+/// Everything inside the trail, by nonzero winding. The parts close themselves.
+fn Mask.fill(mut m: Mask, t: Trail) {
+    m.summed = true
+    let o = pt(m.x.to_f32(), m.y.to_f32())
+    let i: u64 = 0
+    for end in t.ends {
+        if end > i {
+            let a = pt(t.pts[end - 1].x - o.x, t.pts[end - 1].y - o.y)
+            while i < end {
+                let b = pt(t.pts[i].x - o.x, t.pts[i].y - o.y)
+                m.edge(a, b)
+                a = b
+                i += 1
+            }
+        }
+    }
+}
+
+priv fn Mask.edge(mut m: Mask, p: Pt, q: Pt) {
+    let (w, h) = (m.w.to_f32(), m.h.to_f32())
+    if p.y == q.y || p.y.min(q.y) >= h || p.y.max(q.y) <= 0.0 || p.x.min(q.x) >= w { return }
+    let (a, b, dir): (Pt, Pt, f32) = if p.y < q.y { (p, q, 1.0) } else { (q, p, -1.0) }
+    let slope = (b.x - a.x) / (b.y - a.y)
+    let (y0, y1) = (a.y.max(0.0), b.y.min(h))
+    if a.x.min(b.x) >= 0.0 && a.x.max(b.x) <= w {
+        m.slope(a, slope, y0, y1, dir)
+        return
+    }
+    let (l, r) = if slope == 0.0 { (y0, y0) } else { (a.y - a.x / slope, a.y + (w - a.x) / slope) }
+    let (s, t) = (l.min(r).max(y0).min(y1), l.max(r).max(y0).min(y1))
+    for part in [(y0, s), (s, t), (t, y1)] {
+        if part.1 <= part.0 { continue }
+        let x = a.x + ((part.0 + part.1) * 0.5 - a.y) * slope
+        if x < w { m.slope(a, slope, part.0, part.1, dir) }
+    }
+}
+
+/// The piece of a line through `a` between two heights; left of the mask it runs down the side. Each cell gets how
+/// much area it adds from there to the right, so a running sum along a row is the coverage.
+@overflow(wrap)
+priv fn Mask.slope(mut m: Mask, a: Pt, slope: f32, y0: f32, y1: f32, dir: f32) {
+    let w = m.w.to_f32()
+    let y = y0.to_u64()
+    let end = y1.ceil().to_u64()
+    let x = (a.x + (y0 - a.y) * slope).max(0.0).min(w)
+    while y < end {
+        let row = y * m.stride
+        let low = (y.to_f32() + 1.0).min(y1)
+        let next = (a.x + (low - a.y) * slope).max(0.0).min(w)
+        let d = (low - y.to_f32().max(y0)) * dir
+        let (l, r) = (x.min(next), x.max(next))
+        let li = l.to_u64()
+        let ri = r.ceil().to_u64()
+        let lf = li.to_f32()
+        if ri <= li + 1 {
+            let part = 0.5 * (x + next) - lf
+            m.cells[row + li] += d - d * part
+            m.cells[row + li + 1] += d * part
+            m.touch(y, li, li + 1)
+        } else {
+            let k = 1.0 / (r - l)
+            let f0 = 1.0 - (l - lf)
+            let a0 = 0.5 * k * f0 * f0
+            let f1 = r - ri.to_f32() + 1.0
+            let am = 0.5 * k * f1 * f1
+            m.cells[row + li] += d * a0
+            if ri == li + 2 {
+                m.cells[row + li + 1] += d * (1.0 - a0 - am)
+            } else {
+                let a1 = k * (0.5 + f0)
+                m.cells[row + li + 1] += d * (a1 - a0)
+                for i in li + 2..ri - 1 { m.cells[row + i] += d * k }
+                let a2 = a1 + (ri - li - 3).to_f32() * k
+                m.cells[row + ri - 1] += d * (1.0 - a2 - am)
+            }
+            m.cells[row + ri] += d * am
+            m.touch(y, li, ri)
+        }
+        x = next
+        y += 1
+    }
+}
+
+/// How far a dash's line runs and how far it is to the next, before the round ends are put on.
+fn Dash.beat(d: Dash, width: f32) -> (f32, f32) {
+    match d {
+        .Solid => (1.0, 0.0)
+        .Dashed => (4.0 + width * 2.0, 4.0 + width * 2.0)
+        .Dotted => (0.0, 3.0 + width * 1.5)
+    }
+}
+
+/// A line along the trail, `rad` to each side, with round joins and ends. Pieces that overlap don't
+/// add up: each pixel takes the nearest. `beat` breaks it into dashes; no gap means none.
+fn Mask.stroke(mut m: Mask, t: Trail, rad: f32, beat: (f32, f32)) {
+    m.summed = false
+    let o = pt(m.x.to_f32(), m.y.to_f32())
+    let (on, pitch) = (beat.0, beat.0 + beat.1)
+    let i: u64 = 0
+    for end in t.ends {
+        let gone: f32 = 0.0
+        let last = i + 1
+        while last < end {
+            let a = pt(t.pts[last - 1].x - o.x, t.pts[last - 1].y - o.y)
+            let b = pt(t.pts[last].x - o.x, t.pts[last].y - o.y)
+            last += 1
+            if beat.1 <= 0.0 {
+                m.capsule(a, b, rad)
+                continue
+            }
+            let (dx, dy) = (b.x - a.x, b.y - a.y)
+            let len = std.f32.sqrt(dx * dx + dy * dy)
+            if len > 0.0 {
+                let (from, to) = m.within(a, b, rad + 1.0)
+                let n = ((gone + from * len - on) / pitch).ceil().max(0.0)
+                while n * pitch <= gone + to * len {
+                    let (f, g) = (((n * pitch - gone) / len).max(0.0), ((n * pitch + on - gone) / len).min(1.0))
+                    m.capsule(pt(a.x + dx * f, a.y + dy * f), pt(a.x + dx * g, a.y + dy * g), rad)
+                    n += 1.0
+                }
+            }
+            gone += len
+        }
+        i = end
+    }
+}
+
+/// The part of a line, as shares of it, that comes within `room` of the mask; the second is the
+/// smaller when none does.
+priv fn Mask.within(m: Mask, a: Pt, b: Pt, room: f32) -> (f32, f32) {
+    let (from, to): (f32, f32) = (0.0, 1.0)
+    for axis in [(a.x, b.x - a.x, m.w.to_f32()), (a.y, b.y - a.y, m.h.to_f32())] {
+        let (at, d, size) = axis
+        if d.abs() < 0.00001 {
+            if at < 0.0 - room || at > size + room { return (1.0, 0.0) }
+            continue
+        }
+        let (p, q) = ((0.0 - room - at) / d, (size + room - at) / d)
+        from = from.max(p.min(q))
+        to = to.min(p.max(q))
+    }
+    (from, to)
+}
+
+@overflow(wrap)
+priv fn Mask.capsule(mut m: Mask, a: Pt, b: Pt, rad: f32) {
+    let reach = rad + 0.5
+    let (x0, x1) = cells(a.x.min(b.x) - reach, a.x.max(b.x) + reach, 0, m.w)
+    let (y0, y1) = cells(a.y.min(b.y) - reach, a.y.max(b.y) + reach, 0, m.h)
+    if x1 <= x0 || y1 <= y0 { return }
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let len2 = dx * dx + dy * dy
+    let inv = if len2 > 0.000001 { 1.0 / len2 } else { 0.0 }
+    let steep = dy.abs() > 0.001
+    let (lean, wide): (f32, f32) = if steep { (dx / dy, reach * std.f32.sqrt(len2) / dy.abs()) } else { (0.0, 0.0) }
+    let steps = std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let (vx, vy) = (std.simd.f32x4.splat(dx), std.simd.f32x4.splat(dy))
+    let zero = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    for y in y0..y1 {
+        let py = y.to_f32() + 0.5 - a.y
+        let (from, to) = if steep { cells(a.x + py * lean - wide, a.x + py * lean + wide, x0, x1) } else { (x0, x1) }
+        let row = m.cells.slice_mut(y * m.stride, (y + 1) * m.stride)
+        let hit = m.hit.slice_mut(y * m.words, (y + 1) * m.words)
+        let x = from / 4 * 4
+        while x < to {
+            let px = std.simd.f32x4.splat(x.to_f32() + 0.5 - a.x) + steps
+            let t = std.simd.f32x4.max(std.simd.f32x4.min((px * vx + std.simd.f32x4.splat(py * dy)) * std.simd.f32x4.splat(inv), one), zero)
+            let ex = px - vx * t
+            let ey = std.simd.f32x4.splat(py) - vy * t
+            let c = std.simd.f32x4.min(std.simd.f32x4.splat(reach) - root4(ex * ex + ey * ey), one)
+            if (c > zero).any() {
+                std.simd.f32x4.store_slice(std.simd.f32x4.max(c, std.simd.f32x4.load_slice(row, x)), mut row, x)
+                hit[x / 256] |= 1 << (x / 4 & 63)
+            }
+            x += 4
+        }
+    }
+}
+
+fn Trail.new() -> Trail { Trail { pts: [], ends: [], bent: 0.0 } }
+
+/// Lay a path out in pixels, its curves as chords no more than a tenth of a pixel off. Points that
+/// lie within `slack` of the line without them are left out.
+fn Trail.lay(mut t: Trail, path: [Seg], at: Place, slack: f32) {
+    t.pts.clear()
+    t.ends.clear()
+    let begun: u64 = 0
+    let start = at.to
+    let here = start
+    for seg in path {
+        match seg {
+            .Move(p) => {
+                t.end(mut begun)
+                start = at.at(p)
+                here = start
+            }
+            .Line(p) => {
+                let q = at.at(p)
+                t.go(begun, here, q, slack)
+                here = q
+            }
+            .Cubic { b, c, p } => {
+                let (b, c, q) = (at.at(b), at.at(c), at.at(p))
+                let bend = (here.x - b.x * 2.0 + c.x).abs().max((b.x - c.x * 2.0 + q.x).abs()) + (here.y - b.y * 2.0 + c.y).abs().max((b.y - c.y * 2.0 + q.y).abs())
+                let n = least((std.f32.sqrt(bend * 7.5)).to_u64() + 1, 500)
+                let from = here
+                for i in 1..=n {
+                    let f = i.to_f32() / n.to_f32()
+                    let u = 1.0 - f
+                    let (k0, k1, k2, k3) = (u * u * u, 3.0 * u * u * f, 3.0 * u * f * f, f * f * f)
+                    let r = pt(from.x * k0 + b.x * k1 + c.x * k2 + q.x * k3, from.y * k0 + b.y * k1 + c.y * k2 + q.y * k3)
+                    t.go(begun, here, r, slack)
+                    here = r
+                }
+            }
+            .Close => {
+                t.go(begun, here, start, slack)
+                here = start
+                t.end(mut begun)
+            }
+        }
+    }
+    t.end(mut begun)
+}
+
+priv fn Trail.go(mut t: Trail, begun: u64, from: Pt, to: Pt, slack: f32) {
+    if t.pts.len() == begun { t.pts.push(from) }
+    let last = t.pts.len() - 1
+    if last > begun {
+        let (a, b) = (t.pts[last - 1], t.pts[last])
+        let (x, y) = (to.x - a.x, to.y - a.y)
+        let off = ((b.x - a.x) * y - (b.y - a.y) * x).abs()
+        let bent = t.bent + off / std.f32.sqrt(x * x + y * y).max(0.001)
+        if bent < slack && (b.x - a.x) * (to.x - b.x) + (b.y - a.y) * (to.y - b.y) >= 0.0 {
+            t.pts[last] = to
+            t.bent = bent
+            return
+        }
+    }
+    t.bent = 0.0
+    t.pts.push(to)
+}
+
+priv fn Trail.end(mut t: Trail, mut begun: u64) {
+    if t.pts.len() > begun { t.ends.push(t.pts.len()) }
+    begun = t.pts.len()
+}

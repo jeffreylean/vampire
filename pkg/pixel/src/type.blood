@@ -1,0 +1,176 @@
+namespace pixel
+
+/// One glyph kept: where its rows start in the atlas, how many words of four pixels each has, and
+/// how it sits on the baseline.
+@derive(Copy)
+struct Glyph { at: u64, words: u64, h: u64, dx: f32, dy: f32 }
+
+/// The fonts (plain, then bold) and every glyph drawn lately.
+pub struct Type {
+    fonts: Vec<Font>
+    measure: Measure
+    /// Four pixels of coverage to a word, the leftmost lowest.
+    atlas: Vec<u32>
+    cache: Map<u64, Glyph>
+    mask: Mask
+    trail: Trail
+    given: Map<u64, Vec<Stamp>>
+    asked: Set<Lack>
+    lacks: Vec<Lack>
+}
+
+/// A glyph the fonts don't have, wanted at `size` pixels to the em.
+@derive(Copy, Eq, Hash, Show)
+pub struct Lack { c: u32, face: u64, size: u32 }
+
+struct Stamp { size: u32, dx: f32, dy: f32, art: Art, tint: bool }
+
+struct Line { path: Vec<Seg>, gaps: Vec<Gap> }
+
+@derive(Copy)
+struct Gap { c: u32, at: Pt }
+
+pub fn Type.new() -> Type {
+    Type { fonts: [], measure: Measure.even(), atlas: [], cache: Map.new(), mask: Mask.new(), trail: Trail.new(), given: Map.new(), asked: Set.new(), lacks: [] }
+}
+
+pub fn Type.add(mut t: Type, move f: Font) {
+    t.fonts.push(move f)
+    t.measure = Measure.of(t.fonts.view_of())
+    t.cache = Map.new()
+    t.atlas.clear()
+}
+
+/// The glyphs met and lacked since this was last asked. Each is told once; answer with `give`.
+pub fn Type.lacking(mut t: Type) -> Vec<Lack> { std.mem.take(mut t.lacks) }
+
+/// Hand over a glyph the fonts lack: `w` by `h` pixels of straight RGBA, the left edge `dx` right of
+/// the pen and the top `dy` below the baseline (so mostly negative). One drawn all in black takes the
+/// colour of its text; any other keeps its own.
+pub fn Type.give(mut t: Type, l: Lack, w: u64, h: u64, dx: f32, dy: f32, rgba: [u8]) {
+    let .Some(art) = Art.of(w, h, rgba) else { return }
+    let tint = true
+    for i in 0..w * h { if rgba[i * 4 + 3] > 0 && (rgba[i * 4] | rgba[i * 4 + 1] | rgba[i * 4 + 2]) > 8 { tint = false } }
+    let key = gap_key(l.face, l.c)
+    let kept = t.given.remove(key) ?? []
+    kept.retain { s => s.size != l.size }
+    if kept.len() == SIZES {
+        let old = kept[0].size
+        kept.retain { s => s.size != old }
+        let _ = t.asked.remove(Lack { size: old, ..l })
+    }
+    kept.push(Stamp { size: l.size, dx, dy, art: move art, tint })
+    t.given.insert(key, move kept)
+}
+
+priv const SIZES: u64 = 8
+
+priv fn gap_key(face: u64, c: u32) -> u64 { least(face, 1) << 32 | c.to_u64() }
+
+/// The glyph from outside nearest to a size, a bigger one before a smaller.
+fn Type.stamp(t: Type, face: u64, c: u32, size: u32) -> Option<view Stamp> {
+    let .Some(kept) = t.given.get_view(gap_key(face, c)) else { return .None }
+    let best: u64 = 0
+    for i in 1..kept.len() {
+        let (a, b) = (kept[i].size, kept[best].size)
+        if (if b < size { a > b } else { a >= size && a < b }) { best = i }
+    }
+    kept.get_view(best)
+}
+
+/// Where it goes, with the pen on the baseline at `at`, in text of a size.
+fn Stamp.over(s: Stamp, at: Pt, size: f32) -> Box {
+    let k = size / s.size.to_f32()
+    Box { x: at.x + s.dx * k, y: at.y + s.dy * k, w: s.art.w.to_f32() * k, h: s.art.h.to_f32() * k }
+}
+
+fn step_of(size: f32) -> u32 {
+    let n = size.ceil().to_u32()
+    if n <= 48 { std.num.max(n, 8) } else { std.num.min((n + 15) / 16 * 16, 256) }
+}
+
+fn Type.want(mut t: Type, face: u64, c: u32, size: f32) {
+    if t.fonts.len() == 0 { return }
+    let l = Lack { c, face: least(face, 1), size: step_of(size) }
+    if t.asked.insert(l) { t.lacks.push(l) }
+}
+
+/// The font a face is drawn with, and its glyph for a code point; 0 when it has none.
+@inline
+fn Type.find(t: Type, face: u64, c: u32) -> (u64, u32) {
+    if t.fonts.len() == 0 { return (0, 0) }
+    let f = least(face, t.fonts.len() - 1)
+    (f, t.fonts[f].glyph(c))
+}
+
+/// Whether a code point without a glyph leaves a gap to see.
+@inline
+fn shows(c: u32) -> bool { c > 32 && !(c >= 0x7f && c < 0xa1) && c != 0x2028 && c != 0x2029 }
+
+/// A line of text as outlines, its baseline starting at `at`.
+fn Type.line(t: Type, face: u64, size: f32, at: Pt, text: [u8]) -> Line {
+    let out = Line { path: [], gaps: [] }
+    let x = at.x
+    let i: u64 = 0
+    while i < text.len() {
+        let c = scalar(text, mut i)
+        let (f, g) = t.find(face, c)
+        let step = t.measure.advance(face, c)
+        if g > 0 { t.fonts[f].outline(g, size, pt(x, at.y), mut out.path) } else if step > 0.0 && shows(c) { out.gaps.push(Gap { c, at: pt(x, at.y) }) }
+        x += step * size
+    }
+    move out
+}
+
+/// What stands where a glyph is missing: a box of the height of a capital.
+fn Type.hole(t: Type, face: u64, c: u32, size: f32, at: Pt) -> Vec<Seg> {
+    let w = t.measure.advance(face, c) * size
+    let h = t.measure.cap * size
+    rounded(RRect { x: at.x + w * 0.1, y: at.y - h, w: w * 0.8, h, r: size * 0.1 })
+}
+
+const HOLE: f32 = 0.22
+
+priv const ATLAS_MAX: u64 = 2_000_000
+
+/// A glyph's coverage at a size and quarter-pixel shift, drawn once and kept.
+fn Type.get(mut t: Type, font: u64, g: u32, quarters: u64, shift: u64) -> Glyph {
+    let key = font << 60 | g.to_u64() << 32 | quarters << 4 | shift
+    if t.cache.lookup(key) is .Some(hit) { return hit }
+    if t.atlas.len() > ATLAS_MAX {
+        t.atlas.clear()
+        t.cache = Map.new()
+    }
+    let path: Vec<Seg> = []
+    t.fonts[font].outline(g, quarters.to_f32() * 0.25, pt(shift.to_f32() * 0.25, 0.0), mut path)
+    let out = Glyph { at: t.atlas.len(), words: 0, h: 0, dx: 0.0, dy: 0.0 }
+    if path.len() > 0 {
+        let b = bounds(path)
+        let (x, y) = (b.x.floor(), b.y.floor())
+        t.trail.lay(path, Place { from: pt(x, y), to: pt(0.0, 0.0), c: 1.0, s: 0.0, k: 1.0 }, 0.0)
+        let (w, h) = ((b.x + b.w - x).ceil().to_u64(), (b.y + b.h - y).ceil().to_u64())
+        t.mask.open(Clip { x0: 0, y0: 0, x1: w, y1: h })
+        t.mask.fill(t.trail)
+        t.mask.pack(mut t.atlas)
+        out = Glyph { words: (w + 3) / 4, h, dx: x, dy: y, ..out }
+    }
+    t.cache.insert(key, out)
+    out
+}
+
+/// Move a filled shape out of the mask, a byte to a pixel, four to a word.
+priv fn Mask.pack(mut m: Mask, mut out: Vec<u32>) {
+    for y in 0..m.h {
+        let sum: f32 = 0.0
+        for b in 0..(m.w + 3) / 4 {
+            let word: u32 = 0
+            for j in 0..4u64 {
+                sum += m.cells[y * m.stride + b * 4 + j]
+                word |= (sum.abs().min(1.0) * 255.0 + 0.5).to_u32() << (j * 8).to_u32()
+            }
+            out.push(word)
+        }
+    }
+    for i in 0..m.stride * m.h { m.cells[i] = 0.0 }
+    for i in 0..m.words * m.h { m.hit[i] = 0 }
+}

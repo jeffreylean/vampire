@@ -1,10 +1,10 @@
 /// An infinite canvas for the browser. Every pixel (2D, text and 3D) is computed here in Blood;
 /// the page's JavaScript only copies the finished frame to the screen and forwards input.
 Package {
-    name: "vampire"
+    name: "page"
     version: "0.1.0"
     src: "src"
-    entry: "vampire.root"
+    entry: "page.root"
     deps: [Dep { name: "math", source: .Blood, caps: [] }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.web", source: .Blood, allow_ffi: true }]
     caps: []
     test_caps: []

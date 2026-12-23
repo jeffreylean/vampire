@@ -1,0 +1,8 @@
+Package {
+    name: "scene"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "pixel", caps: [] }, Dep { name: "math", source: .Blood, caps: [] }]
+    caps: []
+    test_caps: []
+}

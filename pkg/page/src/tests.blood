@@ -1,5 +1,5 @@
 /// The canvas without a page: signals, editing, saving and drawing.
-namespace vampire
+namespace page
 
 priv fn press(mut a: App, x: f32, y: f32) {
     a.now += 1000.0

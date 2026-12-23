@@ -1,0 +1,82 @@
+namespace pixel
+
+/// A place on a drawing that opens something.
+pub struct Link { box: Box, to: str }
+
+enum Piece {
+    Fill { path: Vec<Seg>, color: u32, alpha: f32 }
+    Stroke { path: Vec<Seg>, width: f32, dash: Dash, color: u32, alpha: f32 }
+    Shade { box: RRect, hid: RRect, blur: f32, color: u32, alpha: f32 }
+    /// `w` by `h` pixels of straight RGBA.
+    Image { box: Box, w: u64, h: u64, rgba: Vec<u8>, alpha: f32 }
+}
+
+fn Plate.pieces(p: Plate, t: Type, pics: Pictures) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for m in p.marks { m.pieces(t, pics, mut out) }
+    move out
+}
+
+priv fn Mark.pieces(m: Mark, t: Type, pics: Pictures, mut out: Vec<Piece>) {
+    match m {
+        .Fill { path, color, alpha } => out.push(.Fill { path: path.clone(), color, alpha })
+        .Stroke { path, width, dash, color, alpha } => out.push(.Stroke { path: path.clone(), width, dash, color, alpha })
+        .Shade { box, hid, blur, color, alpha } => out.push(.Shade { box, hid, blur, color, alpha })
+        .Words { face, size, at, text, color, alpha } => {
+            let line = t.line(face, size, at, text)
+            if line.path.len() > 0 { out.push(.Fill { path: std.mem.take(mut line.path), color, alpha }) }
+            for g in line.gaps {
+                let .Some(s) = t.stamp(face, g.c, 256) else {
+                    out.push(.Fill { path: t.hole(face, g.c, size, g.at), color, alpha: alpha * HOLE })
+                    continue
+                }
+                let rgba = s.art.straight(0)
+                if s.tint {
+                    for i in 0..rgba.len() / 4 { for j in 0..3u64 { rgba[i * 4 + j] = (color >> (16 - j * 8).to_u32() & 0xff).to_u8() } }
+                }
+                out.push(.Image { box: s.over(g.at, size), w: s.art.w, h: s.art.h, rgba: move rgba, alpha })
+            }
+        }
+        .Picture { src, box, alpha } => {
+            let .Some(a) = pics.kept.get_view(src) else {
+                blank(box, alpha).pieces(t, pics, mut out)
+                return
+            }
+            let l = a.level((box.w * 3.0).max(box.h * 3.0 * a.w.to_f32() / a.h.to_f32()))
+            out.push(.Image { box, w: a.halves[l].w, h: a.halves[l].h, rgba: a.straight(l), alpha })
+        }
+    }
+}
+
+/// The hidden part of a shadow: what covers it, less a little so that no light gets between.
+fn under(hid: RRect) -> Vec<Seg> {
+    if hid.w <= 1.0 || hid.h <= 1.0 { return [] }
+    rounded(RRect { x: hid.x + 0.5, y: hid.y + 0.5, w: hid.w - 1.0, h: hid.h - 1.0, r: (hid.r - 0.5).max(0.0) })
+}
+
+/// Whether a link may go in a file: only to the web or a mail address, never a script.
+fn Link.opens(l: Link) -> bool { l.to.starts_with("https://") || l.to.starts_with("http://") || l.to.starts_with("mailto:") }
+
+/// A number with no more than `places` decimals, and none that are zero.
+fn put_num(mut b: std.bytes.Bytes, v: f32, places: u64) {
+    let unit: u64 = 1
+    for _ in 0..places { unit *= 10 }
+    let n = (v.to_f64().abs() * unit.to_f64() + 0.5).to_u64()
+    if v < 0.0 && n > 0 { b.push_byte('-') }
+    b.push_u64(n / unit)
+    let rest = n % unit
+    if rest == 0 { return }
+    b.push_byte('.')
+    while rest > 0 {
+        unit /= 10
+        b.push_byte('0' + (rest / unit).to_u8())
+        rest %= unit
+    }
+}
+
+fn put_nums(mut b: std.bytes.Bytes, all: [f32]) {
+    for v in all {
+        put_num(mut b, v, 2)
+        b.push_byte(' ')
+    }
+}

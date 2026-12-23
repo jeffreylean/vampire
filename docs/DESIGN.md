@@ -1,0 +1,186 @@
+# How Vampire is built
+
+Vampire is a canvas for a person and their agents, in the browser, written in Blood. This page is
+the contract between its packages. Change it in the same commit as the code that departs from it.
+
+## Packages
+
+| Package | What it is | Uses |
+|---|---|---|
+| `pkg/pixel` | Marks, fonts, text measuring, and the ways out: pixels, SVG, PDF | |
+| `pkg/board` | What is on a canvas, the ops that change it, the timed log, geometry | `pixel` |
+| `pkg/look` | How each item looks: an item in, a `pixel.Plate` out; the colours | `pixel`, `board` |
+| `pkg/scene` | 3D | `pixel`, `math` |
+| `pkg/desk` | Editing without a page: tools, selection, handles, snapping, undo, sync | `pixel`, `board`, `look` |
+| `pkg/page` | The browser build: bars and panels, and the `canvas_*` exports | `desk`, `scene`, `ui` |
+| `pkg/server` | The `vampire` program: keeps canvases on disk, serves the page and its API | `look`, `http` |
+| `web/` | The page's HTML, fonts and the little JavaScript that forwards events | |
+
+`pixel`, `board`, `look`, `scene` and `desk` are pure: no clock, disk or network. Time and random
+seeds come in as arguments. The page and the server run the same `board` and `look`, so an agent
+that asks for a picture sees what the person sees.
+
+## The plane
+
+x grows right, y grows down, one unit is one CSS pixel at 100 %. Angles are radians, clockwise on
+screen. An item's box is where it sits before it is turned about its middle.
+
+## Items
+
+One flat record per thing. This JSON is what is on disk, on the wire and what agents write:
+
+```json
+{"id": "auth", "kind": "card", "x": 80, "y": 120, "w": 220, "text": "Auth\nChecks the token", "hue": "blue"}
+{"id": "a1", "kind": "arrow", "from": "auth", "to": "db", "text": "reads"}
+```
+
+A field at its default is left out when written. Unknown fields are refused with an error that names
+them, so an agent's typo never passes silently.
+
+| Field | Kinds | Values, default first |
+|---|---|---|
+| `id` | all | 1 to 64 of `a-z A-Z 0-9 _ - .` |
+| `kind` | all | `rect` `ellipse` `diamond` `card` `note` `text` `frame` `arrow` `ink` `image` |
+| `x` `y` | all but `arrow` | top left |
+| `w` `h` | all but `arrow` `ink` | 0 means fitted to its text; a box is never smaller than its text needs |
+| `turn` | all but `arrow` | 0 |
+| `z` | all | layer, higher on top, ties by id. A `put` without it goes on top |
+| `text` | all but `ink` `image` | `""`. A card's first line is its title. On an arrow it is the label |
+| `hue` | all | `ink` `grey` `red` `orange` `yellow` `green` `blue` `violet` |
+| `fill` | shapes, note | `none` `soft` `solid` `hatch`; a note's default is `soft` |
+| `dash` | shapes, frame, arrow | `solid` `dashed` `dotted` |
+| `width` | shapes, arrow, ink | 2 |
+| `rough` | shapes, arrow | 0 clean, 1 by hand, 2 wild |
+| `alpha` | all | 1 |
+| `size` | with text | 16 |
+| `bold` | with text | false |
+| `align` | with text | `left` `center` `right`; `center` in shapes |
+| `group` | all | `""`. Nested groups are a path, outermost first: `"g1/g2"` |
+| `link` | all | `""`, a web address, or `canvas:<name>` |
+| `lock` | all | false |
+| `by` | all | who made it; set by the server |
+| `from` `to` | arrow | an end, below |
+| `route` | arrow | `curve` `straight` `elbow` |
+| `bend` | arrow | 0; how far the middle is pushed aside |
+| `tail` `head` | arrow | `none` `fang` `open` `dot` `ring` `bar`; `head` defaults to `fang` |
+| `pts` | ink | `[x, y, pressure, ...]`, from the item's own `x`, `y` |
+| `nib` | ink | `pen` `marker` |
+| `src` | image | a file in the canvas's `assets` |
+
+**Ends.** `"db"` holds on to an item and picks the best side itself. `{"id": "db", "u": 0, "v": 0.5}`
+holds a spot on its box, as a share of its width and height. `{"x": 10, "y": 20}` is loose. An end
+also remembers the point it was last at (`"x"`, `"y"` beside `"id"`), and falls back to it if its item
+is gone, so an arrow with a missing end still draws. Nothing breaks when items and arrows arrive in
+any order.
+
+**Frames** hold what lies wholly inside them. That is worked out from geometry when it is needed, never
+stored.
+
+## Ops
+
+```json
+{"op": "put", "item": {...}}
+{"op": "set", "id": "auth", "to": {"x": 100, "fill": null}}
+{"op": "del", "id": "auth"}
+{"op": "title", "to": "Sign-in flow"}
+```
+
+`put` makes or wholly replaces. `set` changes only the fields it names; `null` puts one back to its
+default. `set` and `del` of an item that isn't there do nothing. Every op can be applied twice with
+the same result.
+
+A `Patch` in `board` is an `Item` and a set of fields. One codec and one table of fields serve reading,
+writing, `set`, defaults and undo; there is no second list of fields anywhere.
+
+## The log
+
+A canvas is a log of entries, one JSON object a line, in the order the server took them:
+
+```json
+{"n": 41, "t": 1766500000123, "by": "me", "turn": "k3-19", "key": "k3-19-0", "ops": [...]}
+```
+
+`n` counts up by one. `t` is Unix milliseconds and never goes back. `turn` groups entries that undo
+together. `key` is unique to the request, so one sent twice is taken once. What a canvas showed at a
+time is its log replayed up to that time: replay, lectures and drawing timed to speech all stand on
+this, so nothing that shows may change without an entry.
+
+One gesture is one entry. A drag sends its result when it ends, not every step.
+
+**Undo** is an entry too: the inverse of the ops being undone, worked out from the board they were
+applied to. An inverse `set` gives a field back only if it still holds the value being undone, so
+undoing never takes back what someone else did since.
+
+## The API
+
+The server listens on loopback only, port 1897. It refuses a request whose `Host` isn't
+`localhost`, `127.0.0.1` or `[::1]` with its port, or whose `Origin`, when there is one, isn't its own.
+
+| Request | Answer |
+|---|---|
+| `GET /` and page files | the page |
+| `GET /api/canvases` | `[{"name", "title", "changed", "items"}]`, newest first |
+| `POST /api/canvases` `{"title"?}` | makes one: `{"name", "title"}` |
+| `POST /api/canvases/:name/trash` | moves its folder to `trash/` |
+| `POST /api/canvases/:name/copy` | makes a copy: `{"name", "title"}` |
+| `GET /api/canvases/:name` | `{"name", "title", "n", "items": [...]}` |
+| `GET /api/canvases/:name/log?after=n` | the entries after `n`, a JSON array |
+| `POST /api/canvases/:name/ops` `{"by", "turn", "key", "ops"}` | `{"n", "t"}`, or 400 `{"error"}` naming the op and field |
+| `GET /api/canvases/:name/live` | server-sent events: each `entry` event is one entry |
+| `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP |
+| `GET /api/canvases/:name/assets/:src` | the file |
+| `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture |
+
+A page opens `live` first, then reads the canvas, then applies events with a higher `n`. When an event's
+`n` isn't the next one, it asks for `log?after=`.
+
+**On disk:** `~/Library/Application Support/Vampire/canvases/<name>/` holds `log.jsonl` and `assets/`.
+`$VAMPIRE_DATA` or `--data` puts it elsewhere. An entry is on disk before it is answered or sent on. A
+torn last line, from a crash in the middle of a write, is dropped on opening.
+
+## The page's copy
+
+The page keeps `truth`, the board as the server has it, and `pending`, its own entries not yet
+answered. What it shows is `truth` with `pending` applied, plus the gesture under way. Remote entries
+go into `truth` and `pending` is applied again on top. The page never waits for the server to show
+a change, and every page ends up the same as the log.
+
+## Look
+
+What makes it Vampire's: cards with a coloured dot and a soft shadow; arrows that leave and enter
+sideways in a long S, from ring ports; fang-shaped heads; the fang mark. No blood, no drips, and red is
+one ink among eight.
+
+| | Day | Night |
+|---|---|---|
+| ground | `f6f5f2` | `1c1b20` |
+| dot grid | `d9d7d1` | `37353d` |
+| card | `ffffff` | `27262c` |
+| edge | `d8d6d0` | `3f3d47` |
+| text | `1f1e24` | `eceaf1` |
+| muted | `6d6a76` | `9b98a6` |
+| accent | `6b57c8` | `9d8cf0` |
+| ink | `2b2a31` | `e4e2ea` |
+| grey | `7d7a85` | `9a97a5` |
+| red | `c8443f` | `f0807a` |
+| orange | `c8691c` | `f0a060` |
+| yellow | `a98408` | `e6c65a` |
+| green | `3b8a55` | `7cc795` |
+| blue | `2f72c4` | `7db2f2` |
+| violet | `7554c9` | `b39cf5` |
+
+The accent is for selection and the tool in hand only. Text on a filled shape keeps a contrast of at
+least 4.5 to 1.
+
+## Speed
+
+At 2720×1640 on one core, a frame that shows 300 mixed items has 12 ms. Plates are kept per item and
+made again only when the item or the light changes.
+
+## House rules
+
+- Comments are for what a name can't say: what other packages must know to call something, and limits
+  set from outside. Anything else gets a better name.
+- Names are plain words, as in the code already here.
+- Tests go in `*_tests.blood` and check what a caller can see.
+- `blood check` and `blood test` pass before every commit.

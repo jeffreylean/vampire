@@ -1,5 +1,5 @@
 /// The document as bytes, for the page to keep between visits.
-namespace vampire
+namespace page
 
 priv const MARK: u32 = 0x31434c42
 

@@ -1,0 +1,10 @@
+/// Drawing: marks on a plane, fonts and text, and the ways out (pixels, SVG, PDF).
+Package {
+    name: "pixel"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+    caps: []
+    test_deps: [Dep { name: "pdf", source: .Blood, caps: [] }]
+    test_caps: [.Fs]
+}

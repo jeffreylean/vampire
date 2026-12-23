@@ -1,0 +1,37 @@
+/// Four numbers at a time, for the loops over pixels. `std.simd` does these a lane at a time in
+/// WebAssembly; here they stay whole.
+namespace pixel
+
+@inline(always)
+priv fn bits4(v: simd<f32, 4>) -> simd<u32, 4> {
+    let raw = [0u8; 16]
+    std.simd.f32x4.store(v, mut raw, 0)
+    std.simd.u32x4.load(raw, 0)
+}
+
+@inline(always)
+priv fn unbits4(v: simd<u32, 4>) -> simd<f32, 4> {
+    let raw = [0u8; 16]
+    std.simd.u32x4.store(v, mut raw, 0)
+    std.simd.f32x4.load(raw, 0)
+}
+
+@inline(always)
+fn abs4(v: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.max(v, -v) }
+
+/// The nearest whole numbers, for 0 up to 4 million.
+@inline(always)
+fn whole4(v: simd<f32, 4>) -> simd<u32, 4> {
+    bits4(v + std.simd.f32x4.splat(8388608.0)) & std.simd.u32x4.splat(0x7f_ffff)
+}
+
+/// The square root, to about a part in 200,000.
+@inline(always)
+@overflow(wrap)
+fn root4(v: simd<f32, 4>) -> simd<f32, 4> {
+    let half = v * std.simd.f32x4.splat(0.5)
+    let most = std.simd.f32x4.splat(1.5)
+    let y = unbits4(std.simd.u32x4.splat(0x5f37_5a86) - (bits4(v) >> 1))
+    let y = y * (most - half * y * y)
+    v * y * (most - half * y * y)
+}

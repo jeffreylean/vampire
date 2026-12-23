@@ -1,5 +1,5 @@
 /// A frame of the canvas, back to front.
-namespace vampire
+namespace page
 
 pub fn App.draw(mut a: App) {
     let p = Palette.of(a.dark)

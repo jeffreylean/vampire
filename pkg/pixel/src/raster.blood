@@ -1,0 +1,261 @@
+/// The frame and the ways to put colour on it: runs, masks of coverage, soft shadows. Colours here
+/// are `0xAABBGGRR`, the byte order a browser's `ImageData` reads.
+namespace pixel
+
+/// A rectangle of whole pixels, `x1` and `y1` excluded.
+@derive(Copy, Eq, Show)
+pub struct Clip { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+pub struct Surface {
+    w: u64
+    h: u64
+    px: Vec<u32>
+    clip: Clip
+    /// Scratch, kept between frames: the shape being drawn, its corners, what a faded plate covers,
+    /// and a row of a picture.
+    mask: Mask
+    trail: Trail
+    under: Vec<u32>
+    across: Vec<u32>
+}
+
+@derive(Copy, Eq, Show)
+pub struct Pt { x: f32, y: f32 }
+
+@derive(Copy, Eq, Show)
+pub struct RRect { x: f32, y: f32, w: f32, h: f32, r: f32 }
+
+pub fn pt(x: f32, y: f32) -> Pt { Pt { x, y } }
+
+pub fn rgb(hex: u32) -> u32 {
+    0xff00_0000 | ((hex & 0xff) << 16) | (hex & 0xff00) | ((hex >> 16) & 0xff)
+}
+
+pub fn Surface.new(w: u64, h: u64) -> Surface {
+    Surface { w, h, px: Vec.filled(w * h, 0xff00_0000), clip: Clip { x0: 0, y0: 0, x1: w, y1: h }, mask: Mask.new(), trail: Trail.new(), under: [], across: [] }
+}
+
+pub fn Surface.resize(mut s: Surface, w: u64, h: u64) {
+    if s.w != w || s.h != h {
+        s.px = Vec.filled(w * h, 0xff00_0000)
+        s.w = w
+        s.h = h
+    }
+    s.reset_clip()
+}
+
+pub fn Surface.reset_clip(mut s: Surface) { s.clip = Clip { x0: 0, y0: 0, x1: s.w, y1: s.h } }
+
+/// Narrow drawing to a rectangle; the frame's own edges still hold.
+pub fn Surface.set_clip(mut s: Surface, x: f32, y: f32, w: f32, h: f32) {
+    let x1 = least((x + w).round().to_u64(), s.w)
+    let y1 = least((y + h).round().to_u64(), s.h)
+    s.clip = Clip { x0: least(x.round().to_u64(), x1), y0: least(y.round().to_u64(), y1), x1, y1 }
+}
+
+@inline
+pub fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+@inline
+pub fn most(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+
+/// The whole pixels from `a` to `b`, kept within `lo..hi`.
+@inline
+pub fn cells(a: f32, b: f32, lo: u64, hi: u64) -> (u64, u64) {
+    let from = least(most(a.floor().to_u64(), lo), hi)
+    (from, least(most(b.ceil().to_u64(), from), hi))
+}
+
+/// `src` over `dst`, `a` from 0 to 256.
+@inline
+@overflow(wrap)
+pub fn mix(dst: u32, src: u32, a: u32) -> u32 {
+    let ia: u32 = 256 - a
+    let rb = (((dst & 0xff00ff) * ia + (src & 0xff00ff) * a) >> 8) & 0xff00ff
+    let g = (((dst & 0xff00) >> 8) * ia + ((src & 0xff00) >> 8) * a) & 0xff00
+    0xff00_0000 | rb | g
+}
+
+/// Coverage 0..1 as `mix`'s 0..256.
+@inline
+pub fn cover(c: f32) -> u32 { (c.min(1.0) * 256.0 + 0.5).to_u32() }
+
+@overflow(wrap)
+priv fn run(mut px: [u32], color: u32, a: u32) {
+    if a == 0 { return }
+    let i: u64 = 0
+    let end = px.len()
+    if a >= 256 {
+        let v = std.simd.u32x4.splat(color)
+        while i + 4 <= end {
+            std.simd.u32x4.store_slice(v, mut px, i)
+            i += 4
+        }
+        while i < end {
+            px[i] = color
+            i += 1
+        }
+        return
+    }
+    let each = std.simd.u32x4.splat(a)
+    while i + 4 <= end {
+        std.simd.u32x4.store_slice(mix4(std.simd.u32x4.load_slice(px, i), color, each), mut px, i)
+        i += 4
+    }
+    while i < end {
+        px[i] = mix(px[i], color, a)
+        i += 1
+    }
+}
+
+pub fn Surface.clear(mut s: Surface, color: u32) { run(mut s.px.slice_mut(0, s.w * s.h), color, 256) }
+
+@inline(always)
+@overflow(wrap)
+fn mix4(dst: simd<u32, 4>, src: u32, a: simd<u32, 4>) -> simd<u32, 4> {
+    let mask = std.simd.u32x4.splat(0xff00ff)
+    let ia = std.simd.u32x4.splat(256) - a
+    let rb = ((dst & mask) * ia + std.simd.u32x4.splat(src & 0xff00ff) * a) >> 8 & mask
+    let g = (((dst >> 8) & std.simd.u32x4.splat(0xff)) * ia + std.simd.u32x4.splat((src >> 8) & 0xff) * a) & std.simd.u32x4.splat(0xff00)
+    rb | g | std.simd.u32x4.splat(0xff00_0000)
+}
+
+/// Lay four coverages, 0..1 times 256, over the pixels from `i`, as many as there are.
+@inline(always)
+@overflow(wrap)
+priv fn dab4(mut px: [u32], i: u64, color: u32, level: simd<f32, 4>) {
+    let a = whole4(level)
+    if i + 4 <= px.len() {
+        std.simd.u32x4.store_slice(mix4(std.simd.u32x4.load_slice(px, i), color, a), mut px, i)
+        return
+    }
+    let each = std.simd.u32x4.to_array(a)
+    for j in i..px.len() { px[j] = mix(px[j], color, each[j - i]) }
+}
+
+/// Paint the shape in the mask, and leave the mask empty for the next.
+@overflow(wrap)
+fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
+    let (w, words) = (s.mask.w, s.mask.words)
+    let full = std.simd.f32x4.splat(alpha.min(1.0) * 256.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let zero = std.simd.f32x4.splat(0.0)
+    let summed = s.mask.summed
+    for y in 0..s.mask.h {
+        let from = (s.mask.y + y) * s.w + s.mask.x
+        let line = s.px.slice_mut(from, from + w)
+        let cells = s.mask.cells.slice_mut(y * s.mask.stride, (y + 1) * s.mask.stride)
+        let hit = s.mask.hit.slice_mut(y * words, (y + 1) * words)
+        let sum: f32 = 0.0
+        let x: u64 = 0
+        for i in 0..words {
+            let bits = hit[i]
+            if bits == 0 { continue }
+            hit[i] = 0
+            while bits != 0 {
+                let at = (i * 64 + std.u64.trailing_zeros(bits)) * 4
+                bits = bits & (bits - 1)
+                let v = std.simd.f32x4.load_slice(cells, at)
+                std.simd.f32x4.store_slice(zero, mut cells, at)
+                if summed {
+                    if at > x { run(mut line[x..least(at, w)], color, cover(sum.abs().min(1.0) * alpha)) }
+                    let c = std.simd.f32x4.to_array(v)
+                    let c0 = sum + c[0]
+                    let c1 = c0 + c[1]
+                    let c2 = c1 + c[2]
+                    sum = c2 + c[3]
+                    v = std.simd.f32x4.min(abs4(std.simd.f32x4.from_array([c0, c1, c2, sum])), one)
+                    x = at + 4
+                }
+                dab4(mut line, at, color, v * full)
+            }
+        }
+        if summed && x < w { run(mut line[x..w], color, cover(sum.abs().min(1.0) * alpha)) }
+    }
+}
+
+/// A soft-edged rounded box, `blur` pixels from full to nothing, left out where `hid` will be
+/// drawn over it. Both boxes are in plane units; `at` puts them on the frame.
+@overflow(wrap)
+fn Surface.shade(mut s: Surface, b: RRect, hid: RRect, blur: f32, at: Place, color: u32, alpha: f32) {
+    let soft = (blur * at.k).max(1.0)
+    let (hw, hh) = (b.w * 0.5 * at.k, b.h * 0.5 * at.k)
+    if hw <= 0.0 || hh <= 0.0 || alpha <= 0.0 { return }
+    let r = (b.r * at.k).min(hw).min(hh)
+    let mid = at.at(pt(b.x + b.w * 0.5, b.y + b.h * 0.5))
+    let (c, n) = (at.c / at.k, at.s / at.k)
+    let (ow, oh) = (hw + soft * 0.5, hh + soft * 0.5)
+    let (y0, y1) = cells(mid.y - ow * n.abs() - oh * c.abs(), mid.y + ow * n.abs() + oh * c.abs(), s.clip.y0, s.clip.y1)
+    let inset = (hid.r * at.k * 0.3).max(1.0)
+    let over = at.at(pt(hid.x + hid.w * 0.5, hid.y + hid.h * 0.5))
+    let (iw, ih) = (hid.w * 0.5 * at.k - inset, hid.h * 0.5 * at.k - inset)
+    let zero = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let steps = std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let (sx, sy) = (std.simd.f32x4.splat(hw - r), std.simd.f32x4.splat(hh - r))
+    let full = std.simd.f32x4.splat(alpha.min(1.0) * 256.0)
+    for y in y0..y1 {
+        let (f, t) = chord(y.to_f32() + 0.5, mid, ow, oh, c, n)
+        let (x0, x1) = cells(f, t, s.clip.x0, s.clip.x1)
+        let (hf, ht) = chord(y.to_f32() + 0.5, over, iw, ih, c, n)
+        let (h0, h1) = if ht > hf { (least(most(hf.ceil().to_u64(), x0), x1), least(most(ht.floor().to_u64(), x0), x1)) } else { (x1, x1) }
+        let line = s.px.slice_mut(y * s.w, y * s.w + x1)
+        let dy = y.to_f32() + 0.5 - mid.y
+        let x = x0
+        while x < x1 {
+            if x >= h0 && x < h1 {
+                x = h1
+                continue
+            }
+            let dx = std.simd.f32x4.splat(x.to_f32() + 0.5 - mid.x) + steps
+            let qx = abs4(dx * std.simd.f32x4.splat(c) + std.simd.f32x4.splat(dy * n)) - sx
+            let qy = abs4(std.simd.f32x4.splat(dy * c) - dx * std.simd.f32x4.splat(n)) - sy
+            let (ax, ay) = (std.simd.f32x4.max(qx, zero), std.simd.f32x4.max(qy, zero))
+            let d = root4(ax * ax + ay * ay) + std.simd.f32x4.min(std.simd.f32x4.max(qx, qy), zero) - std.simd.f32x4.splat(r)
+            let v = std.simd.f32x4.clamp(std.simd.f32x4.splat(0.5) - d * std.simd.f32x4.splat(1.0 / soft), 0.0, 1.0)
+            let level = v * v * (one + one + one - v - v) * full
+            let end = if x < h0 { h0 } else { x1 }
+            if (level >= std.simd.f32x4.splat(0.5)).any() { dab4(mut line[..end], x, color, level) }
+            x = least(x + 4, end)
+        }
+    }
+}
+
+/// Where a row of pixels, its middle at `y`, crosses a box about `mid` turned by the angle whose
+/// cosine and sine are `c` and `n`; the second is the smaller when it doesn't.
+fn chord(y: f32, mid: Pt, hw: f32, hh: f32, c: f32, n: f32) -> (f32, f32) {
+    let dy = y - mid.y
+    let (from, to): (f32, f32) = (-1.0e9, 1.0e9)
+    for slab in [(c, dy * n, hw), (0.0 - n, dy * c, hh)] {
+        let (along, off, half) = slab
+        if along.abs() < 0.00001 {
+            if off.abs() > half { return (0.0, -1.0) }
+            continue
+        }
+        let (p, q) = ((0.0 - half - off) / along, (half - off) / along)
+        from = from.max(p.min(q))
+        to = to.min(p.max(q))
+    }
+    (mid.x + from, mid.x + to)
+}
+
+/// The picture's pixels into `out`, as many as it holds.
+pub fn Surface.copy_to(s: Surface, mut out: [u32]) {
+    let n = least(out.len(), s.px.len())
+    let i: u64 = 0
+    while i + 4 <= n {
+        std.simd.u32x4.store_slice(std.simd.u32x4.load_slice(s.px, i), mut out, i)
+        i += 4
+    }
+    while i < n {
+        out[i] = s.px[i]
+        i += 1
+    }
+}
+
+/// A small square of whole pixels, for things too small to have a shape.
+pub fn Surface.speck(mut s: Surface, x: f32, y: f32, side: u64, color: u32) {
+    let (x0, y0) = (most(x.round().to_u64(), s.clip.x0), most(y.round().to_u64(), s.clip.y0))
+    let (x1, y1) = (least(x0 + side, s.clip.x1), least(y0 + side, s.clip.y1))
+    for j in y0..y1 { for i in x0..x1 { s.px[j * s.w + i] = color } }
+}

@@ -1,7 +1,7 @@
 /// TrueType text: reads a font file, turns glyph outlines into coverage with the rasterizer's own
 /// polygon code, and caches them. The same metrics lay out `ui`'s boxes, so what `ui` measures is
 /// what gets drawn.
-namespace vampire
+namespace page
 
 /// Outlines and metrics, in font units until scaled.
 pub struct Font {

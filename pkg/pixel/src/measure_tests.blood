@@ -1,0 +1,25 @@
+namespace pixel
+
+priv fn broken(text: str, width: f32) -> str {
+    let b = std.bytes.of_str(text)
+    let out = ""
+    for r in Measure.even().rows(0, 10.0, width, b.view_of()) {
+        out.push(std.text.from_utf8_slice(b[r.from..r.to]) ?? "?")
+        out.push("|")
+    }
+    out
+}
+
+test "lines break between words, at newlines, and inside a word too long for one" {
+    assert broken("one two three", 0.0) == "one two three|"
+    assert broken("one two three", 45.0) == "one two|three|"
+    assert broken("a\n\nb\n", 0.0) == "a||b||"
+    assert broken("abcdefgh ij", 24.0) == "abcd|efgh|ij|"
+    assert broken("", 50.0) == "|"
+}
+
+test "a row is as wide as its text" {
+    let b = std.bytes.of_str("one two three")
+    let m = Measure.even()
+    for r in m.rows(0, 10.0, 45.0, b.view_of()) { assert (r.w - m.width(0, 10.0, b[r.from..r.to])).abs() < 0.01 }
+}
