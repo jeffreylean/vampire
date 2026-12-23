@@ -86,6 +86,21 @@ test "an entry made here is refused for the same reasons as one that is read" {
     }
 }
 
+test "what isn't a number is refused wherever a number goes" {
+    let nan = std.f32.NAN
+    let box = Item.new("i", .Rect)
+    box.x = nan
+    let tied = Item.new("i", .Arrow)
+    tied.line.to = End { id: "a", spot: .Some(pixel.pt(0.5, nan)) }
+    let loose = Item.new("i", .Arrow)
+    loose.line.from.last = .Some(pixel.pt(nan, 0.0))
+    let pen = Item.new("i", .Ink)
+    pen.ink.pts = [0.0, 0.0, 1.0, nan, 0.0, 1.0]
+    for q in [(move box, Field.X), (move tied, .To), (move loose, .From), (move pen, .Pts)] {
+        for o in [Op.Put { item: q.0.clone(), top: true }, .Set { to: Patch.of(q.0.clone(), [q.1]) }] { assert why_not(asked([o.clone()]), blank()).contains("\"${FIELDS[std.EnumTag.tag(q.1)].name}\" is") }
+    }
+}
+
 test "what the check lets through can be read back, and so can the canvas it leaves and the undo of it" (seed: u64) {
     let d = Dice { at: seed * 6007 + 11 }
     let b = blank()

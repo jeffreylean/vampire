@@ -27,8 +27,7 @@ fn Pass.num(mut p: Pass, r: Row, mut a: f32, b: f32) {
                 a = v
                 return
             }
-            let can = "a number from ${short(r.lo)} to ${short(r.hi)}"
-            p.refuse_node(r.name, can)
+            p.refuse_node(r.name, between(r))
         }
         .Write { only_new: _ } => if p.opens(r.name, a != b) { push_num(mut p.out, kept(b, a, r.lo, r.hi, r.places), r.places) }
         .Take => {
@@ -37,9 +36,11 @@ fn Pass.num(mut p: Pass, r: Row, mut a: f32, b: f32) {
             a = v
         }
         .Same => p.differs = p.differs || a != b
-        .Check => {}
+        .Check => if std.f32.is_nan(b) { p.refuse(r.name, "NaN", between(r)) }
     }
 }
+
+priv fn between(r: Row) -> str { "a number from ${short(r.lo)} to ${short(r.hi)}" }
 
 fn Pass.flag(mut p: Pass, r: Row, mut a: bool, b: bool) {
     match p.task {
@@ -152,7 +153,7 @@ fn Pass.end(mut p: Pass, r: Row, mut a: End, b: End) {
             a = move e
         }
         .Same => p.differs = p.differs || a != b
-        .Check => if !b.id.is_empty() && !is_id(b.id) {
+        .Check => if !b.id.is_empty() && !is_id(b.id) || has_nan(b.spot) || has_nan(b.last) {
             push_end(mut p.out, b)
             let is = clipped(p.out)
             p.refuse(r.name, is, END)
@@ -161,6 +162,8 @@ fn Pass.end(mut p: Pass, r: Row, mut a: End, b: End) {
 }
 
 priv const END: str = "an item's id, {\"id\", \"u\", \"v\"} with u and v from 0 to 1, or {\"x\", \"y\"}"
+
+priv fn has_nan(p: Option<pixel.Pt>) -> bool { p is .Some(q) && std.f32.is_nan(q.x + q.y) }
 
 fn Pass.points(mut p: Pass, r: Row, mut a: Vec<f32>, b: Vec<f32>) {
     match p.task {
@@ -182,7 +185,7 @@ fn Pass.points(mut p: Pass, r: Row, mut a: Vec<f32>, b: Vec<f32>) {
             a = move out
         }
         .Same => p.differs = p.differs || a != b
-        .Check => if b.len() == 0 || b.len() % 3 != 0 || b.len() > INK_MAX * 3 {
+        .Check => if b.len() == 0 || b.len() % 3 != 0 || b.len() > INK_MAX * 3 || b.any({ v => std.f32.is_nan(v) }) {
             push_points(mut p.out, b)
             let is = clipped(p.out)
             p.refuse(r.name, is, POINTS)
