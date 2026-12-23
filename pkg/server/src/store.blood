@@ -178,7 +178,7 @@ priv fn Store.move_to(s: Store, from: str, to: str) needs { std.sys.Fs } fails {
 
 priv fn sync_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
 
-/// Keep a picture, by a name made of what is in it.
+/// Keep a picture, by a name made of what is in it. Answers its size once upright.
 fn Store.keep(s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     let dir = s.folder(name)?
     let h = image.inspect(bytes, PICTURES) catch {
@@ -197,7 +197,7 @@ fn Store.keep(s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs } fa
         std.sys.Fs.make_dir_all("$dir/assets")?
         std.sys.Fs.write_durable(path, bytes, .Stable)?
     }
-    Asset { src: move src, w: h.w, h: h.h }
+    if way_up(bytes) >= 5 { Asset { src: move src, w: h.h, h: h.w } } else { Asset { src: move src, w: h.w, h: h.h } }
 }
 
 priv const HASH_LEN: u64 = 32

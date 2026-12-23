@@ -182,10 +182,10 @@ The server listens on loopback only, port 1897. It refuses a request whose `Host
 | `GET /api/canvases/:name/log?after=n` | the entries after `n`, a JSON array |
 | `POST /api/canvases/:name/ops` `{"by", "turn", "key", "ops"}` | `{"n", "t"}`, or 400 `{"error"}` naming the op and field |
 | `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n", "t"}`, the last entry the canvas has; then an `entry` event for each entry; `gone` when it goes to the trash |
-| `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP |
+| `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP. A JPEG that a camera held on its side is measured and drawn upright |
 | `GET /api/canvases/:name/assets/:src` | the file |
 | `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture; `ids` bring their groups and what lies in their frames |
-| `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | `{}`; keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures. The first for each `c` and `face` stays |
+| `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | `{}`; keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures. `c` is a code point, or what `pixel.letter` makes of an emoji of several. The first for each `c` and `face` stays |
 
 A page opens `live` first, then reads the canvas, then applies events with a higher `n`. When an event's
 `n` isn't the next one, or `at` is ahead of the page, it asks for `log?after=`.
