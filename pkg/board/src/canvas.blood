@@ -1,0 +1,44 @@
+namespace board
+
+/// A whole canvas as it is sent: every item, lowest first, and the last entry's `n`.
+pub struct Canvas { name: str, title: str, n: u64, items: Vec<Item> }
+
+pub fn Canvas.read(text: [u8]) -> Canvas fails { Bad } {
+    let d = parse(text)?
+    let n = d.root()
+    only(n, "a canvas", ["name", "title", "n", "items"])?
+    let items: Vec<Item> = []
+    if n.get("items") is .Some(v) {
+        let it = v.elems()
+        while it.next(v) is .Some(i) {
+            let Patch { item, .. } = read_item(i)?
+            items.push(move item)
+        }
+    }
+    Canvas { name: small(n, "name", 64)?, title: small(n, "title", 200)?, n: count(n, "n")?, items: move items }
+}
+
+pub fn Board.of(move c: Canvas, move measure: pixel.Measure) -> Board {
+    let b = Board.new(move measure)
+    let Canvas { title, items, .. } = move c
+    b.title = move title
+    let ops: Vec<Op> = []
+    for i in move items { ops.push(.Put { item: move i, top: false }) }
+    let _ = b.apply(ops)
+    move b
+}
+
+pub fn Board.write(b: Board, name: str, n: u64, mut out: std.bytes.Bytes) {
+    out.push_str("{\"name\":")
+    std.json.push_str(mut out, name)
+    out.push_str(",\"title\":")
+    std.json.push_str(mut out, b.title)
+    out.push_str(",\"n\":")
+    out.push_u64(n)
+    out.push_str(",\"items\":[")
+    for i in 0..b.order.len() {
+        if i > 0 { out.push_byte(',') }
+        b.slots[b.order[i]].item.write(false, mut out)
+    }
+    out.push_str("]}")
+}

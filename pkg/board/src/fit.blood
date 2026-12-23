@@ -1,0 +1,147 @@
+/// Where words go in an item, and how big that makes it. Whatever draws an item and whatever
+/// edits its text go by these numbers.
+namespace board
+
+/// How a kind keeps its words. They have `share` of the box's width and height, less `side` and
+/// `top` on each side. Fitted to its text, a box is at least `least` and its lines at most `line`.
+@derive(Copy)
+pub struct Room { share: f32, side: f32, top: f32, line: f32, least: pixel.Pt }
+
+pub fn Kind.room(k: Kind) -> Room {
+    match k {
+        .Rect => Room { share: 1.0, side: 16.0, top: 12.0, line: 240.0, least: pixel.pt(120.0, 56.0) }
+        .Ellipse => Room { share: 0.70710677, side: 4.0, top: 2.0, line: 200.0, least: pixel.pt(120.0, 72.0) }
+        .Diamond => Room { share: 0.5, side: 2.0, top: 0.0, line: 160.0, least: pixel.pt(130.0, 84.0) }
+        .Card => Room { share: 1.0, side: 16.0, top: 14.0, line: 260.0, least: pixel.pt(160.0, 0.0) }
+        .Note => Room { share: 1.0, side: 16.0, top: 14.0, line: 220.0, least: pixel.pt(140.0, 72.0) }
+        .Text | .Ink => Room { share: 1.0, side: 0.0, top: 0.0, line: std.f32.MAX, least: pixel.pt(8.0, 0.0) }
+        .Arrow => Room { share: 1.0, side: 0.0, top: 0.0, line: 220.0, least: pixel.pt(0.0, 0.0) }
+        .Frame => Room { share: 1.0, side: 0.0, top: 0.0, line: std.f32.MAX, least: pixel.pt(480.0, 320.0) }
+        .Image => Room { share: 1.0, side: 0.0, top: 0.0, line: std.f32.MAX, least: pixel.pt(240.0, 180.0) }
+    }
+}
+
+/// How far a card's title moves right, to make room for the card's dot.
+pub const DOT: f32 = 18.0
+
+/// Between a card's title and its body.
+pub const UNDER: f32 = 4.0
+
+/// Between a frame's top and the title above it.
+pub const OVER: f32 = 6.0
+
+/// Text `from..to` of an item in one face, and the box it wraps and lines up in: the width to give
+/// `Measure.rows`, and as high as those rows. The face is 0 for light and 1 for heavy.
+@derive(Copy, Eq, Show)
+pub struct Words { box: pixel.Box, face: u64, size: f32, align: Align, from: u64, to: u64 }
+
+priv fn Item.parts(i: Item) -> Vec<Words> {
+    let face: u64 = if i.bold { 1 } else { 0 }
+    let all = Words { box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, face, size: i.size, align: i.align, from: 0, to: i.text.len() }
+    if !(i.kind is .Card) { return [all] }
+    let title = Words { box: pixel.Box { x: DOT, ..all.box }, face: 1, ..all }
+    let cut = i.text.find("\n") ?? i.text.len()
+    title.to = cut
+    if cut == i.text.len() { return [title] }
+    [title, Words { box: pixel.Box { y: UNDER, ..all.box }, size: i.size * 0.875, from: cut + 1, ..all }]
+}
+
+/// How wide text is without breaking it, and its longest word, both rounded up.
+priv fn Words.widths(w: Words, text: [u8], m: pixel.Measure) -> (f32, f32) {
+    let (all, word): (f32, f32) = (0.0, 0.0)
+    for r in m.rows(w.face, w.size, 0.0, text[w.from..w.to]) { all = all.max(r.w) }
+    let from = w.from
+    for i in w.from..=w.to {
+        if i == w.to || text[i] == ' ' || text[i] == '\n' {
+            word = word.max(m.width(w.face, w.size, text[from..i]))
+            from = i + 1
+        }
+    }
+    (all.ceil() + w.box.x, word.ceil() + w.box.x)
+}
+
+/// Break the parts into lines for a width. Answers how wide the longest is and how high they all are.
+priv fn lay(mut parts: Vec<Words>, text: [u8], width: f32, m: pixel.Measure) -> (f32, f32) {
+    let (wide, high): (f32, f32) = (0.0, 0.0)
+    for p in mut parts {
+        p.box.w = (width - p.box.x).max(1.0)
+        let rows = m.rows(p.face, p.size, p.box.w, text[p.from..p.to])
+        for r in rows { wide = wide.max(r.w.ceil() + p.box.x) }
+        p.box.h = rows.len().to_f32() * pixel.LEADING * p.size
+        high += p.box.y + p.box.h
+    }
+    (wide, high)
+}
+
+priv fn Room.inner(r: Room, v: f32, pad: f32) -> f32 { v * r.share - pad * 2.0 }
+
+priv fn Room.outer(r: Room, v: f32, pad: f32) -> f32 {
+    let out = (v + pad * 2.0) / r.share
+    if r.share < 1.0 { out.floor() + 1.0 } else { out }
+}
+
+/// Where an item sits, before it is turned: as big as it asks, but never smaller than its words
+/// need. An arrow's box is `Board.reach`.
+pub fn Item.fit(i: Item, m: pixel.Measure) -> pixel.Box {
+    if i.kind is .Ink {
+        let b = span(i.stroke())
+        return grown(b, i.width * 0.5)
+    }
+    let r = i.kind.room()
+    let out = pixel.Box { x: i.x, y: i.y, w: if i.w > 0.0 { i.w } else { r.least.x }, h: if i.h > 0.0 { i.h } else { r.least.y } }
+    if i.kind is .Frame | .Image || i.kind.is_shape() && i.text.is_empty() { return out }
+    let text: [u8] = i.text
+    let parts = i.parts()
+    let (all, word): (f32, f32) = (0.0, 0.0)
+    for p in parts {
+        let (a, w) = p.widths(text, m)
+        all = all.max(a)
+        word = word.max(w)
+    }
+    let least = word.min(r.line.min(240.0))
+    if i.w > 0.0 { out.w = out.w.max(r.outer(least, r.side)) } else {
+        let (wide, _) = lay(mut parts, text, all.min(r.line).max(least), m)
+        out.w = out.w.max(r.outer(wide, r.side))
+    }
+    let (_, high) = lay(mut parts, text, r.inner(out.w, r.side), m)
+    out.h = out.h.max(r.outer(high, r.top))
+    out
+}
+
+/// Where an item's words are in its box, before it is turned: one for its text, two for a card with
+/// a body, none for ink and pictures. An arrow's label is `Board.label`.
+pub fn Item.words(i: Item, box: pixel.Box, m: pixel.Measure) -> Vec<Words> {
+    if i.kind is .Ink | .Image | .Arrow { return [] }
+    let r = i.kind.room()
+    let parts = i.parts()
+    let width = r.inner(box.w, r.side)
+    let (_, high) = lay(mut parts, i.text, width, m)
+    let x = box.x + (box.w - width) * 0.5
+    let y = if i.kind is .Frame { box.y - OVER - high } else if i.kind.is_shape() { box.y + (box.h - high) * 0.5 } else { box.y + r.top }
+    for p in mut parts {
+        y += p.box.y
+        p.box.x += x
+        p.box.y = y
+        y += p.box.h
+    }
+    move parts
+}
+
+/// An arrow's label, in the middle of `at`.
+fn Item.label(i: Item, at: pixel.Pt, m: pixel.Measure) -> Option<Words> {
+    if i.text.is_empty() { return .None }
+    let parts = i.parts()
+    let (all, _) = parts[0].widths(i.text, m)
+    let (wide, high) = lay(mut parts, i.text, all.min(i.kind.room().line), m)
+    .Some(Words { box: pixel.Box { x: at.x - wide * 0.5, y: at.y - high * 0.5, w: wide, h: high }, ..parts[0] })
+}
+
+fn Words.inked(w: Words, text: [u8], m: pixel.Measure) -> pixel.Box {
+    let wide: f32 = 0.0
+    for r in m.rows(w.face, w.size, w.box.w, text[w.from..w.to]) { wide = wide.max(r.w) }
+    let left = match w.align { .Left => 0.0, .Center => 0.5, .Right => 1.0 }
+    pixel.Box { x: w.box.x + (w.box.w - wide) * left, w: wide, ..w.box }
+}
+
+/// Ink's points on the plane, before it is turned.
+pub fn Item.stroke(i: Item) -> Vec<pixel.Pt> { [pixel.pt(i.x + i.ink.pts[k * 3], i.y + i.ink.pts[k * 3 + 1]) for k in 0..i.ink.pts.len() / 3] }

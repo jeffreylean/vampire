@@ -1,0 +1,140 @@
+namespace board
+
+@inline
+fn plus(a: pixel.Pt, b: pixel.Pt, k: f32) -> pixel.Pt { pixel.pt(a.x + b.x * k, a.y + b.y * k) }
+
+@inline
+fn from_to(a: pixel.Pt, b: pixel.Pt) -> pixel.Pt { pixel.pt(b.x - a.x, b.y - a.y) }
+
+@inline
+fn middle(a: pixel.Pt, b: pixel.Pt) -> pixel.Pt { pixel.pt((a.x + b.x) * 0.5, (a.y + b.y) * 0.5) }
+
+@inline
+fn dot(a: pixel.Pt, b: pixel.Pt) -> f32 { a.x * b.x + a.y * b.y }
+
+@inline
+fn far(a: pixel.Pt) -> f32 { std.f32.sqrt(dot(a, a)) }
+
+/// The same way, one long; to the right when there is no way.
+fn unit(a: pixel.Pt) -> pixel.Pt {
+    let l = far(a)
+    if l > 0.0001 { pixel.pt(a.x / l, a.y / l) } else { pixel.pt(1.0, 0.0) }
+}
+
+/// A quarter turn clockwise on screen: to the right hand of whoever goes along `a`.
+@inline
+fn aside(a: pixel.Pt) -> pixel.Pt { pixel.pt(-a.y, a.x) }
+
+pub fn spin(p: pixel.Pt, about: pixel.Pt, turn: f32) -> pixel.Pt {
+    if turn == 0.0 { return p }
+    let (s, c) = std.f32.sin_cos(turn)
+    let d = from_to(about, p)
+    pixel.pt(about.x + d.x * c - d.y * s, about.y + d.x * s + d.y * c)
+}
+
+/// How far a point is from a segment.
+fn gap(p: pixel.Pt, a: pixel.Pt, b: pixel.Pt) -> f32 {
+    let d = from_to(a, b)
+    let l = dot(d, d)
+    let t = if l > 0.0 { (dot(from_to(a, p), d) / l).max(0.0).min(1.0) } else { 0.0 }
+    far(from_to(plus(a, d, t), p))
+}
+
+fn gap_to(p: pixel.Pt, line: Vec<pixel.Pt>) -> f32 {
+    let best: f32 = std.f32.MAX
+    for i in 0..line.len() { best = best.min(gap(p, line[pixel.most(i, 1) - 1], line[i])) }
+    best
+}
+
+/// The box around some points.
+pub fn span(pts: Vec<pixel.Pt>) -> pixel.Box {
+    if pts.len() == 0 { return pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let (x0, y0, x1, y1) = (pts[0].x, pts[0].y, pts[0].x, pts[0].y)
+    for p in pts {
+        x0 = x0.min(p.x)
+        y0 = y0.min(p.y)
+        x1 = x1.max(p.x)
+        y1 = y1.max(p.y)
+    }
+    pixel.Box { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+/// The box around two.
+pub fn both(a: pixel.Box, b: pixel.Box) -> pixel.Box {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y))
+    pixel.Box { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+fn grown(b: pixel.Box, by: f32) -> pixel.Box { pixel.Box { x: b.x - by, y: b.y - by, w: b.w + by * 2.0, h: b.h + by * 2.0 } }
+
+fn holds(b: pixel.Box, p: pixel.Pt) -> bool { p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h }
+
+fn holds_box(b: pixel.Box, c: pixel.Box) -> bool { c.x >= b.x && c.y >= b.y && c.x + c.w <= b.x + b.w && c.y + c.h <= b.y + b.h }
+
+fn meets(a: pixel.Box, b: pixel.Box) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+/// A path as a chain of points.
+pub fn flat(path: Vec<pixel.Seg>) -> Vec<pixel.Pt> {
+    let out: Vec<pixel.Pt> = []
+    for s in path {
+        match s {
+            .Move { p } | .Line { p } => out.push(p)
+            .Cubic { b, c, p } => {
+                let q = Bow { a: out[out.len() - 1], b, c, d: p }
+                for i in 1..=16u64 { out.push(q.at(i.to_f32() / 16.0)) }
+            }
+            .Close => out.push(out[0])
+        }
+    }
+    move out
+}
+
+@derive(Copy)
+struct Body { kind: Kind, box: pixel.Box, turn: f32 }
+
+fn Slot.body(s: Slot) -> Body { Body { kind: s.item.kind, box: s.box, turn: s.item.turn } }
+
+@inline
+fn center(b: pixel.Box) -> pixel.Pt { pixel.pt(b.x + b.w * 0.5, b.y + b.h * 0.5) }
+
+/// A point as the item sees it: from its middle, before the turn.
+fn Body.inward(b: Body, p: pixel.Pt) -> pixel.Pt {
+    let c = center(b.box)
+    from_to(c, spin(p, c, -b.turn))
+}
+
+/// How far out of the middle a point is, 1 on the outline.
+fn Body.depth(b: Body, p: pixel.Pt) -> f32 {
+    let d = b.inward(p)
+    let (x, y) = (d.x.abs() / (b.box.w * 0.5).max(0.01), d.y.abs() / (b.box.h * 0.5).max(0.01))
+    match b.kind {
+        .Ellipse => std.f32.sqrt(x * x + y * y)
+        .Diamond => x + y
+        _ => x.max(y)
+    }
+}
+
+/// Where the ray from the middle through `p` crosses the outline.
+fn Body.edge(b: Body, p: pixel.Pt) -> pixel.Pt {
+    let c = center(b.box)
+    let k = b.depth(p)
+    if k < 0.0001 { return spin(pixel.pt(b.box.x + b.box.w, c.y), c, b.turn) }
+    plus(c, from_to(c, p), 1.0 / k)
+}
+
+fn Body.rim(b: Body) -> Vec<pixel.Pt> {
+    let c = center(b.box)
+    let (w, h) = (b.box.w * 0.5, b.box.h * 0.5)
+    let out: Vec<pixel.Pt> = match b.kind {
+        .Diamond => [pixel.pt(c.x - w, c.y), pixel.pt(c.x, c.y - h), pixel.pt(c.x + w, c.y), pixel.pt(c.x, c.y + h)]
+        .Ellipse => [ellipse_at(c, w, h, i.to_f32() / 32.0 * std.f32.TAU) for i in 0..32u64]
+        _ => [pixel.pt(c.x - w, c.y - h), pixel.pt(c.x + w, c.y - h), pixel.pt(c.x + w, c.y + h), pixel.pt(c.x - w, c.y + h)]
+    }
+    for p in mut out { p = spin(p, c, b.turn) }
+    move out
+}
+
+priv fn ellipse_at(c: pixel.Pt, w: f32, h: f32, a: f32) -> pixel.Pt {
+    let (s, k) = std.f32.sin_cos(a)
+    pixel.pt(c.x + w * k, c.y + h * s)
+}
