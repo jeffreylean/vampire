@@ -262,6 +262,29 @@ pub fn Board.perform(mut b: Board, ops: Vec<Op>) -> Deed {
     Deed { changed: move changed, was: move was, title: (move title, b.title.clone()) }
 }
 
+/// What ops did that were done twice over, `d` being the second time: field by field what they changed
+/// then, or else what they changed the `first` time.
+pub fn Deed.or(move d: Deed, first: Deed) -> Deed {
+    for w in mut d.was { if first.was.find_index({ f => f.id == w.id }) is .Some(i) { w.fill(first.was[i]) } }
+    if d.title.0 == d.title.1 { d.title = (first.title.0.clone(), first.title.1.clone()) }
+    move d
+}
+
+priv fn Was.fill(mut w: Was, first: Was) {
+    if w.before == w.after {
+        w = first.clone()
+        return
+    }
+    let .Some(now) = w.after else { return }
+    let .Some(before) = w.before else { return }
+    let .Some(then) = first.after else { return }
+    let .Some(old) = first.before else { return }
+    let has = Fields { bits: then.differs(old).bits & ~now.differs(before).bits }
+    let from = before.clone()
+    let _ = from.patch(.{ item: old.clone(), has, clear: Fields.none() })
+    w.before = .Some(move from)
+}
+
 /// The ops that undo a deed on the board as it is now. Only what still is as the deed left it goes
 /// back, so nobody else's change is lost. To undo several, do the latest first and apply each
 /// before working out the next.
