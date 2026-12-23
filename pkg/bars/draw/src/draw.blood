@@ -1,0 +1,170 @@
+namespace draw
+
+const USAGE: str = "draw FONTS BOARD.json SHELF.json OUT.png [size=1280x800] [dpr=2] [dark=1] [touch=1] [link=away|sending] [STEP...]\nsteps: press=LABEL hold=LABEL hover=LABEL drag=X,Y click=X,Y menu=X,Y pick=ID,ID type=WORDS key=NAME wheel=X,Y,BY arrow=X,Y refuse=WHY"
+
+struct Seat { b: bars.Bars, d: desk.Desk, at: pixel.Pt, touch: bool }
+
+const NONE: desk.Mods = desk.Mods { shift: false, alt: false, cmd: false }
+
+priv fn number(text: str) -> f32 { (std.num.parse_f64(text) ?? 0.0).to_f32() }
+
+priv fn point(text: str) -> pixel.Pt {
+    let parts = text.split(",")
+    pixel.pt(number(parts[0]), if parts.len() > 1 { number(parts[1]) } else { 0.0 })
+}
+
+priv fn Seat.hand(mut s: Seat, e: desk.Event) needs { std.sys.Clock } {
+    if !s.b.feed(e, mut s.d) { let _ = s.d.feed(e, std.sys.Clock.now().to_f64() * 0.000001) }
+}
+
+priv fn Seat.tell(mut s: Seat, e: desk.Event) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    s.hand(e)
+    s.settle(20)
+}
+
+priv fn Seat.settle(mut s: Seat, ms: i64) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    for _ in 0..(ms + 19) / 20 {
+        std.sys.Clock.Test.advance(std.time.millis(20))
+        s.hand(.Tick)
+        for a in s.d.take_asks() { s.b.ask(a, mut s.d) }
+        let _ = s.b.tick(s.d)
+    }
+}
+
+priv fn Seat.move_to(mut s: Seat, at: pixel.Pt) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    s.at = at
+    if !s.touch { s.tell(.Move { id: 1, at, press: 0.0, mods: NONE }) }
+}
+
+priv fn Seat.down(mut s: Seat, at: pixel.Pt, button: u32) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    s.move_to(at)
+    s.tell(.Down { id: 1, by: if s.touch { .Touch } else { .Mouse }, button, at, press: 0.5, mods: NONE })
+}
+
+priv fn Seat.up(mut s: Seat) needs { std.sys.Clock, std.sys.Clock.TestControl } { s.tell(.Up { id: 1, at: s.at, mods: NONE }) }
+
+priv fn Seat.button(s: Seat, label: str) -> pixel.Pt needs { std.sys.Stdio } {
+    let all = s.b.buttons()
+    let i = all.find_index({ x => x.label == label }) ?? all.find_index({ x => x.label.starts_with(label) }) ?? all.len()
+    if i == all.len() {
+        std.sys.Stdio.eprintln("No button is called $label")
+        return pixel.pt(-10.0, -10.0)
+    }
+    pixel.pt(all[i].box.x + all[i].box.w * 0.5, all[i].box.y + all[i].box.h * 0.5)
+}
+
+priv fn Seat.step(mut s: Seat, what: str, to: str) needs { std.sys.Stdio, std.sys.Clock, std.sys.Clock.TestControl } {
+    match what.clone() {
+        "press" => {
+            let at = s.button(to)
+            s.down(at, 0)
+            s.up()
+        }
+        "hold" => {
+            let at = s.button(to)
+            s.down(at, 0)
+        }
+        "hover" => {
+            let at = s.button(to)
+            s.move_to(at)
+            s.settle(700)
+        }
+        "drag" => for i in 1..=4u64 {
+            let to = point(to)
+            s.at = pixel.pt(s.at.x + (to.x - s.at.x) * i.to_f32() / 4.0, s.at.y + (to.y - s.at.y) * i.to_f32() / 4.0)
+            s.tell(.Move { id: 1, at: s.at, press: 0.5, mods: NONE })
+        }
+        "click" => {
+            s.down(point(to), 0)
+            s.up()
+        }
+        "menu" => {
+            s.down(point(to), 2)
+            s.up()
+        }
+        "pick" => s.d.pick(to.split(","))
+        "type" => s.tell(.Words { text: to.clone() })
+        "key" => s.tell(.Key { key: to.clone(), code: "", mods: NONE })
+        "wheel" => s.tell(.Wheel { at: point(to), dx: 0.0, dy: number(to.split(",")[2]), mods: NONE })
+        "arrow" => {
+            s.d.act(.Use { tool: .Arrow })
+            let at = point(to)
+            s.down(pixel.pt(at.x - 160.0, at.y - 90.0), 0)
+            s.step("drag", to)
+            s.up()
+            s.move_to(pixel.pt(at.x, at.y))
+        }
+        "refuse" => s.b.ask(.Refused { why: to.clone() }, mut s.d)
+        _ => {}
+    }
+    s.settle(60)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, board.Bad } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            let args = std.os.args()
+            if args.len() < 4 {
+                std.sys.Stdio.eprintln(USAGE)
+                return 2
+            }
+            let t = pixel.Type.new()
+            for name in ["Inter-400.ttf", "Inter-600.ttf"] { if pixel.Font.open(std.sys.Fs.read("${args[0]}/$name")?) is .Some(f) { t.add(move f) } }
+            let on = board.Board.of(board.Canvas.read(std.sys.Fs.read(args[1])?)?, t.measure.clone())
+            let shelf = board.Board.of(board.Canvas.read(std.sys.Fs.read(args[2])?)?, t.measure.clone())
+            let s = Seat { b: bars.Bars.new(), d: desk.Desk.new(move on, 0, "me", 7), at: pixel.pt(-1.0, -1.0), touch: false }
+            let (w, h, dpr): (f32, f32, f32) = (1280.0, 800.0, 2.0)
+            let steps: Vec<(str, str)> = []
+            for a in args[4..] {
+                let cut = a.find("=") ?? a.len()
+                let (what, to): (str, str) = (a[0..cut].clone(), a[pixel.least(cut + 1, a.len())..].clone())
+                match what.clone() {
+                    "size" => {
+                        let parts = to.split("x")
+                        w = number(parts[0])
+                        h = number(parts[1])
+                    }
+                    "dpr" => dpr = number(to)
+                    "dark" => s.b.facts.dark = to == "1"
+                    "touch" => s.touch = to == "1"
+                    "link" => s.b.facts.link = if to == "away" { .Away } else { .Sending }
+                    _ => steps.push((move what, move to))
+                }
+            }
+            let day: u64 = 86_400_000
+            let now: u64 = 20_000 * day
+            s.b.facts.touch = s.touch
+            std.sys.Clock.Test.advance(std.time.seconds(20_000 * 86_400))
+            s.b.facts.name = "auth"
+            s.b.facts.shelf = .Some(move shelf)
+            s.b.facts.canvases = [
+                bars.Canvas { name: "auth", title: s.d.shown.title.clone(), changed: now - 40_000, items: 24 }
+                bars.Canvas { name: "week", title: "Plan for the week", changed: now - 3_000_000, items: 31 }
+                bars.Canvas { name: "shelf", title: "Shelf", changed: now - 4_000_000, items: 9 }
+                bars.Canvas { name: "talk", title: "A talk about how the compiler finds what each function borrows", changed: now - 5 * 3_600_000, items: 112 }
+                bars.Canvas { name: "house", title: "House", changed: now - day - 1000, items: 1 }
+                bars.Canvas { name: "empty", title: "", changed: now - 9 * day, items: 0 }
+                bars.Canvas { name: "jp", title: "旅行の計画", changed: now - 80 * day, items: 7 }
+            ]
+            let (top, right, bottom, left) = s.b.sides()
+            s.tell(.Size { w, h, top, right, bottom, left })
+            s.d.fit()
+            s.settle(1300)
+            for q in steps { s.step(q.0, q.1) }
+            s.settle(400)
+            let k = s.d.view.k * dpr
+            let out = pixel.Surface.new((w * dpr).to_u64(), (h * dpr).to_u64())
+            let plates = look.Plates.of(s.d.shown, s.b.facts.dark)
+            plates.frame(mut out, s.d.shown, look.Scene { view: pixel.View { cam: s.d.view.cam, k }, dpr }, mut t, pixel.Pictures.new())
+            s.b.draw(mut out, dpr, mut t, pixel.Pictures.new())
+            if s.b.field() is .Some(f) {
+                let (words, color) = if f.text.is_empty() { (f.hint.clone(), f.quiet) } else { ("${f.text}|", f.color) }
+                let mark: pixel.Mark = .Words { face: 0, size: f.size, at: pixel.pt(f.box.x, f.box.y + f.box.h * 0.5 + t.measure.cap * f.size * 0.5), text: std.bytes.of_str(words), color, alpha: 1.0 }
+                out.plate(pixel.Plate { marks: [move mark], turn: 0.0, about: pixel.pt(0.0, 0.0), alpha: 1.0 }, pixel.View { cam: pixel.pt(0.0, 0.0), k: dpr }, mut t, pixel.Pictures.new())
+            }
+            std.sys.Fs.write(args[3], look.png_of(out))?
+            if args.contains("labels=1") { for b in s.b.buttons() { std.sys.Stdio.eprintln(b.label) } }
+            0
+        }
+    }
+}

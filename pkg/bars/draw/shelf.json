@@ -1,0 +1,12 @@
+{"name":"shelf","title":"Shelf","n":0,"items":[
+{"id":"s1","kind":"card","x":0,"y":0,"w":180,"text":"Service\nWhat it answers for","hue":"blue","group":"g1"},
+{"id":"s2","kind":"card","x":280,"y":10,"w":160,"text":"Store\nWhat it keeps","hue":"green","group":"g1"},
+{"id":"s3","kind":"arrow","from":"s1","to":"s2","text":"reads","group":"g1"},
+{"id":"n1","kind":"note","x":0,"y":300,"w":150,"h":150,"text":"To decide","hue":"yellow"},
+{"id":"d1","kind":"diamond","x":300,"y":300,"w":150,"h":110,"text":"Ready?","hue":"violet","fill":"soft"},
+{"id":"e1","kind":"ellipse","x":600,"y":300,"w":120,"h":120,"hue":"red","fill":"hatch","rough":1},
+{"id":"f1","kind":"frame","x":0,"y":600,"w":420,"h":260,"text":"Week"},
+{"id":"f2","kind":"rect","x":30,"y":650,"w":100,"h":170,"text":"Mon","fill":"soft"},
+{"id":"f3","kind":"rect","x":160,"y":650,"w":100,"h":170,"text":"Tue","fill":"soft","hue":"blue"},
+{"id":"f4","kind":"rect","x":290,"y":650,"w":100,"h":170,"text":"Wed","fill":"soft","hue":"orange"}
+]}
