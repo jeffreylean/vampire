@@ -1,0 +1,182 @@
+namespace board
+
+fn written(e: Entry) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    e.write(mut out)
+    move out
+}
+
+fn read_back(e: Entry) -> Option<Entry> { try { .Some(Entry.read(written(e))?) } catch { Bad { why: _ } => .None } }
+
+fn accepts(on: Board, e: Entry) -> bool {
+    let _ = e.clone().check(on) catch { Bad { why: _ } => return false }
+    true
+}
+
+fn with(b: Board, e: Entry) -> Board {
+    let after = b.clone()
+    let _ = after.apply(e.ops)
+    move after
+}
+
+fn opened_again(b: Board) -> Option<Board> {
+    let out = std.bytes.Bytes.new()
+    b.write("c", 1, mut out)
+    try { .Some(Board.of(Canvas.read(out)?, b.measure.clone())) } catch { Bad { why: _ } => .None }
+}
+
+fn any_word<T: Word>(mut t: std.Tape, mut x: T) {
+    let n: u64 = 1
+    while Word.at<T>(n) is .Some(_) { n += 1 }
+    if Word.at<T>(t.pick(n)) is .Some(w) { x = w.1 }
+}
+
+fn any_number(mut t: std.Tape, lo: f64, hi: f64) -> f32 {
+    match t.pick(6) {
+        0 => 0.0
+        1 => 1.0
+        2 => lo.to_f32()
+        3 => hi.to_f32()
+        4 => t.int_span(-3_000_000, 3_000_000).to_f32()
+        _ => t.int_span(-3_000_000, 3_000_000).to_f32() / 1000.0
+    }
+}
+
+fn any_text(mut t: std.Tape, most: u64) -> str {
+    match t.pick(8) {
+        0 => ""
+        1 => "a"
+        2 => "a/b.c"
+        3 => "https://a"
+        4 => "canvas:a"
+        5 => "a".repeat(most)
+        6 => "a".repeat(most + 1)
+        _ => t.utf8(6)
+    }
+}
+
+fn any_point(mut t: std.Tape, lo: f64, hi: f64) -> Option<pixel.Pt> { if t.bool() { .Some(pixel.pt(any_number(mut t, lo, hi), any_number(mut t, lo, hi))) } else { .None } }
+
+fn any_end(mut t: std.Tape) -> End { End { id: any_text(mut t, 64), spot: any_point(mut t, 0.0, 1.0), last: any_point(mut t, -FAR, FAR) } }
+
+fn change_any(mut t: std.Tape, mut i: Item, f: Field) {
+    let r = FIELDS[std.EnumTag.tag(f)]
+    match f {
+        .Kind => i.kind = any_kind(mut t)
+        .X => i.x = any_number(mut t, r.lo, r.hi)
+        .Y => i.y = any_number(mut t, r.lo, r.hi)
+        .W => i.w = any_number(mut t, r.lo, r.hi)
+        .H => i.h = any_number(mut t, r.lo, r.hi)
+        .Turn => i.turn = any_number(mut t, r.lo, r.hi)
+        .Z => i.z = any_number(mut t, r.lo, r.hi)
+        .Text => i.text = any_text(mut t, r.hi.to_u64())
+        .Hue => any_word(mut t, mut i.hue)
+        .Fill => any_word(mut t, mut i.fill)
+        .Dash => any_word(mut t, mut i.dash)
+        .Width => i.width = any_number(mut t, r.lo, r.hi)
+        .Rough => i.rough = any_number(mut t, r.lo, r.hi)
+        .Alpha => i.alpha = any_number(mut t, r.lo, r.hi)
+        .Size => i.size = any_number(mut t, r.lo, r.hi)
+        .Bold => i.bold = t.bool()
+        .Align => any_word(mut t, mut i.align)
+        .Group => i.group = any_text(mut t, r.hi.to_u64())
+        .Link => i.link = any_text(mut t, r.hi.to_u64())
+        .Lock => i.lock = t.bool()
+        .By => i.by = any_text(mut t, r.hi.to_u64())
+        .From => i.line.from = any_end(mut t)
+        .To => i.line.to = any_end(mut t)
+        .Route => any_word(mut t, mut i.line.route)
+        .Bend => i.line.bend = any_number(mut t, r.lo, r.hi)
+        .Tail => any_word(mut t, mut i.line.tail)
+        .Head => any_word(mut t, mut i.line.head)
+        .Pts => i.ink.pts = t.vec<f32>(7) { mut t => any_number(mut t, -FAR, FAR) }
+        .Nib => any_word(mut t, mut i.ink.nib)
+        .Src => i.src = any_text(mut t, r.hi.to_u64())
+    }
+}
+
+fn any_kind(mut t: std.Tape) -> Kind { if t.pick(3) == 2 { .Ink } else { KINDS[t.pick(KINDS.len())].1 } }
+
+fn any_field(mut t: std.Tape) -> Field { if t.bool() { FIELDS[t.pick(FIELDS.len())].field } else if t.bool() { .Pts } else { .Kind } }
+
+fn any_op(mut t: std.Tape) -> Op {
+    let id = ["a", "a", "a", "b", "b", "a b"][t.pick(6)].clone()
+    match t.pick(6) {
+        0 => .Del { id: move id }
+        1 => .Title { to: any_text(mut t, 200) }
+        2 | 3 => {
+            let i = Item.new(id, any_kind(mut t))
+            if i.kind is .Ink { i.ink.pts = [0.0, 0.0, 1.0] }
+            for f in t.vec<Field>(3, any_field) { if !(f is .Kind) { change_any(mut t, mut i, f) } }
+            .Put { item: move i, top: t.bool() }
+        }
+        _ => {
+            let to = Patch { item: Item.new(id, .Rect), has: Fields.none(), clear: Fields.none() }
+            for f in t.vec<Field>(3, any_field) {
+                if t.bool() {
+                    to.clear.add(f)
+                    to.has.drop(f)
+                } else {
+                    change_any(mut t, mut to.item, f)
+                    to.has.add(f)
+                    to.clear.drop(f)
+                }
+            }
+            .Set { to: move to }
+        }
+    }
+}
+
+fn unsent(ops: Vec<Op>) -> Entry { Entry { n: 0, t: 0, by: "", turn: "", key: "", ops: ops.clone() } }
+
+fn any_entry(mut t: std.Tape, on: Board) -> Entry {
+    let e = unsent([any_op(mut t)])
+    t.assume(accepts(on, e))
+    t.show("entry", written(e).to_str() ?? "")
+    move e
+}
+
+fn any_board(mut t: std.Tape) -> Board {
+    let b = blank()
+    for _ in 0..t.pick(5) { b = with(b, any_entry(mut t, b)) }
+    move b
+}
+
+test "any entry a board takes can be written and read back, and does the same" {
+    verify.property(seed: 1, trials: 2000, shrink_replays: 4000) { mut t =>
+        let b = any_board(mut t)
+        let e = any_entry(mut t, b)
+        match read_back(e) {
+            .Some(again) => with(b, again) == with(b, e) && read_back(again) == .Some(again.clone())
+            .None => false
+        }
+    }
+}
+
+test "a canvas can be opened again after any entry it takes" {
+    verify.property(seed: 2, trials: 2000, shrink_replays: 4000) { mut t =>
+        let b = any_board(mut t)
+        opened_again(b) == .Some(b.clone())
+    }
+}
+
+test "any entry a board takes can be undone by one it takes too, and then the board is as before" {
+    verify.property(seed: 3, trials: 2000, shrink_replays: 4000) { mut t =>
+        let before = any_board(mut t)
+        let after = before.clone()
+        let deed = after.perform(any_entry(mut t, before).ops)
+        let undo = unsent(after.inverse(deed))
+        accepts(after, undo) && with(after, undo) == before
+    }
+}
+
+test "undoing an entry after someone else's is also an entry the board takes, and the canvas can be opened again" {
+    verify.property(seed: 4, trials: 2000, shrink_replays: 4000) { mut t =>
+        let b = any_board(mut t)
+        let deed = b.perform(any_entry(mut t, b).ops)
+        let later = with(b, any_entry(mut t, b))
+        let undo = unsent(later.inverse(deed))
+        let back = with(later, undo)
+        accepts(later, undo) && opened_again(back) == .Some(back.clone())
+    }
+}
