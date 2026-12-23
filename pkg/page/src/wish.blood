@@ -1,0 +1,265 @@
+/// What the bars and the keys wish for: canvases, files, the clipboard, the shelf.
+namespace page
+
+/// How much of a picture is loaded: the side it was last asked at, and whether that is still to come.
+@derive(Copy)
+struct Loaded { side: u32, waits: bool }
+
+/// A file or a picture to make once all it shows is loaded, or by `until` without the rest.
+struct Job { as: Option<bars.File>, ids: Vec<str>, dark: bool, until: f64 }
+
+struct Stowed { from: board.Board, ids: Vec<str> }
+
+@derive(std.Json)
+priv struct Title { title: str }
+
+/// The pixels to a unit in pictures.
+priv const FINE: f32 = 2.0
+
+priv const SIDE_MAX: u32 = 4096
+
+/// How long a thing on the shelf is shown, in CSS pixels, and how far apart they lie on its canvas.
+priv const TILE: f32 = 110.0
+priv const APART: f32 = 40.0
+
+fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys.Random } {
+    match w {
+        .Open { name } => p.open(name, true)
+        .Make { title, link } => p.ask("", .Make { link }, "/api/canvases", .Some(std.json.encode(Title { title: title.clone() })))
+        .Double { name } => p.ask("", .Make { link: false }, "/api/canvases/$name/copy", .Some("{}"))
+        .Trash { name } => p.ask(name, .Trash, "/api/canvases/$name/trash", .Some("{}"))
+        .List => p.ask("", .List, "/api/canvases", .None)
+        .Shelf => {
+            p.fetch(SHELF)
+            if p.seat(SHELF) is .Some(i) { p.seats[i].behind = true }
+        }
+        .Stow => {
+            let ids = p.seats[0].desk.carried()
+            if ids.len() == 0 { return }
+            p.stowed.push(Stowed { from: p.seats[0].desk.shown.clone(), ids: move ids })
+            p.fetch(SHELF)
+        }
+        .Unstow { id } => if p.seat(SHELF) is .Some(i) && p.seats[i].ready {
+            let shelf = p.seats[i].desk.shown
+            let ops = shelf.drop(bars.thing_of(shelf, id))
+            p.seats[i].desk.commit(move ops)
+        }
+        .Follow { link } => if link.starts_with("canvas:") { p.open(link[7..].clone(), true) } else { Browser.visit(link) }
+        .Upload => Browser.choose()
+        .Snapshot => Browser.snap()
+        .Cut => p.clip(true)
+        .Copy => p.clip(false)
+        .Paste => Browser.paste()
+        .Save { as, picked, dark } => p.job(.Some(as), picked, dark)
+        .CopyPicture { picked, dark } => {
+            // The browser lets a page use the clipboard only while a press is fresh.
+            Browser.copy("", "")
+            p.job(.None, picked, dark)
+        }
+        .Light { dark } => {
+            p.lit = true
+            Browser.keep("light", if dark { "dark" } else { "day" })
+            p.light(dark)
+        }
+    }
+}
+
+/// Something asked for in words: `open <name>`, `make <title>`, `double`, `trash`, `shelf`, `stow`,
+/// `save png|svg|pdf`, `picture`, `upload`, `snapshot`, `copy`, `cut`, `paste`, `dark`, `day`,
+/// `link <address>`, `title <text>`, or `act` and the name of one of `desk.ACTS`.
+fn Page.order(mut p: Page, what: str) -> bool needs { Browser, std.sys.Clock, std.sys.Random } {
+    let cut = what.find(" ") ?? what.len()
+    let rest = what[pixel.least(cut + 1, what.len())..].clone()
+    let name = p.seats[0].name.clone()
+    let picked = p.seats[0].desk.picked.len() > 0
+    let dark = p.bars.facts.dark
+    match what[0..cut] {
+        "open" => p.grant(.Open { name: move rest })
+        "make" => p.grant(.Make { title: move rest, link: picked })
+        "double" => p.grant(.Double { name: move name })
+        "trash" => p.grant(.Trash { name: move name })
+        "shelf" => p.grant(.Shelf)
+        "stow" => p.grant(.Stow)
+        "save" => p.grant(.Save { as: match rest { "svg" => .Svg, "pdf" => .Pdf, _ => .Png }, picked, dark })
+        "picture" => p.grant(.CopyPicture { picked, dark })
+        "upload" => p.grant(.Upload)
+        "snapshot" => p.grant(.Snapshot)
+        "copy" => p.grant(.Copy)
+        "cut" => p.grant(.Cut)
+        "paste" => p.grant(.Paste)
+        "dark" | "day" => p.grant(.Light { dark: what == "dark" })
+        "link" => p.seats[0].desk.set_link(rest, rest)
+        "title" => p.seats[0].desk.rename(rest)
+        "act" => {
+            for r in desk.ACTS { if r.name == rest && p.seats[0].desk.can(r.act) { p.seats[0].desk.act(r.act) } }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// The words of some items, as one reads them: from the top down, then from the left.
+priv fn words_of(b: board.Board, ids: Vec<str>) -> str {
+    let at = [s for s in 0..b.slots.len() if !b.slots[s].item.text.is_empty() && ids.contains(b.slots[s].item.id)]
+    at.sort_by { (a: u64, c: u64) -> std.Ordering =>
+        let (p, q) = (b.slots[a].box, b.slots[c].box)
+        if p.y < q.y || p.y == q.y && p.x < q.x { std.Ordering.Less } else { std.Ordering.Greater }
+    }
+    std.text.join([b.slots[s].item.text.clone() for s in at], "\n\n")
+}
+
+fn Page.clip(mut p: Page, cut: bool) needs { Browser, std.sys.Clock } {
+    let items = p.seats[0].desk.copy_text()
+    if items.is_empty() { return }
+    let ids = p.seats[0].desk.shown.family(p.seats[0].desk.picked.items())
+    let words = words_of(p.seats[0].desk.shown, ids)
+    Browser.copy(words, items)
+    p.job(.None, true, p.bars.facts.dark)
+    p.do_jobs()
+    if cut { p.seats[0].desk.act(.Delete) }
+    p.copied = (move words, move items)
+}
+
+fn Page.paste(mut p: Page, words: str, items: str) {
+    // Some browsers keep nothing but the words.
+    let known = if items.is_empty() && words == p.copied.0 { p.copied.1.clone() } else { items.clone() }
+    p.seats[0].desk.paste(if known.is_empty() { words } else { known })
+}
+
+/// Put down a picture, each of several a little further on.
+fn Page.place(mut p: Page, canvas: str, src: str, w: f32, h: f32, at: Vec<f32>, nth: u64) {
+    let .Some(i) = p.seat(canvas) else { return }
+    let was = p.seats[i].desk.hand.at
+    let on = if at.len() == 2 { pixel.pt(at[0], at[1]) } else if board.holds(p.seats[i].desk.clear, was) { was } else { board.center(p.seats[i].desk.clear) }
+    let by = nth.to_f32() * 24.0
+    p.seats[i].desk.hand.at = pixel.pt(on.x + by, on.y + by)
+    p.seats[i].desk.place_image(src, w, h)
+    p.seats[i].desk.hand.at = was
+}
+
+/// Put what is waiting on the shelf, each to the right of all that is there, as one thing.
+fn Page.stow(mut p: Page) {
+    let .Some(i) = p.seat(SHELF) else { return }
+    if !p.seats[i].ready { return }
+    for it in std.mem.take(mut p.stowed) {
+        let size = it.from.bounds_of(it.ids) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let all = p.seats[i].desk.everything() ?? pixel.Box { x: 0.0 - APART, y: 0.0, w: 0.0, h: 0.0 }
+        p.seats[i].desk.put_from(it.from, it.ids, pixel.pt(all.x + all.w + APART + size.w * 0.5, all.y + size.h * 0.5))
+        if p.seats[i].desk.units().len() > 1 { p.seats[i].desk.act(.Group) }
+    }
+    if p.seats[i].desk.take_changed().len() > 0 || p.bars.facts.shelf is .None { p.bars.facts.shelf = .Some(p.seats[i].desk.shown.clone()) }
+}
+
+priv fn Page.job(mut p: Page, as: Option<bars.File>, picked: bool, dark: bool) needs { std.sys.Clock } {
+    let d = p.seats[0].desk
+    p.jobs.push(Job { as, ids: if picked { d.shown.family(d.picked.items()) } else { [] }, dark, until: desk.now_ms() + 5000.0 })
+}
+
+/// Ask for a picture of a canvas at hand if it is to be larger than it is, or if the canvas may lack
+/// it. Answers whether it is still to come.
+priv fn Page.need(mut p: Page, i: u64, src: str, long: f32) -> bool needs { Browser } {
+    let side: u32 = 128
+    while side.to_f32() < long && side < SIDE_MAX { side *= 2 }
+    if p.pics.lookup(src) is .Some(l) {
+        if l.waits { return true }
+        if l.side >= side && p.seats[i].pics.contains(src) { return false }
+        if l.side > side { side = if l.side < SIDE_MAX { l.side } else { SIDE_MAX } }
+    }
+    Browser.picture(p.seats[i].name, src, side)
+    p.pics.insert(src.clone(), Loaded { side, waits: true })
+    true
+}
+
+fn Page.seek_pictures(mut p: Page) needs { Browser } {
+    let d = p.seats[0].desk
+    let (k, seen) = (d.view.k * p.glass.density(), d.seen())
+    for (src, long) in [(s.item.src.clone(), s.box.w.max(s.box.h) * k) for s in d.shown.slots if s.item.kind is .Image && !s.item.src.is_empty() && board.meets(s.box, board.grown(seen, 200.0 / d.view.k))] { let _ = p.need(0, src, long) }
+    if !p.bars.shelf { return }
+    let .Some(i) = p.seat(SHELF) else { return }
+    for src in [s.item.src.clone() for s in p.seats[i].desk.shown.slots if s.item.kind is .Image && !s.item.src.is_empty()] { let _ = p.need(i, src, TILE * p.glass.density()) }
+}
+
+/// A picture of a canvas came, no larger than it was asked for.
+pub fn Page.picture(mut p: Page, canvas: str, src: str, w: u64, h: u64, rgba: [u8]) needs { Browser } {
+    let l = p.pics.lookup(src) ?? Loaded { side: 0, waits: false }
+    let all = pixel.most(w, h).to_u32() < l.side
+    let _ = p.glass.pics.put(src, w, h, rgba)
+    p.came(canvas, src, if all { std.u32.MAX } else { l.side })
+    for s in p.seats[0].desk.shown.slots { if s.item.src == src { p.glass.plates.soil(s.item.id) } }
+    if p.bars.shelf { p.glass.soil_page(pixel.Box { x: 0.0, y: 0.0, w: p.w, h: p.h }) }
+    Browser.wake(0.0)
+}
+
+/// A picture isn't anywhere, so it isn't asked for again.
+fn Page.lost(mut p: Page, canvas: str, src: str) { p.came(canvas, src, std.u32.MAX) }
+
+priv fn Page.came(mut p: Page, canvas: str, src: str, side: u32) {
+    p.pics.insert(src.clone(), Loaded { side, waits: false })
+    if p.seat(canvas) is .Some(i) { let _ = p.seats[i].pics.insert(src.clone()) }
+}
+
+/// Ask for the letters the fonts lack, and once for each a large one that the server gets too.
+fn Page.seek_letters(mut p: Page) needs { Browser } {
+    for l in p.glass.type.lacking() {
+        let text = p.glass.type.spell(l.c)
+        let wide = p.glass.type.measure.advance(l.face, l.c)
+        Browser.glyph(l, text, wide * l.size.to_f32(), false)
+        if p.shared.insert("${l.face} $text") { Browser.glyph(pixel.Lack { size: 128, ..l }, text, wide * 128.0, true) }
+    }
+}
+
+/// A letter came, as `pixel.Type.give` takes it.
+pub fn Page.glyph(mut p: Page, l: pixel.Lack, w: u64, h: u64, dx: f32, dy: f32, rgba: [u8]) needs { Browser } {
+    p.glass.type.give(l, w, h, dx, dy, rgba)
+    p.glass.whole = true
+    Browser.wake(0.0)
+}
+
+fn Page.do_jobs(mut p: Page) needs { Browser, std.sys.Clock } {
+    let jobs = std.mem.take(mut p.jobs)
+    for j in move jobs {
+        if desk.now_ms() < j.until && p.lacks_for(j) {
+            p.due = p.due.min(j.until)
+            p.jobs.push(move j)
+        } else { p.finish(j) }
+    }
+}
+
+priv fn Page.lacks_for(mut p: Page, j: Job) -> bool needs { Browser } {
+    let ids: Set<str> = Set.new()
+    for id in j.ids { ids.insert(id.clone()) }
+    let some = [s.item.clone() for s in p.seats[0].desk.shown.slots if ids.len() == 0 || ids.contains(s.item.id)]
+    let out = false
+    for i in some {
+        if !i.src.is_empty() && p.need(0, i.src, i.w.max(i.h) * FINE) { out = true }
+        let text: [u8] = i.text
+        let at: u64 = 0
+        while at < text.len() {
+            let from = at
+            let c = pixel.letter(text, mut at)
+            for face in 0..2u64 { if p.glass.type.lacks(face, c) && p.glass.type.stamp(face, c, 0) is .None {
+                p.glass.type.want(face, c, text[from..at], i.size * FINE)
+                out = true
+            } }
+        }
+    }
+    p.seek_letters()
+    out
+}
+
+priv fn Page.finish(mut p: Page, j: Job) needs { Browser } {
+    let b = p.seats[0].desk.shown
+    if b.len() == 0 {
+        Browser.say("There is nothing on this canvas yet.", false)
+        return
+    }
+    let shot = look.Shot { ids: j.ids.clone(), dark: j.dark, scale: FINE }
+    let title = b.title.replace("/", "-").replace(":", "-").trim()
+    let name = if title.is_empty() { "Canvas" } else { title }
+    match j.as {
+        .None => Browser.art("", look.picture(b, shot, mut p.glass.type, p.glass.pics))
+        .Some(.Png) => Browser.art("$name.png", look.picture(b, shot, mut p.glass.type, p.glass.pics))
+        .Some(.Svg) => Browser.file("$name.svg", "image/svg+xml", look.picture_svg(b, shot, p.glass.type, p.glass.pics))
+        .Some(.Pdf) => Browser.file("$name.pdf", "application/pdf", look.picture_pdf(b, shot, p.glass.type, p.glass.pics))
+    }
+}

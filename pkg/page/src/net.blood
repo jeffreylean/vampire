@@ -1,0 +1,258 @@
+/// Keeping the canvases at hand in step with the server.
+namespace page
+
+struct Net {
+    sent: Vec<Sent>
+    made: u32
+    followed: str
+    live: Live
+    away: bool
+    /// How long to wait before trying again, longer each time.
+    pause: f64
+}
+
+struct Sent { id: u32, seat: str, what: What }
+
+/// What a request was for. `from` is the entry the page had when it asked for the whole canvas.
+@derive(Eq)
+enum What { Read { from: u64 }, Log, Ops { key: str }, List, Make { link: bool }, Trash }
+
+@derive(Copy, Eq)
+enum Live { Opening, Open, Shut { again: f64 } }
+
+/// How often the log is asked for while there is no stream, and a stream after one was refused.
+priv const POLL: f64 = 2000.0
+priv const STREAM: f64 = 15000.0
+priv const PAUSE: f64 = 500.0
+priv const PAUSE_MAX: f64 = 4000.0
+
+@derive(Copy, std.Json)
+priv struct Taken { n: u64, t: u64 }
+
+@derive(Copy, std.Json)
+priv struct At { n: u64 }
+
+@derive(std.Json)
+priv struct Named { name: str, title: str }
+
+@derive(std.Json)
+priv struct Row { name: str, title: str, changed: u64, items: u64 }
+
+@derive(std.Json)
+priv struct Fault { error: str = "" }
+
+priv fn told<T: std.Json>(text: str) -> Option<T> { try { .Some(std.json.decode<T>(text)?) } catch { std.json.Bad { .. } => .None } }
+
+fn Net.new() -> Net { Net { sent: [], made: 0, followed: "", live: .Shut { again: 0.0 }, away: false, pause: PAUSE } }
+
+fn Net.waits(n: Net, seat: str, for_ops: bool) -> bool { n.sent.any({ s => s.seat == seat && (if for_ops { s.what is .Ops { .. } } else { s.what is .Read { .. } | .Log }) }) }
+
+fn Page.ask(mut p: Page, seat: str, move what: What, url: str, body: Option<str>) needs { Browser } {
+    p.net.made += 1
+    Browser.ask(p.net.made, url, body)
+    p.net.sent.push(Sent { id: p.net.made, seat: seat.clone(), what: move what })
+}
+
+fn Page.tend(mut p: Page) needs { Browser, std.sys.Clock } {
+    let t = desk.now_ms()
+    p.due = std.f64.MAX
+    for i in 0..p.seats.len() {
+        let name = p.seats[i].name.clone()
+        if name.is_empty() {
+            // Without a canvas to open, the server says which there are.
+            if p.tab.is_empty() || p.net.sent.any({ s => s.what is .List | .Make { .. } }) { continue }
+            if t < p.seats[i].again { p.due = p.due.min(p.seats[i].again) } else { p.ask("", .List, "/api/canvases", .None) }
+            continue
+        }
+        let s = p.seats[i]
+        let shown = i == 0 && !(p.net.live is .Open) || s.name == SHELF && p.bars.shelf
+        let late = !s.ready || s.behind || s.desk.wants() is .Some(_) || p.seen && shown
+        if late && !p.net.waits(name, false) {
+            if t < s.again { p.due = p.due.min(s.again) } else if s.ready { p.ask(name, .Log, "/api/canvases/$name/log?after=${s.desk.sync.n}", .None) } else { p.ask(name, .Read { from: 0 }, "/api/canvases/$name", .None) }
+        }
+        if p.seats[i].ready && !p.net.waits(name, true) {
+            if p.seats[i].desk.next() is .Some(e) {
+                let body = std.bytes.Bytes.new()
+                e.entry().write(mut body)
+                p.ask(name, .Ops { key: e.entry().key.clone() }, "/api/canvases/$name/ops", .Some(body.to_str() ?? ""))
+            } else if p.seats[i].desk.due() is .Some(at) { p.due = p.due.min(at) }
+        }
+    }
+    p.follow(t)
+}
+
+priv fn Page.follow(mut p: Page, t: f64) needs { Browser } {
+    let want = if p.seen { p.seats[0].name.clone() } else { "" }
+    if want == p.net.followed {
+        let .Shut { again } = p.net.live else { return }
+        if want.is_empty() { return }
+        if t < again {
+            p.due = p.due.min(again)
+            return
+        }
+    }
+    Browser.follow(if want.is_empty() { "" } else { "/api/canvases/$want/live" })
+    p.net.live = if want.is_empty() { .Shut { again: 0.0 } } else { .Opening }
+    p.net.followed = move want
+}
+
+fn Page.streamed(mut p: Page, event: str, text: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    if p.net.followed.is_empty() || p.seats[0].name != p.net.followed { return }
+    let t = desk.now_ms()
+    match event {
+        "at" => {
+            p.net.live = .Open
+            let n = (std.json.decode<At>(text) ?? At { n: 0 }).n
+            if !p.seats[0].ready { return }
+            if n > p.seats[0].desk.sync.n { p.seats[0].behind = true }
+            p.seats[0].again = t
+            // The server may have less than it had, after a crash.
+            if n < p.seats[0].desk.sync.n { p.ask(p.net.followed.clone(), .Read { from: p.seats[0].desk.sync.n }, "/api/canvases/${p.net.followed}", .None) }
+        }
+        "entry" => if p.seats[0].ready { p.hear(0, text) } else { p.seats[0].behind = true }
+        "gone" => p.gone(p.net.followed.clone())
+        _ => {
+            p.net.live = .Shut { again: t + STREAM }
+            p.seats[0].again = p.seats[0].again.min(t)
+        }
+    }
+}
+
+priv fn Page.hear(mut p: Page, i: u64, text: str) needs { Browser } {
+    try { p.seats[i].desk.heard(board.Entry.read(text)?) } catch { board.Bad { why } => Browser.say("The server sent something this page can't read: $why", false) }
+}
+
+fn Page.answered(mut p: Page, id: u32, status: u32, text: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let .Some(k) = p.net.sent.find_index({ s => s.id == id }) else { return }
+    let .Some(Sent { seat, what, .. }) = p.net.sent.try_remove(k) else { return }
+    let t = desk.now_ms()
+    let lost = status == 0 || status >= 500 || status == 408 || status == 429
+    if lost {
+        if !p.net.away { Browser.say("The server isn't answering. What you do is kept here and sent when it is back.", true) }
+        p.net.away = true
+    } else if p.net.away {
+        p.net.away = false
+        p.net.pause = PAUSE
+        for s in mut p.seats { s.desk.hurry() }
+        if p.net.live is .Shut { .. } { p.net.live = .Shut { again: t } }
+    }
+    if p.seat(seat) is .Some(i) {
+        match what {
+            .Read { .. } | .Log => p.seats[i].again = t + if lost { p.net.pause } else { POLL }
+            .Ops { .. } => if lost { p.seats[i].desk.failed() }
+            .List | .Make { .. } => p.seats[i].again = t + p.net.pause
+            .Trash => {}
+        }
+    }
+    if lost {
+        p.net.pause = (p.net.pause * 2.0).min(PAUSE_MAX)
+        if what is .Make { .. } | .Trash { Browser.say("The server isn't answering, so that can't be done now.", false) }
+        return
+    }
+    let ok = status < 300
+    let why = if ok { "" } else { (std.json.decode<Fault>(text) ?? Fault {}).error }
+    match what {
+        .List => if ok { p.listed(std.json.decode<Vec<Row>>(text) ?? []) }
+        .Make { link } => if told<Named>(text) is .Some(n) { p.made(n.name, n.title, link) } else { Browser.say("That canvas couldn't be made: $why", false) }
+        .Trash => if ok { p.trashed(seat) } else { Browser.say("That canvas couldn't be thrown away: $why", false) }
+        .Read { from } => if status == 404 { p.gone(seat) } else if p.seat(seat) is .Some(i) { p.read(i, text, from) }
+        .Log => if status == 404 { p.gone(seat) } else if p.seat(seat) is .Some(i) {
+            p.seats[i].behind = false
+            let all = board.Entry.read_all(text) ?? []
+            for e in all { p.seats[i].desk.heard(e) }
+        }
+        .Ops { key } => if status == 404 { p.gone(seat) } else if p.seat(seat) is .Some(i) {
+            if ok && told<Taken>(text) is .Some(it) { p.seats[i].desk.taken(key, it.n, it.t) } else { p.seats[i].desk.refused(key, why) }
+        }
+    }
+}
+
+/// A canvas came. One that is open already is taken anew only if the server has less than it had.
+priv fn Page.read(mut p: Page, i: u64, text: str, from: u64) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let c = board.Canvas.read(text) catch {
+        board.Bad { why } => {
+            Browser.say("This canvas can't be read: $why", false)
+            return
+        }
+    }
+    let had = p.seats[i].ready
+    let n = c.n
+    if had && n >= from { return }
+    let d = new_desk(board.Board.of(move c, p.glass.type.measure.clone()), n)
+    let _ = d.feed(.Size { w: p.w, h: p.h, top: p.sides.0, right: p.sides.1, bottom: p.sides.2, left: p.sides.3 })
+    let left = p.seats[i].desk.unsent()
+    d.view = p.seats[i].desk.view
+    p.seats[i].desk = move d
+    p.seats[i].ready = true
+    if p.seats[i].name == SHELF { p.bars.facts.shelf = .None }
+    if had { let _ = p.seats[i].resume(left) } else { p.seats[i].look() }
+    Browser.claim("unsent/${p.seats[i].name}/")
+    if i == 0 { p.show_seat() }
+}
+
+priv fn Seat.resume(mut s: Seat, text: str) -> bool {
+    try {
+        s.desk.resume(text)?
+        true
+    } catch { board.Bad { .. } => false }
+}
+
+/// Take up what a page that is gone left unsent. A canvas that isn't at hand is fetched first, and
+/// claims it then.
+fn Page.take_up(mut p: Page, key: str, text: str) -> bool needs { Browser, std.sys.Random } {
+    let parts = key.split("/")
+    if parts.len() != 3 { return false }
+    p.fetch(parts[1])
+    let i = p.seat(parts[1]) ?? 0
+    if !p.seats[i].ready || p.seats[i].desk.sync.pending.len() > 0 || !p.seats[i].resume(text) { return false }
+    p.keep_unsent(i)
+    true
+}
+
+/// Keep what the server hasn't answered, whenever it is something else than before.
+fn Page.keep_unsent(mut p: Page, i: u64) needs { Browser } {
+    let all = p.seats[i].desk.sync.pending
+    let mark = if all.len() == 0 { "" } else { "${all.len()} ${all[0].entry().key} ${all[all.len() - 1].entry().key}" }
+    if mark == p.seats[i].mark { return }
+    Browser.keep("unsent/${p.seats[i].name}/${p.tab}", if mark.is_empty() { "" } else { p.seats[i].desk.unsent() })
+    p.seats[i].mark = move mark
+}
+
+/// A canvas isn't there, or not any more. What wasn't sent to it stays kept.
+priv fn Page.gone(mut p: Page, name: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let .Some(i) = p.seat(name) else { return }
+    let title = p.seats[i].desk.shown.title.clone()
+    let was = p.seats[i].ready
+    let _ = p.seats.try_remove(i)
+    if i > 0 { return }
+    Browser.say(if was { "“${if title.is_empty() { name } else { title }}” was moved to the trash." } else { "There is no canvas called “$name”." }, false)
+    p.elsewhere()
+}
+
+priv fn Page.elsewhere(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let next = p.seats.find_index { s => s.ready && s.name != SHELF }
+    let name = if next is .Some(i) { p.seats[i].name.clone() } else { "" }
+    p.sit(Seat.new(""))
+    Browser.keep("last", "")
+    if !name.is_empty() { p.open(name, false) }
+}
+
+priv fn Page.listed(mut p: Page, all: Vec<Row>) needs { Browser, std.sys.Clock, std.sys.Random } {
+    p.bars.facts.canvases = [bars.Canvas { name: r.name.clone(), title: r.title.clone(), changed: r.changed, items: r.items } for r in all]
+    if !p.seats[0].name.is_empty() { return }
+    if p.bars.facts.canvases.get_view(0) is .Some(c) { p.open(c.name.clone(), false) } else { p.ask("", .Make { link: false }, "/api/canvases", .Some("{\"title\":\"\"}")) }
+}
+
+priv fn Page.made(mut p: Page, name: str, title: str, link: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
+    if link { p.seats[0].desk.set_link("canvas:$name", title) }
+    p.open(name, !p.seats[0].name.is_empty())
+    p.ask("", .List, "/api/canvases", .None)
+}
+
+priv fn Page.trashed(mut p: Page, name: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    if p.seat(name) is .Some(i) {
+        let _ = p.seats.try_remove(i)
+        if i == 0 { p.elsewhere() }
+    }
+    p.ask("", .List, "/api/canvases", .None)
+}

@@ -1,0 +1,58 @@
+/// The parts of a frame to draw again, as squares of pixels.
+namespace page
+
+struct Tiles { w: u64, h: u64, across: u64, down: u64, on: Vec<bool> }
+
+/// Small enough that little is drawn for nothing, and large enough that there are few to go over.
+priv const SIDE: u64 = 32
+
+fn Tiles.new(w: u64, h: u64) -> Tiles {
+    let (across, down) = ((w + SIDE - 1) / SIDE, (h + SIDE - 1) / SIDE)
+    Tiles { w, h, across, down, on: Vec.filled(across * down, false) }
+}
+
+fn Tiles.add(mut t: Tiles, b: pixel.Box) {
+    let (x0, x1) = pixel.cells(b.x, b.x + b.w, 0, t.w)
+    let (y0, y1) = pixel.cells(b.y, b.y + b.h, 0, t.h)
+    if x1 <= x0 || y1 <= y0 { return }
+    for y in y0 / SIDE..=(y1 - 1) / SIDE { for x in x0 / SIDE..=(x1 - 1) / SIDE { t.on[y * t.across + x] = true } }
+}
+
+/// Take in a line as wide as twice `half`.
+fn Tiles.add_line(mut t: Tiles, a: pixel.Pt, b: pixel.Pt, half: f32) {
+    let steps = (board.far(board.from_to(a, b)) / SIDE.to_f32()).ceil().max(1.0).min(4096.0)
+    let was = a
+    for i in 1..=steps.to_u64() {
+        let now = board.plus(a, board.from_to(a, b), i.to_f32() / steps)
+        t.add(board.grown(board.span([was, now]), half))
+        was = now
+    }
+}
+
+fn Tiles.add_all(mut t: Tiles) { for x in mut t.on { x = true } }
+
+fn Tiles.join(mut t: Tiles, o: Tiles) { for i in 0..t.on.len() { t.on[i] = t.on[i] || o.on[i] } }
+
+/// All that was taken in, as few rectangles that don't overlap. Nothing is left.
+fn Tiles.take(mut t: Tiles) -> Vec<pixel.Clip> {
+    let out: Vec<pixel.Clip> = []
+    for y in 0..t.down {
+        let x: u64 = 0
+        while x < t.across {
+            if !t.on[y * t.across + x] {
+                x += 1
+                continue
+            }
+            let end = x
+            while end < t.across && t.on[y * t.across + end] { end += 1 }
+            let low = y
+            while low < t.down && t.on[low * t.across + x..low * t.across + end].all({ o => o }) {
+                for k in x..end { t.on[low * t.across + k] = false }
+                low += 1
+            }
+            out.push(pixel.Clip { x0: x * SIDE, y0: y * SIDE, x1: pixel.least(end * SIDE, t.w), y1: pixel.least(low * SIDE, t.h) })
+            x = end
+        }
+    }
+    move out
+}

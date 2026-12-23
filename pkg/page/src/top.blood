@@ -1,0 +1,156 @@
+/// What the desk puts on top of the items, in the accent: drawn in the pixels of the frame, so that
+/// it is as crisp and as big at every zoom.
+namespace page
+
+/// The marks, in pixels of the frame, and where they are.
+struct Top { marks: Vec<pixel.Mark>, tiles: Tiles }
+
+/// What turns the plane into pixels, how many of them go to a CSS pixel, and the colours.
+struct Pencil { view: pixel.View, dpr: f32, palette: look.Palette, top: Top }
+
+fn top_of(d: desk.Desk, o: desk.Overlay, view: pixel.View, dpr: f32, palette: look.Palette, w: u64, h: u64) -> Top {
+    let p = Pencil { view, dpr, palette: palette.clone(), top: Top { marks: [], tiles: Tiles.new(w, h) } }
+    let b = d.shown
+    if o.group is .Some(g) { p.rect(board.grown(g, 8.0 / view.k * dpr), 6.0, Line { width: 1.0, alpha: 0.6, dash: .Dashed }, 0.0) }
+    if o.over is .Some(id) && !d.picked.contains(id) { p.item(b, id, Line { width: 1.5, alpha: 0.5 }) }
+    if o.aim is .Some(id) { p.item(b, id, Line { width: 2.5 }) }
+    for g in o.guides { p.guide(g) }
+    if o.box is .Some(x) { p.rect(x, 0.0, Line { width: 1.0, alpha: 0.9 }, 0.08) }
+    p.lasso(o.lasso)
+    if o.frame is .Some(f) { p.frame(f) }
+    for q in o.ports { p.ring(q.at, if q.hot { 6.5 } else { 5.0 }, q.hot) }
+    let turn = if o.frame is .Some(f) { f.turn } else { 0.0 }
+    for g in o.grips { p.grip(g.0, g.1, turn) }
+    p.laser(o.laser)
+    let Pencil { top, .. } = move p
+    top
+}
+
+@derive(Copy)
+priv struct Line { width: f32, alpha: f32 = 1.0, dash: pixel.Dash = .Solid }
+
+priv fn Pencil.at(p: Pencil, q: pixel.Pt) -> pixel.Pt { pixel.pt((q.x - p.view.cam.x) * p.view.k, (q.y - p.view.cam.y) * p.view.k) }
+
+/// A path on the frame, filled with `fill` of the accent, or of a card's colour when that is less than 0.
+priv fn Pencil.draw(mut p: Pencil, move path: Vec<pixel.Seg>, l: Line, fill: f32) {
+    let width = l.width * p.dpr
+    let half = width * 0.5 + 1.0
+    if fill != 0.0 {
+        p.top.tiles.add(board.grown(pixel.bounds(path), half))
+        p.top.marks.push(.Fill { path: path.clone(), color: if fill < 0.0 { p.palette.card } else { p.palette.accent }, alpha: fill.abs() })
+    } else {
+        let line = board.flat(path)
+        for i in 1..line.len() { p.top.tiles.add_line(line[i - 1], line[i], half) }
+        // Closed paths come back to where they began.
+        if line.len() > 0 { p.top.tiles.add_line(line[line.len() - 1], line[0], if path[path.len() - 1] is .Close { half } else { 0.0 }) }
+    }
+    p.top.marks.push(.Stroke { path: move path, width, dash: l.dash, color: p.palette.accent, alpha: l.alpha })
+}
+
+/// The path of a plane's own, turned about a point, on the frame.
+priv fn Pencil.placed(p: Pencil, path: Vec<pixel.Seg>, turn: f32, about: pixel.Pt) -> Vec<pixel.Seg> {
+    let out: Vec<pixel.Seg> = []
+    for s in path {
+        out.push(match s {
+            .Move(q) => .Move(p.at(board.spin(q, about, turn)))
+            .Line(q) => .Line(p.at(board.spin(q, about, turn)))
+            .Cubic { b, c, p: q } => .Cubic { b: p.at(board.spin(b, about, turn)), c: p.at(board.spin(c, about, turn)), p: p.at(board.spin(q, about, turn)) }
+            .Close => .Close
+        })
+    }
+    move out
+}
+
+/// Where the middle of a line `width` wide goes for its edges to be sharp.
+priv fn sharp(v: f32, width: f32) -> f32 { if width.round().to_u64() % 2 == 1 { v.floor() + 0.5 } else { v.round() } }
+
+/// An upright box on the plane, its corners rounded by `r` CSS pixels.
+priv fn Pencil.rect(mut p: Pencil, b: pixel.Box, r: f32, l: Line, fill: f32) {
+    let w = (l.width * p.dpr).round().max(1.0)
+    let (a, z) = (p.at(pixel.pt(b.x, b.y)), p.at(pixel.pt(b.x + b.w, b.y + b.h)))
+    let (x, y) = (sharp(a.x, w), sharp(a.y, w))
+    p.draw(pixel.rounded(pixel.RRect { x, y, w: (sharp(z.x, w) - x).max(1.0), h: (sharp(z.y, w) - y).max(1.0), r: r * p.dpr }), Line { width: w / p.dpr, ..l }, fill)
+}
+
+priv fn Pencil.item(mut p: Pencil, b: board.Board, id: str, l: Line) {
+    let .Some(s) = b.find(id) else { return }
+    let i = b.slots[s].item
+    let path: Vec<pixel.Seg> = match i.kind {
+        .Arrow => b.wire_of(i).path.clone()
+        .Ink => {
+            let line = b.rim(s)
+            [if k == 0 { .Move(line[k]) } else { .Line(line[k]) } for k in 0..line.len()]
+        }
+        _ => look.outline(i.kind, b.slots[s].box, match i.kind { .Card => 10.0, .Frame => 14.0, .Rect | .Note => 4.0, _ => 1.0 })
+    }
+    let turn = if i.kind is .Arrow | .Ink { 0.0 } else { i.turn }
+    p.draw(p.placed(path, turn, board.center(b.slots[s].box)), l, 0.0)
+}
+
+/// The selection's frame, a little outside what is selected.
+priv fn Pencil.frame(mut p: Pencil, f: desk.Frame) {
+    let l = Line { width: 1.25 }
+    if f.turn == 0.0 { p.rect(f.box, 0.0, l, 0.0) } else { p.draw(p.placed(pixel.rounded(pixel.RRect { x: f.box.x, y: f.box.y, w: f.box.w, h: f.box.h, r: 0.0 }), f.turn, board.center(f.box)), l, 0.0) }
+}
+
+/// A small circle, full of the accent or with a card's colour in it.
+priv fn Pencil.ring(mut p: Pencil, at: pixel.Pt, r: f32, full: bool) {
+    let q = p.at(at)
+    let half = r * p.dpr
+    p.draw(pixel.rounded(pixel.RRect { x: q.x - half, y: q.y - half, w: half * 2.0, h: half * 2.0, r: half }), Line { width: 1.5 }, if full { 1.0 } else { -1.0 })
+}
+
+priv fn Pencil.grip(mut p: Pencil, g: desk.Grip, at: pixel.Pt, turn: f32) {
+    match g {
+        .Side { .. } => {
+            let q = p.at(at)
+            let half = (4.5 * p.dpr).round()
+            if turn == 0.0 { q = pixel.pt(sharp(q.x, 1.25 * p.dpr), sharp(q.y, 1.25 * p.dpr)) }
+            let square = pixel.rounded(pixel.RRect { x: q.x - half, y: q.y - half, w: half * 2.0, h: half * 2.0, r: 2.5 * p.dpr })
+            let flat = Pencil { view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, dpr: p.dpr, palette: p.palette.clone(), top: Top { marks: [], tiles: Tiles.new(0, 0) } }
+            p.draw(flat.placed(square, turn, q), Line { width: 1.25 }, -1.0)
+        }
+        .Turn | .Tail | .Head => p.ring(at, 5.0, false)
+        .Bend => p.ring(at, 4.0, true)
+    }
+}
+
+/// A line things are in line on, or a gap with a tick at each end.
+priv fn Pencil.guide(mut p: Pencil, g: desk.Guide) {
+    let l = Line { width: 1.0 }
+    let w = (l.width * p.dpr).round().max(1.0)
+    let (a, b, tick) = match g {
+        .Line { a, b } => (p.at(a), p.at(b), 0.0f32)
+        .Gap { a, b } => (p.at(a), p.at(b), 4.0 * p.dpr)
+    }
+    let up = (a.x - b.x).abs() < (a.y - b.y).abs()
+    if up {
+        a.x = sharp(a.x, w)
+        b.x = a.x
+    } else {
+        a.y = sharp(a.y, w)
+        b.y = a.y
+    }
+    let side = if up { pixel.pt(tick, 0.0) } else { pixel.pt(0.0, tick) }
+    let path: Vec<pixel.Seg> = [.Move(a), .Line(b)]
+    if tick > 0.0 { for e in [a, b] {
+        path.push(.Move(board.plus(e, side, -1.0)))
+        path.push(.Line(board.plus(e, side, 1.0)))
+    } }
+    p.draw(move path, l, 0.0)
+}
+
+priv fn Pencil.lasso(mut p: Pencil, ring: Vec<pixel.Pt>) {
+    if ring.len() < 2 { return }
+    let path: Vec<pixel.Seg> = [if k == 0 { .Move(p.at(ring[k])) } else { .Line(p.at(ring[k])) } for k in 0..ring.len()]
+    path.push(.Close)
+    p.draw(move path, Line { width: 1.25 }, 0.07)
+}
+
+priv fn Pencil.laser(mut p: Pencil, trail: Vec<(pixel.Pt, f32)>) {
+    for i in 1..trail.len() {
+        // A trail is lifted when there is nothing between two of its points for a while.
+        let path: Vec<pixel.Seg> = [.Move(p.at(trail[i - 1].0)), .Line(p.at(trail[i].0))]
+        p.draw(move path, Line { width: 5.0 * trail[i].1 }, 0.0)
+    }
+}

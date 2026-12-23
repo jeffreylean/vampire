@@ -1,0 +1,89 @@
+// Pointers, wheels, keys and the page's own comings and goings, told as they happen.
+import { tell } from './wasm.js'
+import { typing } from './field.js'
+
+const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+const mods = e => (e.shiftKey ? 1 : 0) | (e.altKey ? 2 : 0) | ((mac ? e.metaKey : e.ctrlKey) ? 4 : 0)
+const by = { mouse: 'Mouse', touch: 'Touch', pen: 'Pen' }
+
+export function listen(canvas) {
+  const point = (what, e, trail = []) => {
+    // Control and a click is the right button on a Mac.
+    const button = mac && e.ctrlKey && e.button === 0 ? 2 : Math.max(e.button, 0)
+    return tell({ Point: { what, id: e.pointerId, by: by[e.pointerType] ?? 'Mouse', button, x: e.clientX, y: e.clientY, press: e.pressure || 0.5, mods: mods(e), trail } })
+  }
+  const touches = new Set()
+
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') touches.add(e.pointerId)
+    canvas.setPointerCapture(e.pointerId)
+    if (!typing()) canvas.focus({ preventScroll: true })
+    point('Down', e)
+  })
+  canvas.addEventListener('pointermove', e => {
+    const all = e.getCoalescedEvents?.() ?? []
+    point('Move', e, all.slice(0, -1).flatMap(p => [p.clientX, p.clientY, p.pressure || 0.5]))
+  })
+  for (const [name, what] of [['pointerup', 'Up'], ['pointercancel', 'Cancel']]) {
+    canvas.addEventListener(name, e => {
+      touches.delete(e.pointerId)
+      point(what, e)
+    })
+  }
+  canvas.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') point('Leave', e) })
+  // The keyboard stays where the page puts it, and nothing is selected or dragged by the browser.
+  canvas.addEventListener('mousedown', e => e.preventDefault())
+  addEventListener('contextmenu', e => { if (!typing(e.target)) e.preventDefault() })
+
+  const wheel = (e, dx, dy, held) => tell({ Wheel: { x: e.clientX, y: e.clientY, dx, dy, mods: held } })
+  addEventListener('wheel', e => {
+    e.preventDefault()
+    const unit = [1, 16, innerHeight][e.deltaMode]
+    // A pinch on a trackpad comes with Control held.
+    wheel(e, e.deltaX * unit, e.deltaY * unit, mods(e) | (e.ctrlKey ? 4 : 0))
+  }, { passive: false })
+
+  // Safari has events of its own for a pinch on a trackpad.
+  let scale = 1
+  addEventListener('gesturestart', e => {
+    e.preventDefault()
+    scale = 1
+  })
+  addEventListener('gesturechange', e => {
+    e.preventDefault()
+    if (!touches.size) wheel(e, 0, -100 * Math.log(e.scale / scale), 4)
+    scale = e.scale
+  })
+  addEventListener('gestureend', e => e.preventDefault())
+
+  const key = (down, e) => {
+    if (e.isComposing || e.keyCode === 229) return
+    if (mac && e.ctrlKey) return
+    if (e.target.tagName === 'BUTTON' && [' ', 'Enter', 'Tab'].includes(e.key)) return
+    if (e.target.closest?.('dialog')) return
+    const held = e.getModifierState('AltGraph') ? e.shiftKey ? 1 : 0 : mods(e)
+    if (tell({ Key: { down, key: e.key, code: e.code, mods: held } })) e.preventDefault()
+  }
+  addEventListener('keydown', e => key(true, e))
+  addEventListener('keyup', e => key(false, e))
+  addEventListener('blur', () => tell('Blur'))
+
+  document.addEventListener('visibilitychange', () => tell({ Seen: { on: !document.hidden } }))
+  addEventListener('pagehide', () => tell('Leave'))
+  addEventListener('pageshow', e => { if (e.persisted) tell({ Seen: { on: true } }) })
+
+  // The browser's own count of its pixels is the exact one, but while it plays another screen it
+  // leaves the ratio out.
+  const size = exact => {
+    const { width: w, height: h } = canvas.getBoundingClientRect(), dpr = devicePixelRatio
+    if (!w || !h) return
+    const [wide, high] = exact && Math.abs(exact.inlineSize - w * dpr) < 2 ? [exact.inlineSize, exact.blockSize] : [Math.round(w * dpr), Math.round(h * dpr)]
+    tell({ Size: { w, h, wide, high, dpr } })
+  }
+  const seen = new ResizeObserver(([e]) => size(e.devicePixelContentBoxSize?.[0]))
+  try { seen.observe(canvas, { box: 'device-pixel-content-box' }) } catch {
+    seen.observe(canvas)
+    addEventListener('resize', () => size())
+  }
+  size()
+}

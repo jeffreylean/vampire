@@ -1,0 +1,52 @@
+/// What JavaScript calls. Everything else about the page is in `Page`.
+namespace page
+
+pub fn root() -> u64 { 1 }
+
+@export("canvas_open")
+pub fn canvas_open() -> u64 needs { Js } { std.hot.box_new<Page>(provide { Browser.Random } { Page.new() }) }
+
+/// A font file: first the plain weight, then the bold.
+@export("canvas_font")
+pub fn canvas_font(page: u64, data: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return false }
+    defer { std.hot.box_put<Page>(page, move p) }
+    p.font(data)
+}
+
+/// Some `News` as JSON. Answers whether the browser is to leave it alone.
+@export("canvas_tell")
+pub fn canvas_tell(page: u64, json: [u8]) -> bool needs { Js } {
+    let news = try { std.json.decode<News>(std.text.from_utf8_lossy(json))? } catch { std.json.Bad { .. } => return false }
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return false }
+    defer { std.hot.box_put<Page>(page, move p) }
+    provide { Browser.Live, Browser.Clock, Browser.Random } { p.tell(news) }
+}
+
+@export("canvas_answer")
+pub fn canvas_answer(page: u64, id: u32, status: u32, text: [u8]) needs { Js } {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
+    defer { std.hot.box_put<Page>(page, move p) }
+    provide { Browser.Live, Browser.Clock, Browser.Random } { p.answer(id, status, std.text.from_utf8_lossy(text)) }
+}
+
+@export("canvas_frame")
+pub fn canvas_frame(page: u64) needs { Js } {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
+    defer { std.hot.box_put<Page>(page, move p) }
+    provide { Browser.Live, Browser.Clock, Browser.Random } { p.frame() }
+}
+
+@export("canvas_picture")
+pub fn canvas_picture(page: u64, canvas: [u8], src: [u8], w: u32, h: u32, rgba: [u8]) needs { Js } {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
+    defer { std.hot.box_put<Page>(page, move p) }
+    provide { Browser.Live } { p.picture(std.text.from_utf8_lossy(canvas), std.text.from_utf8_lossy(src), w.to_u64(), h.to_u64(), rgba) }
+}
+
+@export("canvas_glyph")
+pub fn canvas_glyph(page: u64, c: u32, face: u32, size: u32, w: u32, h: u32, dx: f32, dy: f32, rgba: [u8]) needs { Js } {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
+    defer { std.hot.box_put<Page>(page, move p) }
+    provide { Browser.Live } { p.glyph(pixel.Lack { c, face: face.to_u64(), size }, w.to_u64(), h.to_u64(), dx, dy, rgba) }
+}

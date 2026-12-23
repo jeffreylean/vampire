@@ -1,0 +1,196 @@
+/// What the page asks of the browser around it.
+namespace page
+
+/// Nothing here waits. What comes of a thing asked is told later, as `News`, a picture or a glyph.
+pub shareable service Browser {
+    /// Hand over the part `c` of a frame.
+    fn show(s: pixel.Surface, c: pixel.Clip);
+    /// Come back after so many milliseconds, or at the next frame for 0. Only the last one counts.
+    fn wake(ms: f64);
+    /// Ask the server: with a POST when there is a body. The answer comes with `id`.
+    fn ask(id: u32, url: str, body: Option<str>);
+    /// Follow a canvas's stream, in place of any other; "" for none.
+    fn follow(url: str);
+    /// Keep a text beyond this page, or forget it with "".
+    fn keep(key: str, value: str);
+    fn kept(key: str) -> str;
+    /// Hold a name for as long as this page lives.
+    fn hold(name: str);
+    /// Hand in the kept texts whose keys start so and whose last part no living page holds, now or
+    /// once its page is gone. Each is forgotten when it is accepted.
+    fn claim(stem: str);
+    fn address(name: str, push: bool);
+    fn title(text: str);
+    /// Tell the person: on the page, or with `quiet` only to those who have it read to them.
+    fn say(text: str, quiet: bool);
+    fn cursor(css: str);
+    fn light(dark: bool);
+    fn field(f: Option<Field>);
+    fn buttons(all: Vec<bars.Button>);
+    /// Put words on the clipboard, with the same as the canvas's own items, and a picture that
+    /// follows from `art` with no name.
+    fn copy(words: str, items: str);
+    fn paste();
+    fn visit(link: str);
+    /// Choose pictures from files, or take one. Each comes as `News.Image`.
+    fn choose();
+    fn snap();
+    /// Load a picture of a canvas, no more than `side` pixels long. One that canvas lacks is looked
+    /// for in the others, and copied from there.
+    fn picture(canvas: str, src: str, side: u32);
+    /// Draw a glyph with the system's fonts, `wide` pixels from one letter to the next. With `share`
+    /// on it goes to the server too, for its own pictures.
+    fn glyph(l: pixel.Lack, text: str, wide: f32, share: bool);
+    /// Save a file, or a picture as a PNG; one without a name is for the clipboard.
+    fn file(name: str, kind: str, bytes: Vec<u8>);
+    fn art(name: str, s: pixel.Surface);
+}
+
+/// A real text field over words that are drawn, laid out in the units of the words and then put in
+/// place by the matrix `at`, as CSS writes it.
+@derive(Eq, Show, std.Json)
+pub struct Field {
+    /// Which words. When it changes the field is filled with `text`; from then on it keeps its own.
+    key: str
+    text: str
+    label: str
+    hint: str
+    /// The colour of `hint`.
+    quiet: str
+    many: bool
+    at: Vec<f32>
+    w: f32
+    align: str
+    parts: Vec<Part>
+}
+
+/// Lines that look alike: a card's title is one and its body another. `y` and `h` are where the part
+/// is, and `base` how far below `y` its first line stands.
+@derive(Eq, Show, std.Json)
+pub struct Part { y: f32, h: f32, base: f32, size: f32, bold: bool, inset: f32, color: str }
+
+@derive(std.Json)
+priv struct Hidden { label: str, x: f32, y: f32, w: f32, h: f32, on: bool, off: bool }
+
+shareable extern service Js {
+    fn now() -> f64 = "host_now";
+    fn wall() -> f64 = "host_wall";
+    fn chance(mut out: [u8]) = "host_chance";
+    fn show(px: [u32], w: u32, h: u32, x: u32, y: u32, wide: u32, high: u32) = "host_show";
+    fn wake(ms: f64) = "host_wake";
+    fn ask(id: u32, url: [u8], body: [u8], post: u32) = "host_ask";
+    fn follow(url: [u8]) = "host_follow";
+    fn keep(key: [u8], value: [u8]) = "host_keep";
+    fn kept(key: [u8]) -> u32 = "host_kept";
+    fn read(mut out: [u8]) = "host_read";
+    fn hold(name: [u8]) = "host_hold";
+    fn claim(stem: [u8]) = "host_claim";
+    fn address(name: [u8], push: u32) = "host_address";
+    fn title(text: [u8]) = "host_title";
+    fn say(text: [u8], quiet: u32) = "host_say";
+    fn cursor(css: [u8]) = "host_cursor";
+    fn light(dark: u32) = "host_light";
+    fn field(json: [u8]) = "host_field";
+    fn buttons(json: [u8]) = "host_buttons";
+    fn copy(words: [u8], items: [u8]) = "host_copy";
+    fn paste() = "host_paste";
+    fn visit(link: [u8]) = "host_visit";
+    fn choose() = "host_choose";
+    fn snap() = "host_snap";
+    fn picture(canvas: [u8], src: [u8], side: u32) = "host_picture";
+    fn glyph(c: u32, face: u32, size: u32, text: [u8], wide: f32, share: u32) = "host_glyph";
+    fn file(name: [u8], kind: [u8], bytes: [u8]) = "host_file";
+    fn art(name: [u8], px: [u32], w: u32) = "host_art";
+}
+
+priv fn bit(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+pub layer Browser.Live: Browser needs { Js } {
+    fn show(s: pixel.Surface, c: pixel.Clip) { Js.show(s.px, s.w.to_u32(), s.h.to_u32(), c.x0.to_u32(), c.y0.to_u32(), (c.x1 - c.x0).to_u32(), (c.y1 - c.y0).to_u32()) }
+    fn wake(ms: f64) { Js.wake(ms) }
+    fn ask(id: u32, url: str, body: Option<str>) { if body is .Some(b) { Js.ask(id, url, b, 1) } else { Js.ask(id, url, "", 0) } }
+    fn follow(url: str) { Js.follow(url) }
+    fn keep(key: str, value: str) { Js.keep(key, value) }
+    fn kept(key: str) -> str {
+        let out: Vec<u8> = Vec.filled(Js.kept(key).to_u64(), 0)
+        Js.read(mut out)
+        std.text.from_utf8_lossy(out)
+    }
+    fn hold(name: str) { Js.hold(name) }
+    fn claim(stem: str) { Js.claim(stem) }
+    fn address(name: str, push: bool) { Js.address(name, bit(push)) }
+    fn title(text: str) { Js.title(text) }
+    fn say(text: str, quiet: bool) { Js.say(text, bit(quiet)) }
+    fn cursor(css: str) { Js.cursor(css) }
+    fn light(dark: bool) { Js.light(bit(dark)) }
+    fn field(f: Option<Field>) { Js.field(std.json.encode(f)) }
+    fn buttons(all: Vec<bars.Button>) { Js.buttons(std.json.encode([Hidden { label: b.label.clone(), x: b.box.x, y: b.box.y, w: b.box.w, h: b.box.h, on: b.on, off: b.off } for b in all])) }
+    fn copy(words: str, items: str) { Js.copy(words, items) }
+    fn paste() { Js.paste() }
+    fn visit(link: str) { Js.visit(link) }
+    fn choose() { Js.choose() }
+    fn snap() { Js.snap() }
+    fn picture(canvas: str, src: str, side: u32) { Js.picture(canvas, src, side) }
+    fn glyph(l: pixel.Lack, text: str, wide: f32, share: bool) { Js.glyph(l.c, l.face.to_u32(), l.size, text, wide, bit(share)) }
+    fn file(name: str, kind: str, bytes: Vec<u8>) { Js.file(name, kind, bytes) }
+    fn art(name: str, s: pixel.Surface) { Js.art(name, s.px, s.w.to_u32()) }
+}
+
+pub layer Browser.Clock: std.sys.Clock needs { Js } {
+    fn now() -> u64 { (Js.now() * 1.0e6).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: (Js.wall() * 1.0e6).to_i64() } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+pub layer Browser.Random: std.sys.Random needs { Js } {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let out: Vec<u8> = Vec.filled(n, 0)
+        Js.chance(mut out)
+        out
+    }
+}
+
+/// What a page without a browser was asked, one line each: the operation and what it was given.
+pub shareable service Asked {
+    fn take() -> Vec<str>;
+    /// The kept texts, as `key=value`.
+    fn store() -> Vec<str>;
+}
+
+struct Memory { asked: Vec<str>, kept: Map<str, str> }
+
+priv fn Memory.new() -> std.sync.Shared<std.sync.Mutex<Memory>> { std.sync.Shared.new_mutex<Memory>(Memory { asked: [], kept: Map.new() }) }
+
+priv fn note(m: std.sync.Shared<std.sync.Mutex<Memory>>, line: str) { m.with_mutex(|mut s: Memory| { s.asked.push(line.clone()) }) }
+
+/// A browser for tests, which keeps what it was asked and does nothing about it but `keep`.
+pub layer Browser.Memory: Browser, Asked {
+    let m: std.sync.Shared<std.sync.Mutex<Memory>> = Memory.new()
+    fn take() -> Vec<str> { m.with_mutex(|mut s: Memory| -> Vec<str> { std.mem.take(mut s.asked) }) }
+    fn store() -> Vec<str> { m.with_mutex(|mut s: Memory| -> Vec<str> { ["$k=${s.kept.get(k) ?? ""}" for k in s.kept.keys()] }) }
+    fn keep(key: str, value: str) { m.with_mutex(|mut s: Memory| { if value.is_empty() { let _ = s.kept.remove(key) } else { s.kept.insert(key.clone(), value.clone()) } }) }
+    fn kept(key: str) -> str { m.with_mutex(|mut s: Memory| -> str { s.kept.get(key) ?? "" }) }
+    fn show(_s: pixel.Surface, _c: pixel.Clip) { () }
+    fn wake(ms: f64) { note(m, "wake $ms") }
+    fn ask(id: u32, url: str, body: Option<str>) { note(m, "ask $id $url ${body ?? ""}") }
+    fn follow(url: str) { note(m, "follow $url") }
+    fn hold(name: str) { note(m, "hold $name") }
+    fn claim(stem: str) { note(m, "claim $stem") }
+    fn address(name: str, push: bool) { note(m, "address $name $push") }
+    fn title(text: str) { note(m, "title $text") }
+    fn say(text: str, _quiet: bool) { note(m, "say $text") }
+    fn cursor(css: str) { note(m, "cursor $css") }
+    fn light(dark: bool) { note(m, "light $dark") }
+    fn field(f: Option<Field>) { note(m, "field ${std.json.encode(f)}") }
+    fn buttons(all: Vec<bars.Button>) { note(m, "buttons ${all.len()}") }
+    fn copy(words: str, items: str) { note(m, "copy $words $items") }
+    fn paste() { note(m, "paste") }
+    fn visit(link: str) { note(m, "visit $link") }
+    fn choose() { note(m, "choose") }
+    fn snap() { note(m, "snap") }
+    fn picture(canvas: str, src: str, side: u32) { note(m, "picture $canvas $src $side") }
+    fn glyph(l: pixel.Lack, text: str, _wide: f32, share: bool) { note(m, "glyph $text ${l.size} $share") }
+    fn file(name: str, kind: str, bytes: Vec<u8>) { note(m, "file $name $kind ${bytes.len()}") }
+    fn art(name: str, s: pixel.Surface) { note(m, "art $name ${s.w} ${s.h}") }
+}

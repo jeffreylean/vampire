@@ -1,0 +1,182 @@
+/// The frame: what the browser is shown, drawn again only where something changed.
+namespace page
+
+/// Where the plane is on the frame, in whole pixels, so that a pan can slide what is there.
+@derive(Copy, Eq, Show)
+struct Spot { x: i64, y: i64, k: f32 }
+
+fn Spot.of(v: pixel.View, dpr: f32) -> Spot {
+    let k = v.k * dpr
+    Spot { x: (v.cam.x * k).round().to_i64(), y: (v.cam.y * k).round().to_i64(), k }
+}
+
+fn Spot.view(s: Spot) -> pixel.View { pixel.View { cam: pixel.pt(s.x.to_f32() / s.k, s.y.to_f32() / s.k), k: s.k } }
+
+struct Glass {
+    plates: look.Plates
+    type: pixel.Type
+    pics: pixel.Pictures
+    /// The items alone, and with what goes on top of them.
+    ground: pixel.Surface
+    screen: pixel.Surface
+    /// The browser's pixels, how many of them go to a CSS pixel, and the share of them that is drawn.
+    w: u64
+    h: u64
+    dpr: f32
+    share: f32
+    spot: Spot
+    bare: str
+    faint: Set<str>
+    grid: bool
+    top: Top
+    /// A part of the page that is to be laid down again, in CSS pixels.
+    stale: Option<pixel.Box>
+    whole: bool
+    pace: Pace
+}
+
+/// How long whole frames take, for `share`.
+@derive(Copy)
+priv struct Pace { was_whole: bool, slow: u64, wary: bool, last: f64 }
+
+/// A whole frame that takes longer than this, in milliseconds, is slow, and this many in a row are
+/// too many; once they have been, two are.
+priv const SLOW: f32 = 20.0
+priv const SLOW_ROW: u64 = 6
+
+/// How long after the last whole frame there is time for a sharp one.
+priv const REST: f64 = 400.0
+
+fn Glass.new() -> Glass {
+    Glass {
+        plates: look.Plates.new(false), type: pixel.Type.new(), pics: pixel.Pictures.new()
+        ground: pixel.Surface.new(1, 1), screen: pixel.Surface.new(1, 1), w: 1, h: 1, dpr: 1.0, share: 1.0
+        spot: Spot { x: 0, y: 0, k: 1.0 }, bare: "", faint: Set.new(), grid: false, top: Top { marks: [], tiles: Tiles.new(1, 1) }, stale: .None
+        whole: true, pace: Pace { was_whole: false, slow: 0, wary: false, last: 0.0 }
+    }
+}
+
+/// The pixels of the frame to a CSS pixel.
+fn Glass.density(g: Glass) -> f32 { g.dpr * g.share }
+
+/// The view the next frame of a desk is drawn with, in CSS pixels.
+fn Glass.view_of(g: Glass, d: desk.Desk) -> pixel.View { pixel.View { cam: Spot.of(d.view, g.density()).view().cam, k: d.view.k } }
+
+fn Glass.size(mut g: Glass, w: u64, h: u64, dpr: f32) {
+    g.w = pixel.most(w, 1)
+    g.h = pixel.most(h, 1)
+    g.dpr = dpr
+    g.resize()
+}
+
+priv fn Glass.resize(mut g: Glass) {
+    let (w, h) = (pixel.most((g.w.to_f32() * g.share).round().to_u64(), 1), pixel.most((g.h.to_f32() * g.share).round().to_u64(), 1))
+    g.ground.resize(w, h)
+    g.screen.resize(w, h)
+    g.whole = true
+}
+
+fn Glass.show_board(mut g: Glass, b: board.Board, dark: bool) {
+    g.plates = look.Plates.of(b, dark)
+    g.whole = true
+}
+
+fn Glass.soil_page(mut g: Glass, b: pixel.Box) { g.stale = .Some(if g.stale is .Some(a) { board.both(a, b) } else { b }) }
+
+/// Say how long the last frame took, handing it over included. When whole ones keep being slow,
+/// fewer pixels are drawn.
+fn Glass.took(mut g: Glass, ms: f32) {
+    if !g.pace.was_whole { return }
+    g.pace.slow = if ms > SLOW { g.pace.slow + 1 } else { 0 }
+    if g.pace.slow < if g.pace.wary { 2 } else { SLOW_ROW } || g.share <= 0.5 { return }
+    g.share -= 0.25
+    g.pace.slow = 0
+    g.pace.wary = true
+    g.resize()
+}
+
+fn Glass.due(g: Glass) -> Option<f64> { if g.share < 1.0 { .Some(g.pace.last + REST) } else { .None } }
+
+/// Draw what changed since the last frame. Answers the parts of `screen` that are different.
+fn Glass.frame(mut g: Glass, mut d: desk.Desk, mut b: bars.Bars) -> Vec<pixel.Clip> needs { std.sys.Clock } {
+    let t = desk.now_ms()
+    if g.due() is .Some(at) && t >= at {
+        g.share = 1.0
+        g.resize()
+    }
+    let dpr = g.density()
+    g.plates.update(d.shown, d.take_changed())
+    let o = d.overlay()
+    g.soil(d, o)
+    let to = Spot.of(d.view, dpr)
+    let whole = g.whole || to.k != g.spot.k || d.grid != g.grid
+    let slid = to.x != g.spot.x || to.y != g.spot.y
+    let tiles = Tiles.new(g.ground.w, g.ground.h)
+    let parts = g.plates.changed()
+    if whole { tiles.add_all() } else {
+        if slid { g.slide(to, mut tiles) }
+        let v = to.view()
+        for p in parts { tiles.add(on_frame(p, v)) }
+    }
+    g.spot = to
+    g.grid = d.grid
+    g.whole = false
+    g.pace.was_whole = whole
+    if whole { g.pace.last = t }
+    let over = tiles.clone()
+    g.draw_ground(d.shown, tiles.take())
+    let top = top_of(d, o, to.view(), dpr, g.plates.palette, g.screen.w, g.screen.h)
+    if whole || slid { over.add_all() } else if top.marks != g.top.marks {
+        over.join(g.top.tiles)
+        over.join(top.tiles)
+    }
+    g.top = move top
+    if g.stale.take() is .Some(p) { over.add(pixel.Box { x: p.x * dpr, y: p.y * dpr, w: p.w * dpr, h: p.h * dpr }) }
+    let out = over.take()
+    for c in out {
+        g.screen.clip = c
+        g.screen.lay(g.ground)
+        g.screen.plate(pixel.Plate { marks: g.top.marks.clone(), turn: 0.0, about: pixel.pt(0.0, 0.0), alpha: 1.0 }, pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, mut g.type, g.pics)
+        b.draw(mut g.screen, dpr, mut g.type, g.pics)
+    }
+    g.screen.reset_clip()
+    move out
+}
+
+priv fn on_frame(b: pixel.Box, v: pixel.View) -> pixel.Box { pixel.Box { x: (b.x - v.cam.x) * v.k, y: (b.y - v.cam.y) * v.k, w: b.w * v.k, h: b.h * v.k } }
+
+/// Items whose words come or go, and those that fade or come back.
+priv fn Glass.soil(mut g: Glass, d: desk.Desk, o: desk.Overlay) {
+    let bare = if d.editing() is .Some(e) { e.id } else { "" }
+    if bare != g.bare {
+        for id in [g.bare.clone(), bare.clone()] { if !id.is_empty() { g.plates.soil(id) } }
+        g.bare = move bare
+    }
+    let faint: Set<str> = Set.new()
+    for id in o.fading { faint.insert(id.clone()) }
+    for id in faint.items_view() { if !g.faint.contains(id) { g.plates.soil(id) } }
+    for id in g.faint.items_view() { if !faint.contains(id) { g.plates.soil(id) } }
+    g.faint = move faint
+}
+
+priv fn Glass.slide(mut g: Glass, to: Spot, mut tiles: Tiles) {
+    let (dx, dy) = (g.spot.x - to.x, g.spot.y - to.y)
+    let (w, h) = (g.ground.w.to_f32(), g.ground.h.to_f32())
+    let (x, y) = (dx.to_f32(), dy.to_f32())
+    if x.abs() >= w || y.abs() >= h {
+        tiles.add_all()
+        return
+    }
+    g.ground.scroll(dx, dy)
+    if dx != 0 { tiles.add(pixel.Box { x: if dx > 0 { 0.0 } else { w + x }, y: 0.0, w: x.abs(), h }) }
+    if dy != 0 { tiles.add(pixel.Box { x: 0.0, y: if dy > 0 { 0.0 } else { h + y }, w, h: y.abs() }) }
+}
+
+priv fn Glass.draw_ground(mut g: Glass, b: board.Board, parts: Vec<pixel.Clip>) {
+    let scene = look.Scene { view: g.spot.view(), dpr: g.density(), bare: g.bare.clone(), faint: g.faint.clone(), grid: if g.grid { desk.GRID } else { 0.0 } }
+    for c in parts {
+        g.ground.clip = c
+        g.plates.frame(mut g.ground, b, scene, mut g.type, g.pics)
+    }
+    g.ground.reset_clip()
+}
