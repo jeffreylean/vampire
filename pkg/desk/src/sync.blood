@@ -141,7 +141,7 @@ fn Sync.undo(mut s: Sync, redo: bool) -> Undone fails { board.Bad } {
     }
 }
 
-priv fn Sync.unmake(s: Sync, key: str) -> Vec<board.Op> { if s.deeds.index_of_opt(key) is .Some(i) { s.base.inverse(s.deeds.values_view()[i]) } else { [] } }
+priv fn Sync.unmake(s: Sync, key: str) -> Vec<board.Op> { if s.deeds.index_of_opt(key) is .Some(i) { board.stamp(s.base.inverse(s.deeds.values_view()[i]), s.by) } else { [] } }
 
 /// Build `base` again out of `truth`, given the ids that changed there since the last time. What
 /// each pending entry did is worked out anew, so that undoing it goes back to what the others have

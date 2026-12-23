@@ -37,9 +37,10 @@ fn World.log_it(mut w: World, e: board.Entry) fails { board.Bad } {
     let text = std.bytes.Bytes.new()
     e.write(mut text)
     let c = board.Entry.read(text)?.check(w.truth)?
-    let _ = w.truth.apply(c.entry().ops)
+    let ops = board.stamp(c.entry().ops.clone(), e.by)
+    let _ = w.truth.apply(ops)
     let n = w.log.len() + 1
-    w.log.push(board.Entry { n, t: n, ..c.entry().to_owned() })
+    w.log.push(board.Entry { n, t: n, ops: move ops, ..c.entry().to_owned() })
 }
 
 const START: str = r#"{"id":"a","x":0,"y":0,"w":120,"h":80,"text":"One","fill":"solid"},{"id":"b","kind":"ellipse","x":300,"y":20,"w":140,"h":90,"z":1},{"id":"c","kind":"card","x":80,"y":250,"text":"Card\nand more","z":2},{"id":"n","kind":"note","x":400,"y":300,"w":120,"h":120,"text":"Note","z":3,"turn":0.4},{"id":"t","kind":"text","x":250,"y":180,"text":"Some words","z":4},{"id":"f","kind":"frame","x":560,"y":60,"w":220,"h":260,"text":"Frame","z":-1},{"id":"g","x":600,"y":120,"w":60,"h":60,"group":"q","z":5},{"id":"h","kind":"diamond","x":690,"y":120,"w":60,"h":60,"group":"q","z":6},{"id":"i","kind":"ink","x":20,"y":420,"pts":[0,0,0.5,60,40,0.5,120,0,0.5],"z":7},{"id":"w","kind":"arrow","from":{"id":"a"},"to":{"id":"b"},"z":8},{"id":"v","kind":"arrow","from":{"id":"b"},"to":{"id":"n"},"route":"elbow","z":9}"#

@@ -108,6 +108,20 @@ test "undo goes back over many steps, and redo comes forward" {
     assert !h.d.can(.Redo)
 }
 
+test "what comes back without a maker is by the one who brought it back, here and in the log" {
+    let h = sit(PAIR, 1.0)?
+    h.click(50.0, 30.0, NONE)
+    let _ = h.key("Delete", NONE)
+    let _ = h.serve()
+    h.undo()
+    let e = h.serve()
+    let log = board_with("{\"id\":\"b\",\"x\":300,\"w\":100,\"h\":60,\"fill\":\"solid\"}")?
+    let _ = log.apply(board.stamp(e.ops.clone(), e.by))
+    assert h.item("a").by == "me" && h.d.shown == log
+    let _ = h.key("y", CMD)
+    assert h.d.shown.find("a") is .None
+}
+
 test "an undo leaves what others changed since, and gives back what they had made of it before" {
     let h = sit(PAIR, 1.0)?
     h.drag(50.0, 30.0, 60.0, 40.0, NONE)
@@ -242,6 +256,7 @@ test "more than the server takes at once goes in parts, and is undone as one" {
     for i in 0..6000u64 {
         let it = board.Item.new("i$i", .Rect)
         it.x = i.to_f32() * 10.0
+        it.by = "you"
         many.push(.Put { item: move it, top: false })
     }
     let _ = b.apply(many)
