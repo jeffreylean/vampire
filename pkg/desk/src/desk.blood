@@ -103,7 +103,7 @@ pub fn Desk.new(move on: board.Board, n: u64, by: str, seed: u64) -> Desk
         view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, page: pixel.pt(1280.0, 800.0), clear: pixel.Box { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 }, glide: .None, now: 0.0, ticked: 0.0
         tool: .Select, keep: false, grid: false, grid_snap: false, snap: true
         picked: Set.new(), inside: "", doing: .Nothing, was_picked: [], was_inside: "", pan: .Still, fingers: [], stylus: false, space: false
-        hand: Hand { by: .Mouse, id: 0, at: pixel.pt(-1.0e4, -1.0e4), press: 0.5, mods: Mods {}, from: pixel.pt(0.0, 0.0), start: pixel.pt(0.0, 0.0), since: -1.0e9, moved: false }
+        hand: Hand { by: .Mouse, id: 0, at: pixel.pt(-1.0e4, -1.0e4), press: 0.5, mods: Mods {}, from: pixel.pt(0.0, 0.0), start: pixel.pt(0.0, 0.0), since: LONG_AGO, moved: false }
         over_item: .None, ringed: .None, aim: .None, guides: [], walls: .None, offer: .None
         next: blank.clone(), next_mark: board.Patch.of(move mark, [.Hue, .Width]), copied_style: .None, laser: [], asks: []
     }
@@ -186,7 +186,6 @@ fn Desk.follow(mut d: Desk, move ids: Vec<str>) {
     d.forget_gone()
 }
 
-/// Make `shown` the same as `base`, which has changed `ids` meanwhile.
 priv fn Desk.uncover(mut d: Desk, move ids: Vec<str>) {
     ids.append_move(d.over_ids.items())
     d.saw(d.shown.reset_to(d.sync.base, ids))

@@ -34,7 +34,7 @@ pub fn Desk.overlay(d: Desk) -> Overlay {
     let one = d.only_picked()
     let still = d.doing is .Nothing | .Size { .. } | .Turn { .. } | .Tip { .. } | .Bend { .. }
     let laser: Vec<(pixel.Pt, f32)> = []
-    for s in d.laser { laser.push((s.at, (1.0 - (d.now - s.t) / LASER).max(0.0).min(1.0).to_f32())) }
+    for s in d.laser { laser.push((s.at, (1.0 - (d.now - s.t) / LASER_MS).max(0.0).min(1.0).to_f32())) }
     Overlay {
         frame: if one is .Some(i) && i.kind is .Arrow || d.doing is .Restyle { .. } { .None } else { d.frame() }
         grips: if still { d.grips() } else { [] }

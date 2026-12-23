@@ -73,8 +73,8 @@ fn Sync.resume(mut s: Sync, text: str, mut why_lost: Vec<str>) -> Vec<str> fails
 }
 
 priv fn Sync.strike_lost(mut s: Sync) {
-    for turn in s.undoing.keys() { if !s.pending.any({ c => c.entry().turn == turn }) { s.call_off(turn) } }
+    for turn in s.undoing.keys() { if !s.pending.any({ c => c.entry().turn == turn }) { s.call_off_undo(turn) } }
     let gone: Vec<str> = []
     for turns in [s.undos.view_of(), s.redos.view_of()] { for t in turns { for k in t.keys { if !s.deeds.contains(k) { gone.push(k.clone()) } } } }
-    s.strike(gone)
+    s.cross_off(gone)
 }

@@ -3,7 +3,7 @@ namespace desk
 pub const ZOOM_MIN: f32 = 0.05
 pub const ZOOM_MAX: f32 = 8.0
 
-priv const GLIDE: f64 = 260.0
+priv const GLIDE_MS: f64 = 260.0
 
 @derive(Copy)
 struct Glide { from: pixel.View, to: pixel.View, since: f64 }
@@ -74,7 +74,7 @@ pub fn Desk.go_to(mut d: Desk, id: str) {
 }
 
 priv fn Glide.at(g: Glide, t: f64) -> pixel.View {
-    let s = ((t - g.since) / GLIDE).max(0.0).min(1.0).to_f32()
+    let s = ((t - g.since) / GLIDE_MS).max(0.0).min(1.0).to_f32()
     if s >= 1.0 { return g.to }
     let e = 1.0 - (1.0 - s) * (1.0 - s) * (1.0 - s)
     let k = g.from.k * std.f32.pow(g.to.k / g.from.k, e)
@@ -86,5 +86,5 @@ priv fn Glide.at(g: Glide, t: f64) -> pixel.View {
 fn Desk.move_view(mut d: Desk) {
     let .Some(g) = d.glide else { return }
     d.view = g.at(d.now)
-    if d.now - g.since >= GLIDE { d.glide = .None }
+    if d.now - g.since >= GLIDE_MS { d.glide = .None }
 }

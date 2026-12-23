@@ -1,4 +1,3 @@
-/// What can be undone and redone: turns of entries, and what each entry did.
 namespace desk
 
 priv const TURNS: u64 = 500
@@ -6,15 +5,13 @@ priv const TURNS: u64 = 500
 @derive(std.Json)
 struct Turn { keys: Vec<str> }
 
-/// A turn that is on its way to being undone, or redone.
 @derive(std.Json)
 struct Undoing { turn: Turn, redo: bool }
 
 /// The ids `base` may be different by, and those of the items that came back.
 struct Undone { ids: Vec<str>, back: Vec<str> }
 
-/// Something new was done: it can be undone, and what was undone before can't be redone any more.
-fn Sync.did(mut s: Sync, move keys: Vec<str>) {
+fn Sync.remember(mut s: Sync, move keys: Vec<str>) {
     s.undos.push(Turn { keys: move keys })
     let gone = std.mem.take(mut s.redos)
     s.forget(gone)
@@ -25,8 +22,7 @@ priv fn Sync.forget(mut s: Sync, turns: Vec<Turn>) { for t in turns { for k in t
 
 priv fn Sync.stack(mut s: Sync, redo: bool, move t: Turn) { if redo { s.redos.push(move t) } else { s.undos.push(move t) } }
 
-/// Forget entries that came to nothing.
-fn Sync.strike(mut s: Sync, keys: Vec<str>) {
+fn Sync.cross_off(mut s: Sync, keys: Vec<str>) {
     for k in keys { let _ = s.deeds.remove(k) }
     without(mut s.undos, keys)
     without(mut s.redos, keys)
@@ -39,7 +35,6 @@ priv fn without(mut turns: Vec<Turn>, keys: Vec<str>) {
 
 priv fn Turn.drop(mut t: Turn, keys: Vec<str>) { t.keys.retain { k => !keys.any({ x => x == k }) } }
 
-/// The ops that undo an entry on `base` as it is now.
 priv fn Sync.unmake(s: Sync, key: str) -> Vec<board.Op> { if s.deeds.index_of_opt(key) is .Some(i) { board.stamp(s.base.inverse(s.deeds.values_view()[i]), s.by) } else { [] } }
 
 /// Undo a turn, or redo one. One that nothing is left of, because others have changed it all since,
@@ -55,7 +50,7 @@ fn Sync.undo(mut s: Sync, redo: bool) -> Undone fails { board.Bad } {
             let ops = s.unmake(target)
             for o in ops { if o is .Put { item, top: _ } { out.back.push(item.id.clone()) } }
             let new = s.send(ops, turn, mut out.ids) catch { board.Bad { why } => {
-                s.call_off(turn)
+                s.call_off_undo(turn)
                 let _ = s.rebase([])
                 fail board.Bad { why }
             } }
@@ -71,10 +66,8 @@ fn Sync.undo(mut s: Sync, redo: bool) -> Undone fails { board.Bad } {
     }
 }
 
-/// Work out again how to undo an entry, for those in the queue that do. When it takes more of them
-/// than it did, the rest go in new ones.
 fn Sync.undo_anew(mut s: Sync, target: str, were: Vec<board.Checked>, mut ids: Vec<str>) {
-    let parts = in_parts(s.unmake(target))
+    let parts = split_by_request(s.unmake(target))
     let last = were[were.len() - 1].entry()
     for i in 0..pixel.most(parts.len(), were.len()) {
         let ops: Vec<board.Op> = parts.get(i) ?? []
@@ -91,19 +84,16 @@ fn Sync.undo_anew(mut s: Sync, target: str, were: Vec<board.Checked>, mut ids: V
 
 priv fn join(mut t: Turn, mate: str, key: str) { if t.keys.find_index({ k => k == mate }) is .Some(i) { t.keys.insert(i + 1, key.clone()) ?? () } }
 
-/// Give up undoing a turn: what the server hasn't had of that goes, and what is left of the turn can
-/// be undone again.
-fn Sync.call_off(mut s: Sync, turn: str) {
+fn Sync.call_off_undo(mut s: Sync, turn: str) {
     let gone: Vec<str> = []
     for c in s.pending { if c.entry().turn == turn { gone.push(c.entry().key.clone()) } }
     s.pending.retain { c => c.entry().turn != turn }
     for k in gone { let _ = s.undoes.remove(k) }
-    s.strike(gone)
+    s.cross_off(gone)
     if s.undoing.remove(turn) is .Some(u) { s.stack(u.redo, move u.turn) }
 }
 
-/// An undo that has left the queue: once all of it has, what it undid is forgotten.
-fn Sync.settle(mut s: Sync, c: board.Checked) {
+fn Sync.forget_what_it_undid(mut s: Sync, c: board.Checked) {
     let e = c.entry()
     let .Some(target) = s.undoes.remove(e.key) else { return }
     if !s.undoes.values_view().any({ x => x == target }) { let _ = s.deeds.remove(target) }

@@ -34,15 +34,14 @@ pub struct Sync {
 
 priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
 
-/// A number as a name, as short as can be.
-fn name_of(n: u64) -> str {
+fn short_name(n: u64) -> str {
     let out = DIGITS[n % 36..n % 36 + 1].clone()
-    if n < 36 { out } else { "${name_of(n / 36)}$out" }
+    if n < 36 { out } else { "${short_name(n / 36)}$out" }
 }
 
 /// `seed` has to be new for every page that opens a canvas: ids start with it.
 fn Sync.new(move truth: board.Board, n: u64, by: str, seed: u64) -> Sync {
-    Sync { by: by.clone(), salt: name_of(seed), made: 0, n, pending: [], base: truth.clone(), apart: Set.new(), truth: move truth, post: .Rest, asked: "", asked_before: .None, early: [], deeds: Map.new(), undoes: Map.new(), undoing: Map.new(), undos: [], redos: [] }
+    Sync { by: by.clone(), salt: short_name(seed), made: 0, n, pending: [], base: truth.clone(), apart: Set.new(), truth: move truth, post: .Rest, asked: "", asked_before: .None, early: [], deeds: Map.new(), undoes: Map.new(), undoing: Map.new(), undos: [], redos: [] }
 }
 
 fn Sync.fresh(mut s: Sync) -> str {
@@ -58,7 +57,7 @@ fn Sync.commit(mut s: Sync, move ops: Vec<board.Op>) -> Vec<str> fails { board.B
     if some.len() == 0 { return [] }
     let turn = s.fresh()
     let ids: Vec<str> = []
-    s.did(s.send(some, turn, mut ids)?)
+    s.remember(s.send(some, turn, mut ids)?)
     move ids
 }
 
@@ -80,18 +79,16 @@ priv fn Sync.what_changes(s: Sync, o: board.Op) -> Option<board.Op> {
     if changes { .Some(o.clone()) } else { .None }
 }
 
-/// What a request has at most beside its ops: `by`, `turn` and `key`.
-priv const AROUND_OPS: u64 = 1024
+priv const BESIDE_OPS_BYTES: u64 = 1024
 
-/// Ops in parts that each go in one request.
-fn in_parts(ops: Vec<board.Op>) -> Vec<Vec<board.Op>> {
+fn split_by_request(ops: Vec<board.Op>) -> Vec<Vec<board.Op>> {
     let out: Vec<Vec<board.Op>> = []
     let (part, bytes): (Vec<board.Op>, u64) = ([], 0)
     let text = std.bytes.Bytes.new()
     for o in ops {
         text.clear()
         o.write(mut text)
-        if part.len() == board.OPS_MAX || bytes + text.len() + 1 > board.ENTRY_BYTES - AROUND_OPS {
+        if part.len() == board.OPS_MAX || bytes + text.len() + 1 > board.ENTRY_BYTES - BESIDE_OPS_BYTES {
             out.push(std.mem.take(mut part))
             bytes = 0
         }
@@ -109,7 +106,7 @@ fn Sync.entry(s: Sync, turn: str, key: str, ops: Vec<board.Op>) -> board.Checked
 /// Queue ops as entries of one turn, all of them or none. Answers their keys.
 fn Sync.send(mut s: Sync, ops: Vec<board.Op>, turn: str, mut ids: Vec<str>) -> Vec<str> fails { board.Bad } {
     let (keys, before): (Vec<str>, u64) = ([], s.pending.len())
-    for part in in_parts(ops) {
+    for part in split_by_request(ops) {
         let key = s.fresh()
         let c = s.entry(turn, key, part) catch { board.Bad { why } => {
             s.pending.truncate(before)
@@ -123,12 +120,11 @@ fn Sync.send(mut s: Sync, ops: Vec<board.Op>, turn: str, mut ids: Vec<str>) -> V
     move keys
 }
 
-/// Do an entry on top of `base`. With `undoable`, what it did is kept.
-fn Sync.queue(mut s: Sync, move c: board.Checked, undoable: bool, mut ids: Vec<str>) {
+fn Sync.queue(mut s: Sync, move c: board.Checked, keep_deed: bool, mut ids: Vec<str>) {
     let deed = s.base.perform(c.entry().ops)
     for id in deed.changed { let _ = s.apart.insert(id.clone()) }
     ids.append_cloned(deed.changed)
-    if undoable {
+    if keep_deed {
         if s.done_before(c.entry().key) is .Some(first) { deed = (move deed).or(first) }
         s.deeds.insert(c.entry().key.clone(), move deed)
     }
@@ -161,12 +157,11 @@ fn Sync.rebase(mut s: Sync, move ids: Vec<str>) -> Vec<str> {
     move ids
 }
 
-/// Take the first of the queue off it, if it comes to nothing.
-priv fn Sync.skip_empty(mut s: Sync) -> bool {
+priv fn Sync.drop_empty_first(mut s: Sync) -> bool {
     if s.pending.len() == 0 || s.pending[0].entry().ops.len() > 0 { return false }
     if s.pending.try_remove(0) is .Some(c) {
-        s.settle(c)
-        s.strike([c.entry().key.clone()])
+        s.forget_what_it_undid(c)
+        s.cross_off([c.entry().key.clone()])
     }
     true
 }
@@ -177,7 +172,7 @@ fn Sync.next(mut s: Sync, now: f64) -> Option<board.Checked> {
         .Out { tries: _ } => return .None
         .Wait { tries, until } => if now < until { return .None } else { tries }
     }
-    while s.skip_empty() {}
+    while s.drop_empty_first() {}
     if s.pending.len() == 0 { return .None }
     s.post = .Out { tries }
     let key = s.pending[0].entry().key.clone()
@@ -202,7 +197,7 @@ fn Sync.heard(mut s: Sync, move e: board.Entry) -> Vec<str> {
 priv fn Sync.take(mut s: Sync, move e: board.Entry) -> Vec<str> {
     let at = s.place_of(e.key)
     let mine: Option<board.Checked> = if at is .Some(i) { s.pending.try_remove(i) } else { .None }
-    if mine is .Some(c) { s.settle(c) }
+    if mine is .Some(c) { s.forget_what_it_undid(c) }
     if e.n <= s.n {
         if mine is .None { return [] }
         if s.done_before(e.key) is .Some(d) && s.deeds.contains(e.key) { s.deeds.insert(e.key.clone(), move d) }
@@ -228,9 +223,9 @@ fn Sync.taken(mut s: Sync, key: str, n: u64, t: u64) -> Vec<str> {
 fn Sync.refused(mut s: Sync, key: str) -> Vec<str> {
     s.post = .Rest
     let .Some(i) = s.place_of(key) else { return [] }
-    if s.undoes.contains(key) { s.call_off(s.pending[i].entry().turn.clone()) } else {
+    if s.undoes.contains(key) { s.call_off_undo(s.pending[i].entry().turn.clone()) } else {
         let _ = s.pending.try_remove(i)
-        s.strike([key.clone()])
+        s.cross_off([key.clone()])
     }
     s.rebase([])
 }

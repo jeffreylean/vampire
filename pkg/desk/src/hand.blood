@@ -37,11 +37,12 @@ enum Pan {
 @derive(Copy, Eq)
 enum Tap { Nothing, Menu, Clear }
 
-const DOUBLE: f64 = 400.0
-const LONG: f64 = 500.0
+const DOUBLE_PRESS_MS: f64 = 400.0
+const LONG_PRESS_MS: f64 = 500.0
+const LONG_AGO: f64 = -1.0e9
 
 fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press: f32, mods: Mods) {
-    if by is .Touch && d.hand.by is .Stylus && d.is_dragging() { return }
+    if d.is_resting_palm(by) { return }
     d.glide = .None
     if by is .Touch {
         d.fingers.push(Finger { id, at })
@@ -59,9 +60,9 @@ fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press
         d.pan = .Still
     }
     if d.is_dragging() || d.pan is .Drag { .. } { return }
-    let twice = button == 0 && d.now - d.hand.since < DOUBLE && !d.hand.moved && board.far(board.from_to(d.hand.from, at)) < (if by is .Mouse { 6.0 } else { 24.0 })
+    let twice = button == 0 && d.now - d.hand.since < DOUBLE_PRESS_MS && !d.hand.moved && board.far(board.from_to(d.hand.from, at)) < (if by is .Mouse { 6.0 } else { 24.0 })
     let p = d.plane(at)
-    d.hand = Hand { by, id, at, press, mods, from: at, start: p, since: if twice { -1.0e9 } else { d.now }, moved: false }
+    d.hand = Hand { by, id, at, press, mods, from: at, start: p, since: if twice { LONG_AGO } else { d.now }, moved: false }
     if button == 1 || d.space || d.tool is .Hand && button == 0 {
         d.pan = .Drag { last: at, tap: .Nothing }
         return
@@ -115,7 +116,7 @@ fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press
             d.doing = .Erase { ids: Set.new(), last: p }
             d.trail(p)
         }
-        .Lasso => d.doing = .Loop { had: d.had(), ring: [p] }
+        .Lasso => d.doing = .Loop { had: d.selection_to_extend(), ring: [p] }
         .Laser => {
             d.doing = .Laser
             d.trail(p)
@@ -123,7 +124,9 @@ fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press
     }
 }
 
-priv fn Desk.had(d: Desk) -> Vec<str> { if d.hand.mods.shift { d.picked.items() } else { [] } }
+priv fn Desk.is_resting_palm(d: Desk, by: Pointer) -> bool { by is .Touch && d.hand.by is .Stylus && d.is_dragging() }
+
+priv fn Desk.selection_to_extend(d: Desk) -> Vec<str> { if d.hand.mods.shift { d.picked.items() } else { [] } }
 
 fn Desk.is_dragging(d: Desk) -> bool { !(d.doing is .Nothing | .Type { .. } | .Nudge { .. } | .Restyle { .. }) }
 
@@ -163,7 +166,7 @@ priv fn Desk.press_select(mut d: Desk, p: pixel.Pt, twice: bool) {
                 d.pan = .Drag { last: d.hand.at, tap: .Clear }
                 return
             }
-            let had = d.had()
+            let had = d.selection_to_extend()
             if !mods.shift { d.clear_picked() }
             d.doing = .Box { had: move had }
             return
@@ -236,7 +239,7 @@ fn Desk.up(mut d: Desk, id: u32, at: pixel.Pt, mods: Mods) {
     if d.pan is .Pinch { most, since, moved } {
         if d.fingers.len() > 0 { return }
         d.pan = .Still
-        d.hand.since = -1.0e9
+        d.hand.since = LONG_AGO
         if !moved && d.now - since < 300.0 { d.act(if most == 2 { .Undo } else { .Redo }) }
         return
     }
@@ -503,6 +506,8 @@ priv fn Desk.move_ops(mut d: Desk, ids: Vec<str>, had: Vec<str>, mut twins: Vec<
     [.Put { item: moved(i, by), top: true } for i in twins]
 }
 
+priv const LEAST_STRETCH: f32 = 0.001
+
 priv fn Desk.size_ops(mut d: Desk, ids: Vec<str>, x: i32, y: i32) -> Vec<board.Op> {
     let mods = d.hand.mods
     let .Some(f) = frame_of(d.sync.base, ids) else { return [] }
@@ -516,8 +521,8 @@ priv fn Desk.size_ops(mut d: Desk, ids: Vec<str>, x: i32, y: i32) -> Vec<board.O
     if f.turn == 0.0 { to = d.snap_point(to, x != 0, y != 0) }
     let sx = if x != 0 && f.box.w > 0.01 { (to.x - stay.x) / (grip.x - stay.x) } else { 1.0 }
     let sy = if y != 0 && f.box.h > 0.01 { (to.y - stay.y) / (grip.y - stay.y) } else { 1.0 }
-    if sx.abs() < 0.001 { sx = 0.001 }
-    if sy.abs() < 0.001 { sy = 0.001 }
+    if sx.abs() < LEAST_STRETCH { sx = LEAST_STRETCH }
+    if sy.abs() < LEAST_STRETCH { sy = LEAST_STRETCH }
     let one = ids.len() == 1
     let even = mods.shift || d.keeps_shape(ids, f, x, y)
     if even {
@@ -623,11 +628,13 @@ priv fn Desk.place(mut d: Desk, move item: board.Item, move ops: Vec<board.Op>) 
     if kind is .Card | .Note && !kept { d.type_into(id) }
 }
 
+priv const UNKNOWN_PRESSURE: f32 = 0.5
+
 priv fn Desk.trail(mut d: Desk, p: pixel.Pt) {
     match std.mem.replace(mut d.doing, .Nothing) {
         .Stroke { items } => {
             let all = move items
-            let press: f32 = if d.hand.by is .Stylus { d.hand.press } else { 0.5 }
+            let press: f32 = if d.hand.by is .Stylus { d.hand.press } else { UNKNOWN_PRESSURE }
             let before = end_of(all[all.len() - 1])
             if before is .None || before is .Some(e) && board.far(board.from_to(e, p)) >= 0.7 / d.view.k {
                 if all[all.len() - 1].ink.pts.len() == board.INK_MAX * 3 { all.push(d.next_stroke(all[all.len() - 1])) }
@@ -775,9 +782,9 @@ fn Desk.waits_for_menu(d: Desk) -> bool { d.hand.by is .Touch && !d.hand.moved &
 
 fn Desk.tick(mut d: Desk) {
     d.move_view()
-    let old = d.now - LASER
+    let old = d.now - LASER_MS
     d.laser.retain { s => s.t > old }
-    if d.waits_for_menu() && d.now - d.hand.since > LONG {
+    if d.waits_for_menu() && d.now - d.hand.since > LONG_PRESS_MS {
         d.doing = .Nothing
         d.pan = .Still
         d.tap(.Menu)
@@ -788,4 +795,4 @@ fn Desk.tick(mut d: Desk) {
     if d.edge_pan() is .Some(v) { d.pan_by(v.x * dt, v.y * dt) }
 }
 
-const LASER: f64 = 900.0
+const LASER_MS: f64 = 900.0

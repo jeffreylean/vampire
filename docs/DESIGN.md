@@ -156,8 +156,9 @@ undoing never takes back what someone else did since. To undo a turn, take its e
 and apply each inverse before working out the next.
 
 **Known gap.** An undo is worked out on the page. If someone else changes the same field while that
-undo is on its way to the server, the undo wins and their change is lost. `World.crossed` in
-`pkg/desk/src/play_tests.blood` leaves these cases out. Stage 2 moves the check to the server.
+undo is on its way to the server, the undo wins and their change is lost. `World.undos_on_their_way` in
+`pkg/desk/src/play_tests.blood` and `is_known_gap` in `pkg/desk/src/proof_tests.blood` leave these cases
+out. Stage 2 moves the check to the server.
 
 Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
 too, so a page and the server never differ by a rounding.
