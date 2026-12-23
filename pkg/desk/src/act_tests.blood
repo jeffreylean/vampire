@@ -153,24 +153,28 @@ test "copied items come back whole, with new ids, their groups and the arrows be
 }
 
 test "items of another board are put where they are asked for, as one new thing" {
-    let h = sit(SCATTER, 1.0)?
-    let other = board_with("{\"id\":\"a\",\"kind\":\"card\",\"w\":100,\"h\":60,\"group\":\"g\"},{\"id\":\"b\",\"x\":200,\"w\":100,\"h\":60,\"group\":\"g\"},{\"id\":\"c\",\"y\":900}")?
-    let (was, edits) = (h.d.shown.len(), h.d.edits)
-    h.d.put_from(other, ["a", "b"], pixel.pt(600.0, 200.0))
-    assert h.sent() == 1 && h.d.shown.len() == was + 2 && h.d.picked.len() == 2 && h.d.edits > edits
-    let new = [h.item(id) for id in h.d.picked.items_view()]
-    assert new[0].id != "a" && new[0].group == new[1].group && new[0].group != "g"
-    assert near_pt(board.center(h.d.shown.bounds_of(h.d.picked.items()) ?? h.box("a")), 600.0, 200.0)
-    h.d.put_from(other, ["nothing"], pixel.pt(0.0, 0.0))
-    assert h.d.shown.len() == was + 2
-    h.undo()
-    assert h.d.sync.base == h.d.sync.truth
+    provide { std.sys.Clock.Test } {
+        let h = sit(SCATTER, 1.0)?
+        let other = board_with("{\"id\":\"a\",\"kind\":\"card\",\"w\":100,\"h\":60,\"group\":\"g\"},{\"id\":\"b\",\"x\":200,\"w\":100,\"h\":60,\"group\":\"g\"},{\"id\":\"c\",\"y\":900}")?
+        let (was, edits) = (h.d.shown.len(), h.d.edits)
+        h.d.put_from(other, ["a", "b"], pixel.pt(600.0, 200.0))
+        assert h.sent() == 1 && h.d.shown.len() == was + 2 && h.d.picked.len() == 2 && h.d.edits > edits
+        let new = [h.item(id) for id in h.d.picked.items_view()]
+        assert new[0].id != "a" && new[0].group == new[1].group && new[0].group != "g"
+        assert near_pt(board.center(h.d.shown.bounds_of(h.d.picked.items()) ?? h.box("a")), 600.0, 200.0)
+        h.d.put_from(other, ["nothing"], pixel.pt(0.0, 0.0))
+        assert h.d.shown.len() == was + 2
+        h.undo()
+        assert h.d.sync.base == h.d.sync.truth
+    }
 }
 
 test "the shelf has a key, and is left to the page" {
-    let h = sit(SCATTER, 1.0)?
-    let edits = h.d.edits
-    assert h.tell(.Key { key: "L", code: "KeyL", mods: SHIFT }) && h.d.take_asks().any({ a => a is .Do { act: .Shelf } }) && h.d.edits == edits
+    provide { std.sys.Clock.Test } {
+        let h = sit(SCATTER, 1.0)?
+        let edits = h.d.edits
+        assert h.tell(.Key { key: "L", code: "KeyL", mods: SHIFT }) && h.d.take_asks().any({ a => a is .Do { act: .Shelf } }) && h.d.edits == edits
+    }
 }
 
 test "pasting words, an address, and nothing of use" {
