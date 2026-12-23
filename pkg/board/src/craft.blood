@@ -38,7 +38,6 @@ pub fn Board.drop(b: Board, ids: Vec<str>) -> Vec<Op> {
     move out
 }
 
-/// An end kept where it is now, whatever happens to the other one.
 priv fn Board.pinned(b: Board, e: End, at: pixel.Pt) -> End {
     let .Some(s) = b.holder(e) else { return End { last: .Some(at), ..e.clone() } }
     let (box, turn) = (b.slots[s].box, b.slots[s].item.turn)

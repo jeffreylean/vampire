@@ -45,7 +45,7 @@ priv fn Way.offer(mut w: Way, s: Stub, t: Stub, a: pixel.Pt, b: pixel.Pt, more: 
     if c < w.cost { w = Way { pts, cost: c } }
 }
 
-priv fn lines(a0: f32, a1: f32, b0: f32, b1: f32, clear: f32) -> [f32; 5] {
+priv fn lines_to_turn_on(a0: f32, a1: f32, b0: f32, b1: f32, clear: f32) -> [f32; 5] {
     let mid = if a1 < b0 { (a1 + b0) * 0.5 } else if b1 < a0 { (b1 + a0) * 0.5 } else { (a0 + a1 + b0 + b1) * 0.25 }
     [mid, a0 - clear, a1 + clear, b0 - clear, b1 + clear]
 }
@@ -54,7 +54,7 @@ fn elbow(from: Grip, to: Grip, bend: f32) -> Wire {
     let (a, b) = (from.bounds(), to.bounds())
     let apart = (a.x - b.x - b.w).max(b.x - a.x - a.w).max(a.y - b.y - b.h).max(b.y - a.y - a.h)
     let clear = if apart > 0.0 { (apart * 0.5).min(CLEAR) } else { CLEAR }
-    let (xs, ys) = (lines(a.x, a.x + a.w, b.x, b.x + b.w, clear), lines(a.y, a.y + a.h, b.y, b.y + b.h, clear))
+    let (xs, ys) = (lines_to_turn_on(a.x, a.x + a.w, b.x, b.x + b.w, clear), lines_to_turn_on(a.y, a.y + a.h, b.y, b.y + b.h, clear))
     let best = Way { pts: [from.aim; 6], cost: std.f32.MAX }
     for p in from.ports {
         for q in to.ports {

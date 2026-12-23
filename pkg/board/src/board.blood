@@ -50,15 +50,15 @@ pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
                 let i = Item.new(item.id, item.kind)
                 let _ = i.take(item, item.kind.fields())
                 let was = b.find(item.id)
-                if top { i.z = if was is .Some(s) { b.slots[s].item.z } else { b.free_layer(mut moved) } }
+                if top { i.z = if was is .Some(s) { b.slots[s].item.z } else { b.make_room_on_top(mut moved) } }
                 if was is .Some(s) && b.slots[s].item == i { continue }
-                b.store(move i)
+                b.put_unmeasured(move i)
                 moved.insert(item.id.clone())
             }
             .Set { to } => if b.find(to.item.id) is .Some(s) {
                 let i = b.slots[s].item.clone()
                 if i.patch(to) {
-                    b.store(move i)
+                    b.put_unmeasured(move i)
                     moved.insert(to.item.id.clone())
                 }
             }
@@ -69,8 +69,7 @@ pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
     b.settle(move moved)
 }
 
-/// The layer above everything. When the highest there can be is taken, all are numbered from 0 again.
-priv fn Board.free_layer(mut b: Board, mut moved: Set<str>) -> f32 {
+priv fn Board.make_room_on_top(mut b: Board, mut moved: Set<str>) -> f32 {
     let n = b.order.len()
     if n == 0 { return 0.0 }
     let top = b.slots[b.order[n - 1]].item.z.to_f64()
@@ -104,7 +103,6 @@ fn Item.differs(i: Item, from: Item) -> Fields {
     out
 }
 
-/// The kind an item of kind `was` has once it is patched.
 fn Patch.kind_after(p: Patch, was: Kind) -> Kind { if p.has.has(.Kind) { p.item.kind } else if p.clear.has(.Kind) { .Rect } else { was } }
 
 /// Answers whether anything changed.
@@ -135,7 +133,7 @@ priv fn Board.rank(b: Board, z: f32, id: str) -> u64 {
     lo
 }
 
-priv fn Board.store(mut b: Board, move i: Item) {
+priv fn Board.put_unmeasured(mut b: Board, move i: Item) {
     let slot = b.find(i.id) ?? b.slots.len()
     let z = i.z
     let id = i.id.clone()

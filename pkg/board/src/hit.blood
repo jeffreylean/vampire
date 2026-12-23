@@ -80,13 +80,13 @@ pub fn Board.inside(b: Board, ring: Vec<pixel.Pt>) -> Vec<str> {
     for s in b.order {
         if !holds_box(around, b.bounds(s)) { continue }
         let all = true
-        for p in b.rim(s) { all = all && winds(ring, p) }
+        for p in b.rim(s) { all = all && is_in_loop(ring, p) }
         if all { out.push(b.slots[s].item.id.clone()) }
     }
     move out
 }
 
-priv fn winds(line: Vec<pixel.Pt>, p: pixel.Pt) -> bool {
+priv fn is_in_loop(line: Vec<pixel.Pt>, p: pixel.Pt) -> bool {
     let odd = false
     for i in 0..line.len() {
         let (a, b) = (line[i], line[(i + 1) % line.len()])

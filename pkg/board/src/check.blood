@@ -1,4 +1,3 @@
-/// The rules an entry keeps, for one that is read and one that is made alike.
 namespace board
 
 /// What is wrong with an entry or some JSON, for whoever wrote it. Ops are counted from 1.
@@ -44,7 +43,6 @@ pub fn Entry.check(move e: Entry, on: Board) -> Checked fails { Bad } {
     Checked { e: move e }
 }
 
-/// The rules that don't depend on what is on the board.
 fn Entry.keeps_rules(e: Entry) fails { Bad } {
     check_length("by", e.by, NAME_MAX)?
     check_length("turn", e.turn, NAME_MAX)?

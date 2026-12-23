@@ -10,7 +10,7 @@ pub struct Room { share: f32, side: f32, top: f32, line: f32, least: pixel.Pt }
 pub fn Kind.room(k: Kind) -> Room {
     match k {
         .Rect => Room { share: 1.0, side: 16.0, top: 12.0, line: 240.0, least: pixel.pt(120.0, 56.0) }
-        .Ellipse => Room { share: 0.70710677, side: 4.0, top: 2.0, line: 200.0, least: pixel.pt(120.0, 72.0) }
+        .Ellipse => Room { share: std.f32.sqrt(0.5), side: 4.0, top: 2.0, line: 200.0, least: pixel.pt(120.0, 72.0) }
         .Diamond => Room { share: 0.5, side: 2.0, top: 0.0, line: 160.0, least: pixel.pt(130.0, 84.0) }
         .Card => Room { share: 1.0, side: 16.0, top: 14.0, line: 260.0, least: pixel.pt(160.0, 0.0) }
         .Note => Room { share: 1.0, side: 16.0, top: 14.0, line: 220.0, least: pixel.pt(140.0, 72.0) }
@@ -35,7 +35,7 @@ pub const OVER: f32 = 6.0
 @derive(Copy, Eq, Show)
 pub struct Words { box: pixel.Box, face: u64, size: f32, align: Align, from: u64, to: u64 }
 
-priv fn Item.parts(i: Item) -> Vec<Words> {
+priv fn Item.words_unplaced(i: Item) -> Vec<Words> {
     let face: u64 = if i.bold { 1 } else { 0 }
     let all = Words { box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, face, size: i.size, align: i.align, from: 0, to: i.text.len() }
     if !(i.kind is .Card) { return [all] }
@@ -73,11 +73,15 @@ priv fn lay(mut parts: Vec<Words>, text: [u8], width: f32, m: pixel.Measure) -> 
     (wide, high)
 }
 
+priv const UNBROKEN_WORD_MAX: f32 = 240.0
+
 priv fn Room.inner(r: Room, v: f32, pad: f32) -> f32 { v * r.share - pad * 2.0 }
+
+priv fn past_rounding(v: f32) -> f32 { v.floor() + 1.0 }
 
 priv fn Room.outer(r: Room, v: f32, pad: f32) -> f32 {
     let out = (v + pad * 2.0) / r.share
-    if r.share < 1.0 { out.floor() + 1.0 } else { out }
+    if r.share < 1.0 { past_rounding(out) } else { out }
 }
 
 /// Where an item sits, before it is turned: as big as it asks, but never smaller than its words
@@ -91,14 +95,14 @@ pub fn Item.fit(i: Item, m: pixel.Measure) -> pixel.Box {
     let out = pixel.Box { x: i.x, y: i.y, w: if i.w > 0.0 { i.w } else { r.least.x }, h: if i.h > 0.0 { i.h } else { r.least.y } }
     if i.kind is .Frame | .Image || i.kind.is_shape() && i.text.is_empty() { return out }
     let text: [u8] = i.text
-    let parts = i.parts()
+    let parts = i.words_unplaced()
     let (all, word): (f32, f32) = (0.0, 0.0)
     for p in parts {
         let (a, w) = p.widths(text, m)
         all = all.max(a)
         word = word.max(w)
     }
-    let least = word.min(r.line.min(240.0))
+    let least = word.min(r.line.min(UNBROKEN_WORD_MAX))
     if i.w > 0.0 { out.w = out.w.max(r.outer(least, r.side)) } else {
         let (wide, _) = lay(mut parts, text, all.min(r.line).max(least), m)
         out.w = out.w.max(r.outer(wide, r.side))
@@ -113,7 +117,7 @@ pub fn Item.fit(i: Item, m: pixel.Measure) -> pixel.Box {
 pub fn Item.words(i: Item, box: pixel.Box, m: pixel.Measure) -> Vec<Words> {
     if i.kind is .Ink | .Image | .Arrow { return [] }
     let r = i.kind.room()
-    let parts = i.parts()
+    let parts = i.words_unplaced()
     let width = r.inner(box.w, r.side)
     let (_, high) = lay(mut parts, i.text, width, m)
     let x = box.x + (box.w - width) * 0.5
@@ -130,7 +134,7 @@ pub fn Item.words(i: Item, box: pixel.Box, m: pixel.Measure) -> Vec<Words> {
 /// An arrow's label, in the middle of `at`.
 fn Item.label(i: Item, at: pixel.Pt, m: pixel.Measure) -> Option<Words> {
     if i.text.is_empty() { return .None }
-    let parts = i.parts()
+    let parts = i.words_unplaced()
     let (all, _) = parts[0].widths(i.text, m)
     let (wide, high) = lay(mut parts, i.text, all.min(i.kind.room().line), m)
     .Some(Words { box: pixel.Box { x: at.x - wide * 0.5, y: at.y - high * 0.5, w: wide, h: high }, ..parts[0] })
