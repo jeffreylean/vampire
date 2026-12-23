@@ -285,20 +285,24 @@ test "a picture sent again is whole, whatever has become of its file" {
     }
 }
 
-test "the shelf is there from the start but not in the list, and a canvas titled Shelf is another" {
+test "the shelf is there for whoever asks but not in the list, and a canvas titled Shelf is another" {
     provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        assert s.list()?.is_empty()
-        let _ = s.add("shelf", put("a", "1"))?
         set_clock(6)
         assert s.make("Shelf")?.name == "shelf-2"
+        let _ = s.add("shelf", put("a", "1"))?
         let after = Store.new(tmp.path())?
         assert ids(after.open[after.at("shelf")?]) == "a"
         assert after.list()? == [Row { name: "shelf-2", title: "Shelf", changed: 6, items: 0 }]
+        let making = "${tmp.path()}/$HALF_MADE"
+        chmod("500", making)?
         after.trash("shelf")?
+        assert !(try { let _ = after.at("shelf")?; true } catch { std.sys.IoError { kind, .. } => !(kind is .Denied), _ => ? })
+        chmod("700", making)?
         assert ids(after.open[after.at("shelf")?]).is_empty()
+        assert count("${tmp.path()}/trash", "shelf")? == 1
     }
 }
 

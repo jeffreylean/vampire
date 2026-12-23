@@ -18,14 +18,14 @@ struct Plan {
 }
 
 @derive(Show)
-enum Ask { Start, Add { name: str, key: str }, Make, Double { name: str }, Trash { name: str }, Keep { name: str }, List }
+enum Ask { Start, Read { name: str }, Add { name: str, key: str }, Make, Double { name: str }, Trash { name: str }, Keep { name: str }, List }
 
 /// `Stop` stops the program in front of its change number `at`, `Fail` fails that change after `kept` bytes,
 /// and `Write` lets the change that was stopped write its first bytes.
 @derive(Show)
 enum Act { Do { ask: Ask }, Stop { ask: Ask, at: u64 }, Fail { ask: Ask, at: u64, kept: u64 }, Write { bytes: u64 }, CutPower { choices: Vec<u64> } }
 
-enum Reply { Taken { was: Taken }, Named { name: str }, Kept { src: str }, Done, Failed { why: str } }
+enum Reply { Lines { lines: Vec<Line> }, Named { name: str }, Kept { src: str }, Done, Failed { why: str } }
 
 /// `Leaving` is a canvas that is being thrown away, when so many were in the trash already.
 @derive(Copy, Show)
@@ -86,7 +86,11 @@ fn Plan.answer(p: Plan, mut s: Store, ask: Ask) -> Reply needs { std.sys.Fs, std
             let _ = Store.new("", p.measure.clone())?
             .Done
         }
-        .Add { name, key } => .Taken { was: s.add(name, entry(key))?.0 }
+        .Read { name } => {
+            let i = s.at(name)?
+            .Lines { lines: [Line { key: k.clone(), was } for k in s.open[i].keys.keys_view() if s.open[i].keys.lookup(k) is .Some(was)] }
+        }
+        .Add { name, key } => .Lines { lines: [Line { key: key.clone(), was: s.add(name, entry(key))?.0 }] }
         .Make => .Named { name: s.make("C")?.name }
         .Double { name } => .Named { name: s.double(name)?.name }
         .Trash { name } => {
@@ -103,7 +107,7 @@ fn Plan.answer(p: Plan, mut s: Store, ask: Ask) -> Reply needs { std.sys.Fs, std
 
 fn Ask.name(a: Ask) -> str {
     match a {
-        .Add { name, .. } | .Double { name } | .Trash { name } | .Keep { name } => name.clone()
+        .Read { name } | .Add { name, .. } | .Double { name } | .Trash { name } | .Keep { name } => name.clone()
         .Start | .Make | .List => ""
     }
 }
@@ -158,7 +162,7 @@ fn canvases_in(tree: std.sim.MemTree, part: str) -> Vec<str> {
 
 /// What can be so once someone has asked, answered or not.
 fn World.expect(mut w: World, ask: Ask, before: std.sim.SimFs) {
-    if ask is .Trash { name } && w.about(name) is .Some(i) { w.known[i].place = .Leaving { trashed: canvases_in(before.live, "/trash").len() } }
+    if ask is .Trash { name } && w.about(name) is .Some(i) && w.known[i].place is .Here { w.known[i].place = .Leaving { trashed: canvases_in(before.live, "/trash").len() } }
     for name in canvases_in(w.disk.live, "/canvases") {
         if w.about(name) is .Some(_) { continue }
         let new = Known { name: name.clone(), place: .Unsure, lines: [], pics: [] }
@@ -175,13 +179,10 @@ fn World.hear(mut w: World, ask: Ask, said: Reply) {
         w.wrong.push(("answers", why.clone()))
         return
     }
-    if ask is .Start | .List {
-        if ask is .Start && !w.disk.live.files.contains("/canvases/$SHELF/log.jsonl") { w.wrong.push(("whole", "there is no shelf after a start")) }
-        return
-    }
+    if ask is .Start | .List { return }
     let name = if said is .Named { name } { name.clone() } else { ask.name() }
     let .Some(i) = w.about(name) else {
-        w.wrong.push(("whole", "$name isn't there after $ask"))
+        if !(ask is .Trash { .. }) { w.wrong.push(("whole", "$name isn't there after $ask")) }
         return
     }
     if ask is .Trash { .. } {
@@ -190,14 +191,13 @@ fn World.hear(mut w: World, ask: Ask, said: Reply) {
     }
     w.known[i].place = .Here
     if said is .Kept { src } && !w.known[i].pics.contains(src) { w.known[i].pics.push(src.clone()) }
-    if said is .Taken { was } && ask is .Add { key, .. } {
-        if w.known[i].lines.find_index({ l => l.key == key }) is .Some(k) {
-            if w.known[i].lines[k].was != was { w.wrong.push(("answered", "sent again, $key got another number or time")) }
-        } else {
-            w.known[i].lines.push(Line { key: key.clone(), was })
-            w.known[i].lines.sort_by { (a: Line, b: Line) -> Ordering => a.was.n.cmp(b.was.n) }
-        }
+    let .Lines { lines } = said else { return }
+    for l in lines {
+        if w.known[i].lines.find_index({ was => was.key == l.key }) is .Some(k) {
+            if w.known[i].lines[k].was != l.was { w.wrong.push(("answered", "${l.key} got another number or time")) }
+        } else { w.known[i].lines.push(l.clone()) }
     }
+    w.known[i].lines.sort_by { (a: Line, b: Line) -> Ordering => a.was.n.cmp(b.was.n) }
 }
 
 /// What no power cut can change any more is no longer in doubt.
@@ -222,12 +222,12 @@ fn Plan.has_room(p: Plan, w: World) -> bool {
 }
 
 fn Plan.may(p: Plan, w: World, ask: Ask) -> bool {
+    let name = ask.name()
+    let there = name.is_empty() || name == SHELF || w.disk.live.files.contains("/canvases/$name/log.jsonl")
     match ask {
-        .Make => p.has_room(w)
-        .Double { name } => p.has_room(w) && w.disk.live.files.contains("/canvases/$name/log.jsonl")
-        .Add { name, .. } | .Trash { name } if name == SHELF && !p.has_room(w) => false
-        .Add { name, .. } | .Trash { name } | .Keep { name } => w.disk.live.files.contains("/canvases/$name/log.jsonl")
-        _ => true
+        .Make | .Double { .. } => there && p.has_room(w)
+        .Trash { .. } if name == SHELF => p.has_room(w)
+        _ => there
     }
 }
 

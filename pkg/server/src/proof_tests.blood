@@ -26,7 +26,7 @@ test "so they are when the program is killed or a write fails, if what it then f
 }
 
 test "a canvas is made, copied with its pictures and thrown away whole or not at all" {
-    for p in [Plan { asks: [.Make, .Trash { name: "c" }], canvases: 2 }, Plan { asks: copying(), canvases: 2 }, Plan { asks: [.Trash { name: "shelf" }], canvases: 2 }] {
+    for p in [Plan { asks: [.Make, .Trash { name: "c" }], canvases: 2 }, Plan { asks: copying(), canvases: 2 }, Plan { asks: [.Read { name: "shelf" }, .Trash { name: "shelf" }], canvases: 2 }] {
         p.prove("canvases")
         p.rough().prove("rough canvases")
     }
@@ -49,7 +49,7 @@ test "a server that forgets to sync, or to cut a log before it writes, is caught
     let cases: Vec<(str, Flaw, Vec<Ask>, str)> = [
         ("no sync of a line", .SyncsNoLine, [del_b()], "answered")
         ("no sync of a new file", .SyncsNoNewFile, [del_b()], "whole")
-        ("no sync of a folder", .SyncsNoFolder, [del_b()], "answered")
+        ("no sync of a folder", .SyncsNoFolder, [del_b()], "whole")
         ("no cut before a write", .CutsNoFile, [put_a(), del_b()], "memory")
     ]
     verify.assert_all_break([verify.breaks(c.0, Plan { asks: c.2.clone(), canvases: 1, flaw: c.1 }.explored(c.0), op: .Some(c.3.clone())) for c in cases])
@@ -83,12 +83,13 @@ fn Plan.broken_by(p: Plan, acts: Vec<Act>) -> Vec<str> { [l.0.clone() for l in p
 
 test "known bug: an entry is lost when it was answered after the program was killed and started again, and the power is cut" {
     let p = Plan { asks: [], canvases: 1, kills: true }
-    let before_line_is_synced: Vec<Act> = [.Do { ask: .Start }, .Stop { ask: del_b(), at: 2 }]
-    let before_folder_of_shelf_is_synced: Vec<Act> = [.Stop { ask: .Start, at: 12 }]
-    for killed in [before_line_is_synced, before_folder_of_shelf_is_synced] {
+    let shelf: Ask = .Read { name: "shelf" }
+    let before_line_is_synced: Vec<Act> = [.Do { ask: .Start }, .Do { ask: shelf.clone() }, .Stop { ask: del_b(), at: 2 }]
+    let before_folder_of_shelf_is_synced: Vec<Act> = [.Do { ask: .Start }, .Stop { ask: shelf, at: 9 }]
+    for (killed, law) in [(before_line_is_synced, "answered"), (before_folder_of_shelf_is_synced, "whole")] {
         let acts = killed.clone()
         acts.append_move([.Do { ask: .Start }, .Do { ask: del_b() }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }])
-        assert p.broken_by(acts) == ["answered"]
+        assert p.broken_by(acts) == [law.clone()]
         assert p.rough().broken_by(acts) == []
     }
 }
@@ -96,7 +97,7 @@ test "known bug: an entry is lost when it was answered after the program was kil
 test "known bug: an entry is lost when its sync failed, it was sent again and answered, and the power is cut" {
     let p = Plan { asks: [], canvases: 1 }
     let sync_fails: Act = .Fail { ask: del_b(), at: 2, kept: 0 }
-    let sent_again: Vec<Act> = [.Do { ask: .Start }, sync_fails, .Do { ask: del_b() }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }]
+    let sent_again: Vec<Act> = [.Do { ask: .Start }, .Do { ask: .Read { name: "shelf" } }, sync_fails, .Do { ask: del_b() }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }]
     assert p.broken_by(sent_again) == ["answered"]
     assert p.rough().broken_by(sent_again) == []
 }
@@ -105,11 +106,4 @@ test "known bug: a copy that was answered loses its pictures in a power cut, whe
     let copied: Vec<Act> = [.Do { ask: .Start }, .Do { ask: .Make }, .Do { ask: .Keep { name: "c" } }, .Do { ask: .Double { name: "c" } }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }]
     assert Plan { asks: [], canvases: 2, copies_share_bytes: false }.broken_by(copied) == ["pictures"]
     assert Plan { asks: [], canvases: 2 }.broken_by(copied) == []
-}
-
-test "known bug: when the disk is full while the shelf is thrown away, there is no shelf until the next start" {
-    let p = Plan { asks: [], canvases: 1 }
-    let no_new_shelf = p.after([.Do { ask: .Start }, .Fail { ask: .Trash { name: "shelf" }, at: 4, kept: 0 }])
-    assert !no_new_shelf.disk.live.files.contains("/canvases/shelf/log.jsonl")
-    assert p.laws_broken(p.next(no_new_shelf, .Do { ask: .Start })) == []
 }

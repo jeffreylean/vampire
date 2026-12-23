@@ -7,7 +7,7 @@ struct Room {
     lives: Vec<(http.ConnId, str)>
 }
 
-fn Room.open(data: str, web: str) -> Room needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+fn Room.open(data: str, web: str) -> Room needs { std.sys.Fs } fails { std.sys.IoError } {
     let press = Press.open("$data/glyphs", web)?
     let store = Store.new(data, press.type.measure.clone())?
     Room { store: move store, press: move press, lives: [] }
@@ -175,7 +175,7 @@ priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http
 }
 
 priv fn follow(room: std.sync.Shared<std.sync.Mutex<Room>>, conn: http.ConnId, req: http.Request)
-    needs { http.SseHub, std.sys.Fs, std.sys.Stdio } fails { Refusal, std.sys.IoError }
+    needs { http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError }
 {
     let name = req.param(0) ?? ""
     std.sync.Shared.with_mutex(room) { mut r =>

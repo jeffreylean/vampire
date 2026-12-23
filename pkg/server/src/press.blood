@@ -65,7 +65,7 @@ priv fn print_in(query: [u8], b: board.Board) -> Print fails { Refusal } {
 }
 
 /// Draw a canvas, whose board is `b`, or some of it. Answers the file and its media type.
-fn Press.print(mut p: Press, s: Store, name: str, b: board.Board, query: [u8]) -> (Vec<u8>, str) needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
+fn Press.print(mut p: Press, s: Store, name: str, b: board.Board, query: [u8]) -> (Vec<u8>, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
     let it = print_in(query, b)?
     let wanted: Set<str> = Set.new()
     for i in it.shot.ids { let _ = wanted.insert(i.clone()) }
