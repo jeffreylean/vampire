@@ -215,3 +215,21 @@ test "a drag too fast for a move in between ends where the pointer is lifted" {
     let n = i.ink.pts.len()
     assert i.x == 500.0 && i.ink.pts[n - 3] == 100.0 && i.ink.pts[n - 2] == 40.0
 }
+
+test "a stroke that is longer than one item holds goes on in the next, and is one step to undo" {
+    let h = sit("", 1.0)?
+    let _ = h.key("p", NONE)
+    h.press(0.0, 0.0, NONE)
+    let long = h.d.styled(.Ink)
+    for i in 0..board.INK_MAX - 2 { for v in [(i % 500).to_f32() * 2.0, (i / 500).to_f32() * 20.0, 0.5] { long.ink.pts.push(v) } }
+    h.d.doing = .Stroke { items: [move long] }
+    h.go(400.0, 900.0, NONE)
+    h.lift(NONE)
+    assert h.d.shown.len() == 2 && h.sent() == 1 && h.answers() == [""]
+    let (one, two) = (h.d.shown.slots[h.d.shown.order[0]].item.clone(), h.d.shown.slots[h.d.shown.order[1]].item.clone())
+    let (n, m) = (one.ink.pts.len(), two.ink.pts.len())
+    assert n == board.INK_MAX * 3 && near(one.ink.pts[n - 3], two.x) && near(one.ink.pts[n - 2], two.y)
+    assert near(two.x + two.ink.pts[m - 3], 400.0) && near(two.y + two.ink.pts[m - 2], 900.0)
+    h.undo()
+    assert h.d.shown.len() == 0
+}

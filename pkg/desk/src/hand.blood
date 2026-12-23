@@ -11,7 +11,7 @@ enum Doing {
     Size { ids: Vec<str>, x: i32, y: i32, click: Click }
     Turn { ids: Vec<str> }
     Draw { item: board.Item }
-    Stroke { item: board.Item }
+    Stroke { items: Vec<board.Item> }
     /// Pulling a new arrow. It isn't tied to the item it starts in until it has left it.
     Wire { item: board.Item, left: bool }
     Tip { id: str, head: bool }
@@ -107,7 +107,7 @@ fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press
             if d.tool is .Highlighter { i.ink.nib = .Marker }
             i.x = p.x
             i.y = p.y
-            d.doing = .Stroke { item: move i }
+            d.doing = .Stroke { items: [move i] }
             d.trail(p)
             d.step()
         }
@@ -340,7 +340,7 @@ priv fn Desk.ops_for(mut d: Desk, doing: Doing) -> Vec<board.Op> {
             Warp.turn_by(c, by).ops(d.sync.base, ids, WHOLE)
         }
         .Draw { item } => [.Put { item: d.drawn(item), top: false }]
-        .Stroke { item } => [.Put { item: item.clone(), top: false }]
+        .Stroke { items } => [.Put { item: i.clone(), top: false } for i in items]
         .Tip { id, head } => {
             let .Some(i) = d.sync.base.copy_of(id) else { return [] }
             let end = d.loose_or_held(p, i, head)
@@ -621,14 +621,16 @@ priv fn Desk.place(mut d: Desk, move item: board.Item, move ops: Vec<board.Op>) 
 
 priv fn Desk.trail(mut d: Desk, p: pixel.Pt) {
     match std.mem.replace(mut d.doing, .Nothing) {
-        .Stroke { item } => {
-            let i = move item
+        .Stroke { items } => {
+            let all = move items
             let press: f32 = if d.hand.by is .Stylus { d.hand.press } else { 0.5 }
-            let at = pixel.pt(p.x - i.x, p.y - i.y)
-            let n = i.ink.pts.len()
-            let same = n > 0 && board.far(board.from_to(pixel.pt(i.ink.pts[n - 3], i.ink.pts[n - 2]), at)) < 0.7 / d.view.k
-            if !same && n < board.INK_MAX * 3 { for v in [at.x, at.y, press] { i.ink.pts.push(v) } }
-            d.doing = .Stroke { item: move i }
+            let before = end_of(all[all.len() - 1])
+            if before is .None || before is .Some(e) && board.far(board.from_to(e, p)) >= 0.7 / d.view.k {
+                if all[all.len() - 1].ink.pts.len() == board.INK_MAX * 3 { all.push(d.next_stroke(all[all.len() - 1])) }
+                let last = all.len() - 1
+                for v in [p.x - all[last].x, p.y - all[last].y, press] { all[last].ink.pts.push(v) }
+            }
+            d.doing = .Stroke { items: move all }
         }
         .Loop { had, ring } => {
             let r = move ring
@@ -646,6 +648,22 @@ priv fn Desk.trail(mut d: Desk, p: pixel.Pt) {
         }
         other => d.doing = move other
     }
+}
+
+priv fn end_of(stroke: board.Item) -> Option<pixel.Pt> {
+    let n = stroke.ink.pts.len()
+    if n == 0 { .None } else { .Some(pixel.pt(stroke.x + stroke.ink.pts[n - 3], stroke.y + stroke.ink.pts[n - 2])) }
+}
+
+priv fn Desk.next_stroke(mut d: Desk, full: board.Item) -> board.Item {
+    let i = full.clone()
+    i.id = d.sync.fresh()
+    if end_of(full) is .Some(e) {
+        i.x = e.x
+        i.y = e.y
+    }
+    i.ink.pts = [0.0, 0.0, full.ink.pts[full.ink.pts.len() - 1]]
+    move i
 }
 
 priv fn Desk.rub(d: Desk, mut ids: Set<str>, from: pixel.Pt, to: pixel.Pt) {
