@@ -1,0 +1,94 @@
+namespace desk
+
+struct Hands { d: Desk, t: f64 }
+
+const NONE: Mods = Mods { shift: false, alt: false, cmd: false }
+const SHIFT: Mods = Mods { shift: true, alt: false, cmd: false }
+const ALT: Mods = Mods { shift: false, alt: true, cmd: false }
+const CMD: Mods = Mods { shift: false, alt: false, cmd: true }
+
+const ZOOMS: [f32; 2] = [0.5, 2.0]
+
+fn board_with(items: str) -> board.Board fails { board.Bad } { board.Board.of(board.Canvas.read("{\"items\":[$items]}")?, pixel.Measure.even()) }
+
+fn sit(items: str, k: f32) -> Hands fails { board.Bad } {
+    let h = Hands { d: Desk.new(board_with(items)?, 0, "me", 7), t: 10_000.0 }
+    let _ = h.d.feed(.Size { w: 1600.0 * k, h: 1400.0 * k, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }, h.t)
+    h.d.view = pixel.View { cam: pixel.pt(-200.0, -200.0), k }
+    h.d.snap = false
+    move h
+}
+
+fn Hands.tell(mut h: Hands, e: Event) -> bool {
+    h.t += 16.0
+    h.d.feed(e, h.t)
+}
+
+fn Hands.press(mut h: Hands, x: f32, y: f32, mods: Mods) {
+    let at = h.d.on_page(pixel.pt(x, y))
+    let _ = h.tell(.Move { id: 1, at, press: 0.0, mods })
+    let _ = h.tell(.Down { id: 1, by: .Mouse, button: 0, at, press: 0.5, mods })
+}
+
+fn Hands.go(mut h: Hands, x: f32, y: f32, mods: Mods) {
+    let (from, to) = (h.d.hand.at, h.d.on_page(pixel.pt(x, y)))
+    for i in 1..=4u64 { let _ = h.tell(.Move { id: 1, at: board.plus(from, board.from_to(from, to), i.to_f32() / 4.0), press: 0.5, mods }) }
+}
+
+fn Hands.lift(mut h: Hands, mods: Mods) {
+    let _ = h.tell(.Up { id: 1, at: h.d.hand.at, mods })
+}
+
+fn Hands.drag(mut h: Hands, x: f32, y: f32, to_x: f32, to_y: f32, mods: Mods) {
+    h.t += 1000.0
+    h.press(x, y, mods)
+    h.go(to_x, to_y, mods)
+    h.lift(mods)
+}
+
+fn Hands.click(mut h: Hands, x: f32, y: f32, mods: Mods) {
+    h.t += 1000.0
+    h.press(x, y, mods)
+    h.lift(mods)
+}
+
+fn Hands.double(mut h: Hands, x: f32, y: f32) {
+    h.click(x, y, NONE)
+    h.press(x, y, NONE)
+    h.lift(NONE)
+}
+
+fn Hands.key(mut h: Hands, key: str, mods: Mods) -> bool { h.tell(.Key { key: key.clone(), code: "", mods }) }
+
+fn Hands.keys(mut h: Hands, key: str, times: u64, mods: Mods) {
+    for _ in 0..times { let _ = h.key(key, mods) }
+    let _ = h.tell(.KeyUp { key: key.clone(), mods: NONE })
+}
+
+fn Hands.words(mut h: Hands, text: str) { let _ = h.tell(.Words { text: text.clone() }) }
+
+fn Hands.item(h: Hands, id: str) -> board.Item { h.d.sync.base.copy_of(id) ?? board.Item.new("missing", .Rect) }
+
+fn Hands.box(h: Hands, id: str) -> pixel.Box { h.d.sync.base.box_of(id) ?? pixel.Box { x: 0.0, y: 0.0, w: -1.0, h: -1.0 } }
+
+fn Hands.picked(h: Hands) -> str {
+    let ids = h.d.picked.items()
+    ids.sort()
+    std.text.join(ids, " ")
+}
+
+fn Hands.one(h: Hands) -> board.Item { h.d.only_picked() ?? board.Item.new("missing", .Rect) }
+
+fn Hands.sent(h: Hands) -> u64 { h.d.sync.pending.len() }
+
+fn Hands.calm(h: Hands) -> bool { h.d.doing is .Nothing && h.d.pan is .Still && h.d.over.len() == 0 && h.d.shown == h.d.sync.base && h.d.guides.len() == 0 && h.d.aim is .None }
+
+fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.06 }
+
+fn near_pt(a: pixel.Pt, x: f32, y: f32) -> bool { near(a.x, x) && near(a.y, y) }
+
+fn is_box(b: pixel.Box, x: f32, y: f32, w: f32, h: f32) -> bool { near(b.x, x) && near(b.y, y) && near(b.w, w) && near(b.h, h) }
+
+const PAIR: str = "{\"id\":\"a\",\"w\":100,\"h\":60,\"fill\":\"solid\"},{\"id\":\"b\",\"x\":300,\"w\":100,\"h\":60,\"fill\":\"solid\"}"
+
+fn joined(more: str) -> str { "$PAIR,$more" }

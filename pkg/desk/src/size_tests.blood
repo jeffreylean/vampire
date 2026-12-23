@@ -1,0 +1,163 @@
+namespace desk
+
+fn Hands.pull(mut h: Hands, x: f32, y: f32, dx: f32, dy: f32, mods: Mods) {
+    let f = h.d.frame() ?? Frame { box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, turn: 0.0 }
+    let p = f.point(x, y)
+    h.drag(p.x, p.y, p.x + dx, p.y + dy, mods)
+}
+
+test "each handle pulls its own side, and the other stays" {
+    for k in ZOOMS {
+        for q in [
+            (1.0f32, 1.0f32, 0.0f32, 0.0f32, 140.0f32, 80.0f32), (0.0, 0.0, 40.0, 20.0, 60.0, 40.0), (1.0, 0.0, 0.0, 20.0, 140.0, 40.0), (0.0, 1.0, 40.0, 0.0, 60.0, 80.0)
+            (1.0, 0.5, 0.0, 0.0, 140.0, 60.0), (0.0, 0.5, 40.0, 0.0, 60.0, 60.0), (0.5, 1.0, 0.0, 0.0, 100.0, 80.0), (0.5, 0.0, 0.0, 20.0, 100.0, 40.0)
+        ] {
+            let h = sit(PAIR, k)?
+            h.click(50.0, 30.0, NONE)
+            h.pull(q.0, q.1, 40.0, 20.0, NONE)
+            assert is_box(h.box("a"), q.2, q.3, q.4, q.5) && h.sent() == 1 && h.calm() && h.picked() == "a"
+        }
+    }
+}
+
+test "shift keeps the proportions and option works from the middle" {
+    for k in ZOOMS {
+        let h = sit(PAIR, k)?
+        h.click(50.0, 30.0, NONE)
+        h.pull(1.0, 1.0, 100.0, 0.0, SHIFT)
+        assert is_box(h.box("a"), 0.0, 0.0, 200.0, 120.0)
+        h.pull(1.0, 1.0, 20.0, 10.0, ALT)
+        assert is_box(h.box("a"), -20.0, -10.0, 240.0, 140.0)
+        h.pull(1.0, 0.5, 60.0, 0.0, Mods { shift: true, alt: true, cmd: false })
+        assert is_box(h.box("a"), -80.0, -45.0, 360.0, 210.0)
+    }
+}
+
+test "through zero and out the other side" {
+    for k in ZOOMS {
+        let h = sit(joined("{\"id\":\"i\",\"kind\":\"ink\",\"x\":0,\"y\":300,\"width\":2,\"pts\":[0,0,1,100,0,1,100,50,1]}"), k)?
+        h.click(50.0, 30.0, NONE)
+        h.press(100.0, 60.0, NONE)
+        h.go(0.0, 0.0, NONE)
+        h.go(-50.0, -30.0, NONE)
+        h.lift(NONE)
+        assert is_box(h.box("a"), -50.0, -30.0, 50.0, 30.0)
+        h.click(50.0, 300.0, NONE)
+        h.pull(1.0, 0.5, -204.0, 0.0, NONE)
+        let p = h.item("i").stroke()
+        assert near(p[0].x, -2.0) && near(p[1].x, -102.0) && near(p[2].y, 350.0)
+    }
+}
+
+test "a turned item keeps the far corner where it is" {
+    for k in ZOOMS {
+        let h = sit("{\"id\":\"a\",\"w\":100,\"h\":60,\"fill\":\"solid\",\"turn\":0.5}", k)?
+        h.click(50.0, 30.0, NONE)
+        let was = h.d.frame() ?? Frame { box: h.box("a"), turn: 0.0 }
+        let by = board.spin(pixel.pt(40.0, 20.0), pixel.pt(0.0, 0.0), 0.5)
+        h.pull(1.0, 1.0, by.x, by.y, NONE)
+        let now = Frame { box: h.box("a"), turn: h.item("a").turn }
+        assert near(now.box.w, 140.0) && near(now.box.h, 80.0) && now.turn == 0.5
+        let c = was.point(0.0, 0.0)
+        assert near_pt(now.point(0.0, 0.0), c.x, c.y)
+    }
+}
+
+test "the turning handle turns, in steps of 15 degrees with shift, and resizing goes on from there" {
+    for k in ZOOMS {
+        let h = sit(PAIR, k)?
+        h.click(50.0, 30.0, NONE)
+        let up = 40.0 / k
+        h.press(50.0, -up, NONE)
+        h.go(120.0, 0.0, NONE)
+        h.go(50.0 + 30.0 + up, 30.0, NONE)
+        h.lift(NONE)
+        assert (h.item("a").turn - 1.5708).abs() < 0.001 && is_box(h.box("a"), 0.0, 0.0, 100.0, 60.0)
+        h.drag(50.0, 80.0, 50.0, 120.0, NONE)
+        assert near(h.box("a").w, 140.0) && near(h.box("a").h, 60.0)
+        let b = h.d.sync.base.bounds_of(["a"]) ?? h.box("b")
+        assert is_box(b, 20.0, -20.0, 60.0, 140.0)
+        let _ = h.key("z", CMD)
+        let _ = h.key("z", CMD)
+        h.press(50.0, -up, NONE)
+        h.go(75.0, -up, SHIFT)
+        h.lift(SHIFT)
+        let steps = h.item("a").turn / (std.f32.PI / 12.0)
+        assert (steps - steps.round()).abs() < 0.001 && steps > 0.5
+    }
+}
+
+test "several are stretched together, and turned about their middle" {
+    for k in ZOOMS {
+        let h = sit(joined("{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"},{\"id\":\"v\",\"kind\":\"arrow\",\"from\":{\"x\":0,\"y\":100},\"to\":{\"x\":400,\"y\":160}}"), k)?
+        let _ = h.key("a", CMD)
+        assert h.d.frame() is .Some(f) && is_box(f.box, 0.0, 0.0, 400.0, 160.0)
+        h.pull(1.0, 1.0, 400.0, 160.0, NONE)
+        assert is_box(h.box("a"), 0.0, 0.0, 200.0, 120.0) && is_box(h.box("b"), 600.0, 0.0, 200.0, 120.0)
+        assert h.item("w").line.from == board.End { id: "a" } && h.item("v").line.to.last is .Some(p) && near_pt(p, 800.0, 320.0)
+        let _ = h.key("z", CMD)
+        h.press(200.0, -40.0 / k, NONE)
+        h.go(200.0 + 80.0 + 40.0 / k, 80.0, NONE)
+        h.lift(NONE)
+        assert near_pt(board.center(h.box("a")), 250.0, -70.0) && near_pt(board.center(h.box("b")), 250.0, 230.0)
+        assert h.item("v").line.from.last is .Some(p) && near_pt(p, 180.0, -120.0)
+        assert h.d.frame() is .Some(f) && (f.turn - 1.5708).abs() < 0.001 && near(f.box.w, 400.0)
+    }
+}
+
+test "several with a text among them only grow evenly, words and all" {
+    for k in ZOOMS {
+        let h = sit("{\"id\":\"t\",\"kind\":\"text\",\"text\":\"Hello\"},{\"id\":\"a\",\"x\":100,\"y\":100,\"w\":100,\"h\":100,\"text\":\"x\"}", k)?
+        let _ = h.key("a", CMD)
+        h.pull(1.0, 1.0, 200.0, 0.0, NONE)
+        assert h.item("t").size == 32.0 && h.item("a").size == 32.0 && is_box(h.box("a"), 200.0, 200.0, 200.0, 200.0)
+    }
+}
+
+test "a text grows by its corners and wraps by its sides" {
+    for k in ZOOMS {
+        let h = sit("{\"id\":\"t\",\"kind\":\"text\",\"text\":\"Hello there\"}", k)?
+        h.click(20.0, 10.0, NONE)
+        let was = h.box("t")
+        h.pull(1.0, 1.0, was.w, was.h, NONE)
+        assert h.item("t").size == 32.0 && (h.box("t").w - was.w * 2.0).abs() < 2.0 && h.item("t").w == 0.0
+        h.pull(1.0, 0.5, was.w * -0.8, 0.0, NONE)
+        let now = h.box("t")
+        assert h.item("t").size == 32.0 && near(now.h, 32.0 * 1.4 * 2.0) && near(now.x, 0.0) && near(now.y, 0.0)
+        for g in h.d.overlay().grips { assert !(g.0 is .Side { x: 0, .. }) }
+    }
+}
+
+test "a box never gets smaller than its words, and holds on to the side that isn't pulled" {
+    for k in ZOOMS {
+        let h = sit("{\"id\":\"c\",\"kind\":\"card\",\"x\":0,\"y\":0,\"w\":300,\"text\":\"Something\"}", k)?
+        h.click(150.0, 20.0, NONE)
+        h.pull(0.0, 0.5, 290.0, 0.0, NONE)
+        let b = h.box("c")
+        assert near(b.x + b.w, 300.0) && b.w > 100.0 && near(b.y, 0.0) && h.item("c").h == 0.0
+    }
+}
+
+test "flipping mirrors where things are, turns, ink, and the spots arrows hold" {
+    let h = sit("{\"id\":\"a\",\"w\":100,\"h\":60,\"turn\":0.3,\"fill\":\"solid\"},{\"id\":\"b\",\"x\":300,\"w\":100,\"h\":60},{\"id\":\"w\",\"kind\":\"arrow\",\"from\":{\"id\":\"b\",\"u\":1,\"v\":0.5},\"to\":\"a\",\"bend\":20}", 1.0)?
+    let _ = h.key("a", CMD)
+    let was = h.d.sync.base.bounds_of(["a", "b", "w"]) ?? h.box("a")
+    let _ = h.key("H", SHIFT)
+    assert (h.item("a").turn + 0.3).abs() < 0.001 && h.box("b").x < h.box("a").x && h.item("w").line.bend == -20.0
+    assert h.item("w").line.from.spot is .Some(s) && s.x == 0.0 && s.y == 0.5
+    let now = h.d.sync.base.bounds_of(["a", "b"]) ?? h.box("a")
+    assert now.w > 0.0 && was.w > 0.0
+    let _ = h.key("H", SHIFT)
+    assert near(h.item("a").turn, 0.3) && h.item("w").line.bend == 20.0
+    let _ = h.key("V", SHIFT)
+    assert near(h.item("a").turn, -0.3) && h.item("w").line.from.spot is .Some(s) && s.x == 1.0 && h.sent() == 3
+}
+
+test "a small thing is moved by its inside and sized from its corners" {
+    let h = sit("{\"id\":\"a\",\"w\":20,\"h\":20,\"fill\":\"solid\"}", 1.0)?
+    h.click(10.0, 10.0, NONE)
+    h.drag(16.0, 16.0, 26.0, 16.0, NONE)
+    assert is_box(h.box("a"), 10.0, 0.0, 20.0, 20.0)
+    h.drag(32.0, 22.0, 42.0, 32.0, NONE)
+    assert is_box(h.box("a"), 10.0, 0.0, 30.0, 30.0)
+}
