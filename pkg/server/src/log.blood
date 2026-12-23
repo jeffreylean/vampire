@@ -1,0 +1,112 @@
+namespace vampire
+
+struct Log {
+    dir: str
+    board: board.Board
+    t: u64
+    /// Where each entry's line ends in the file, so the last is the file's length.
+    ends: Vec<u64>
+    keys: Map<str, Taken>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+struct Taken { n: u64, t: u64 }
+
+fn log_path(dir: str) -> str { "$dir/log.jsonl" }
+
+fn Log.n(l: Log) -> u64 { l.ends.len() }
+
+fn Log.size(l: Log) -> u64 { if l.n() == 0 { 0 } else { l.ends[l.n() - 1] } }
+
+/// Read a canvas's log. A last line cut short by a crash is dropped from the file. From a line that
+/// is wrong in any other way on, the file is cut too, but first it is kept whole beside the log.
+fn Log.open(dir: str) -> Log needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let path = log_path(dir)
+    let text = std.sys.Fs.read(path)?
+    let l = Log { dir: dir.clone(), board: board.Board.new(pixel.Measure.even()), t: 0, ends: [], keys: Map.new() }
+    while l.size() < text.len() {
+        let from = l.size()
+        let end = std.bytes.find_byte(text, from, text.len(), '\n')
+        let whole = end < text.len()
+        try {
+            let e = board.Entry.read(text[from..end])?
+            if e.n != l.n() + 1 { fail board.Bad { why: "\"n\" is ${e.n}; it must be ${l.n() + 1}" } }
+            l.take(e, end + 1)
+            if !whole { write_from(path, end, b"\n")? }
+        } catch {
+            board.Bad { why } => {
+                if whole {
+                    let kept = free_path("$dir/log.bad", ".jsonl")?
+                    std.sys.Fs.write(kept, text.clone())?
+                    std.sys.Stdio.eprintln("Line ${l.n() + 1} of $path is wrong: $why. The canvas is as it was before that line, and the whole log is kept in $kept.")
+                }
+                write_from(path, from, b"")?
+                break
+            }
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+        }
+    }
+    move l
+}
+
+priv fn Log.take(mut l: Log, e: board.Entry, end: u64) {
+    let _ = l.board.apply(e.ops)
+    l.t = std.num.max(l.t, e.t)
+    l.ends.push(end)
+    if !e.key.is_empty() { l.keys.insert(e.key.clone(), Taken { n: e.n, t: e.t }) }
+}
+
+/// Take a request: number it, time it and put it on disk. Answers its number and time, and its line
+/// unless a request with its key was taken before. When this fails the log in memory is no longer
+/// what is on disk, so open it again.
+fn Log.add(mut l: Log, move e: board.Entry, now: u64) -> (Taken, Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !e.key.is_empty() && l.keys.lookup(e.key) is .Some(was) { return (was, .None) }
+    let board.Entry { by, turn, key, ops, .. } = move e
+    let made = board.Entry { n: l.n() + 1, t: std.num.max(l.t, now), ops: board.stamp(move ops, by), by, turn, key }
+    let line = line_of(made)
+    let at = l.size()
+    l.take(made, at + line.len() + 1)
+    write_from(log_path(l.dir), at, "$line\n")?
+    (Taken { n: made.n, t: made.t }, .Some(move line))
+}
+
+fn line_of(e: board.Entry) -> str {
+    let out = std.bytes.Bytes.new()
+    e.write(mut out)
+    std.text.from_utf8_lossy(out)
+}
+
+/// Make a file end in `bytes`, from `at` on, and wait until the disk has it.
+priv fn write_from(path: str, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.truncate(fd, at)?
+    let _ = std.sys.Fs.write_at(fd, at, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// The entries after the `n`th as a JSON array, straight from the file.
+fn Log.after(l: Log, n: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.from_vec(b"[")
+    if n < l.n() {
+        let from = if n == 0 { 0 } else { l.ends[n - 1] }
+        let fd = std.sys.Fs.open(log_path(l.dir), .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let lines = std.sys.Fs.read_exact_at(fd, from, l.size() - 1 - from)?
+        for i in 0..lines.len() { if lines[i] == '\n' { lines[i] = ',' } }
+        out.push_bytes(lines)
+    }
+    out.push_byte(']')
+    out.into_vec()
+}
+
+/// The first of `stem`, `stem-2`, `stem-3` and so on, with `tail` after it, that isn't there yet.
+fn free_path(stem: str, tail: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$stem$tail"
+    let k: u64 = 2
+    while std.sys.Fs.exists(path)? {
+        path = "$stem-$k$tail"
+        k += 1
+    }
+    move path
+}
