@@ -731,6 +731,19 @@ async function speed(s) {
   await time("drawing a stroke", () => wave(300, 400, 1000, 60))
   await t.up()
   await t.key("v")
+  await post(s, name, put({ id: "log", kind: "card", x: 500, y: 300, h: undefined, text: "Log" }))
+  await until("the card to be open", async () => { await t.double(600, 324); return t.eval(() => document.activeElement.id === "card") })
+  const log = Array.from({ length: 400 }, (_, i) => i % 7 ? `line ${i} of a log` : "").join("\n")
+  const held = await t.eval(log => {
+    const clipboardData = new DataTransfer(), from = performance.now()
+    clipboardData.setData("text/plain", log)
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+    return performance.now() - from
+  }, log)
+  await t.key("Escape")
+  await until("all that was pasted", async () => (await s.items(name)).find(i => i.id === "log").text === "Log" + log)
+  console.log(`  400 lines pasted in a card: ${held.toFixed(0)} ms`)
+  await post(s, name, { op: "del", id: "log" })
   await time("panning", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, i % 20 < 10 ? 9 : -9, 7) })
   await time("zooming, a whole new frame", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, 0, i % 20 < 10 ? 12 : -12, META) })
   await wait(600)
@@ -740,6 +753,7 @@ async function speed(s) {
   assert.deepEqual(t.errors, [])
   for (const what of ["dragging an item", "drawing a stroke", "panning"]) assert(rows[what] < 6, `${what} takes ${rows[what]} ms`)
   assert(rows["zooming, a whole new frame"] < 20)
+  assert(held < 400, `pasting takes ${held} ms`)
 }
 
 const began = Date.now()

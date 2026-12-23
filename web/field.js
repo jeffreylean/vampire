@@ -109,14 +109,18 @@ export function field(f) {
 
 for (const e of [area, card]) e.addEventListener('scroll', () => { if (e !== area || !area.classList.contains('one')) e.scrollTop = e.scrollLeft = 0 })
 area.addEventListener('input', () => tell({ Words: { text: area.value } }))
-card.addEventListener('input', e => {
-  if (!e.isComposing) tidy()
-  tell({ Words: { text: lines().join('\n') } })
-})
-card.addEventListener('compositionend', () => {
+function settle() {
   tidy()
   tell({ Words: { text: lines().join('\n') } })
+}
+// A browser may tell of a paste line by line, and what we tell is all of the text.
+let pasting = false
+card.addEventListener('input', e => {
+  if (pasting) return
+  if (!e.isComposing) return settle()
+  tell({ Words: { text: lines().join('\n') } })
 })
+card.addEventListener('compositionend', settle)
 
 document.execCommand('defaultParagraphSeparator', false, 'div')
 card.addEventListener('beforeinput', e => {
@@ -128,8 +132,8 @@ card.addEventListener('beforeinput', e => {
 })
 card.addEventListener('paste', e => {
   e.preventDefault()
-  e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').split('\n').forEach((t, i) => {
-    if (i) document.execCommand('insertParagraph')
-    if (t) document.execCommand('insertText', false, t)
-  })
+  pasting = true
+  document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'))
+  pasting = false
+  settle()
 })
