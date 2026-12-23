@@ -38,6 +38,25 @@ callback along by hand.
 - What can go wrong is in `fails`, as a type that says what happened. What a caller must make sure of
   is a `requires`, checked when the function is entered.
 
+## Proof
+
+Say what must hold in the strongest way that fits, in this order.
+
+1. **In a type, proved by the compiler.** A state that must not exist can't be written down. `board.Checked` is an
+   entry that the reader takes. Its field is `priv` and only `Entry.check` makes one, so an entry that can't be read
+   back can't be queued by a page or kept by the server. A number with a limit is a type with a rule, such as
+   `type Layer = u32 where self <= 1000000`. The compiler proves the rule wherever a value is made, or refuses. A
+   value that must be dealt with exactly once is a `linear struct`.
+2. **In a contract, checked when it runs.** `requires` says what the caller must make sure of, and `ensures` what
+   comes back. A broken one stops the program and names the caller.
+3. **In a model check, proved for a small world.** `pkg/verify` visits every order of events: late news, lost
+   answers, a page reloaded, a crash in the middle of a write. It runs the real code, not a copy, and `Proved` is the only answer that
+   counts. Give it at least one fault to catch, so that it is known to be able to fail.
+4. **In a test**, for what a person would see.
+
+Blood 0.0.19 can't put a rule on a list, and a text with a rule has no methods and no `check`. Use a sealed type
+like `board.Checked` there.
+
 ## The plane
 
 x grows right, y grows down, one unit is one CSS pixel at 100 %. Angles are radians, clockwise on
