@@ -1,5 +1,5 @@
-/// The 2D rasterizer: spans, rounded rectangles, strokes, shadows and polygons, all with
-/// analytic anti-aliasing. Colours are `0xAABBGGRR`, the byte order a browser's `ImageData` reads.
+/// The frame and the ways to put colour on it: runs, masks of coverage, soft shadows. Colours here
+/// are `0xAABBGGRR`, the byte order a browser's `ImageData` reads.
 namespace pixel
 
 /// A rectangle of whole pixels, `x1` and `y1` excluded.
@@ -11,14 +11,17 @@ pub struct Surface {
     h: u64
     px: Vec<u32>
     clip: Clip
-    /// Scratch for polygon coverage, kept between frames.
-    acc: Vec<f32>
+    /// Scratch, kept between frames: the shape being drawn, its corners, what a faded plate covers,
+    /// and a row of a picture.
+    mask: Mask
+    trail: Trail
+    under: Vec<u32>
+    across: Vec<u32>
 }
 
 @derive(Copy, Eq, Show)
 pub struct Pt { x: f32, y: f32 }
 
-/// A rounded rectangle in pixels.
 @derive(Copy, Eq, Show)
 pub struct RRect { x: f32, y: f32, w: f32, h: f32, r: f32 }
 
@@ -29,7 +32,7 @@ pub fn rgb(hex: u32) -> u32 {
 }
 
 pub fn Surface.new(w: u64, h: u64) -> Surface {
-    Surface { w, h, px: Vec.filled(w * h, 0xff00_0000), clip: Clip { x0: 0, y0: 0, x1: w, y1: h }, acc: [] }
+    Surface { w, h, px: Vec.filled(w * h, 0xff00_0000), clip: Clip { x0: 0, y0: 0, x1: w, y1: h }, mask: Mask.new(), trail: Trail.new(), under: [], across: [] }
 }
 
 pub fn Surface.resize(mut s: Surface, w: u64, h: u64) {
@@ -77,298 +80,163 @@ pub fn mix(dst: u32, src: u32, a: u32) -> u32 {
 @inline
 pub fn cover(c: f32) -> u32 { (c.min(1.0) * 256.0 + 0.5).to_u32() }
 
-/// Pixels `x0..x1` of row `y`, already inside the clip.
 @overflow(wrap)
-pub fn Surface.span(mut s: Surface, y: u64, x0: u64, x1: u64, color: u32, a: u32) {
-    if x1 <= x0 || a == 0 { return }
-    let row = y * s.w
-    let i = row + x0
-    let end = row + x1
+priv fn run(mut px: [u32], color: u32, a: u32) {
+    if a == 0 { return }
+    let i: u64 = 0
+    let end = px.len()
     if a >= 256 {
         let v = std.simd.u32x4.splat(color)
         while i + 4 <= end {
-            std.simd.u32x4.store_slice(v, mut s.px, i)
+            std.simd.u32x4.store_slice(v, mut px, i)
             i += 4
         }
         while i < end {
-            s.px[i] = color
+            px[i] = color
             i += 1
         }
         return
     }
-    let ia = std.simd.u32x4.splat(256 - a)
-    let mask = std.simd.u32x4.splat(0xff00ff)
-    let gmask = std.simd.u32x4.splat(0xff00)
-    let low = std.simd.u32x4.splat(0xff)
-    let full = std.simd.u32x4.splat(0xff00_0000)
-    let crb = std.simd.u32x4.splat((color & 0xff00ff) * a)
-    let cg = std.simd.u32x4.splat(((color >> 8) & 0xff) * a)
+    let each = std.simd.u32x4.splat(a)
     while i + 4 <= end {
-        let d = std.simd.u32x4.load_slice(s.px, i)
-        let rb = (((d & mask) * ia + crb) >> 8) & mask
-        let g = (((d >> 8) & low) * ia + cg) & gmask
-        std.simd.u32x4.store_slice(rb | g | full, mut s.px, i)
+        std.simd.u32x4.store_slice(mix4(std.simd.u32x4.load_slice(px, i), color, each), mut px, i)
         i += 4
     }
     while i < end {
-        s.px[i] = mix(s.px[i], color, a)
+        px[i] = mix(px[i], color, a)
         i += 1
     }
 }
 
-pub fn Surface.clear(mut s: Surface, color: u32) {
-    let n = s.w * s.h
-    let v = std.simd.u32x4.splat(color)
-    let i: u64 = 0
-    while i + 4 <= n {
-        std.simd.u32x4.store_slice(v, mut s.px, i)
-        i += 4
-    }
-    while i < n {
-        s.px[i] = color
-        i += 1
-    }
-}
+pub fn Surface.clear(mut s: Surface, color: u32) { run(mut s.px.slice_mut(0, s.w * s.h), color, 256) }
 
-@inline
-priv fn Surface.dab(mut s: Surface, i: u64, color: u32, a: u32) {
-    if a > 0 { s.px[i] = mix(s.px[i], color, a) }
-}
-
-/// The distance from a pixel centre to a rounded rectangle's edge, negative inside.
-@inline
-priv fn rr_dist(qx: f32, qy: f32, r: f32) -> f32 {
-    if qx <= 0.0 { return if qy <= 0.0 || r <= 0.0 { qx.max(qy) - r } else { qy - r } }
-    if qy <= 0.0 { return qx - r }
-    std.f32.sqrt(qx * qx + qy * qy) - r
-}
-
-/// How far a row runs from the centre while it stays `inset` or more inside the shape;
-/// negative when the row never gets there.
-priv fn rr_inside(hw: f32, hh: f32, r: f32, dy: f32, inset: f32) -> f32 {
-    if dy > hh - inset { return -1.0 }
-    let qy = dy - (hh - r)
-    let rr = r - inset
-    if qy <= 0.0 || rr <= 0.0 { return hw - inset }
-    if qy >= rr { return -1.0 }
-    hw - r + std.f32.sqrt(rr * rr - qy * qy)
-}
-
-/// Four pixels of a rounded rectangle's edge, the first `dx` right of its centre.
+@inline(always)
 @overflow(wrap)
-@inline
-priv fn Surface.edge4(mut s: Surface, i: u64, dx: f32, straight: f32, qy: f32, r: f32, inv: f32, ring: f32, soft: bool, alpha: f32, color: u32) {
-    let zero = std.simd.f32x4.splat(0.0)
-    let one = std.simd.f32x4.splat(1.0)
-    let mid = std.simd.f32x4.splat(0.5)
-    let qx = std.simd.f32x4.abs(std.simd.f32x4.splat(dx) + std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])) - std.simd.f32x4.splat(straight)
-    let out = std.simd.f32x4.max(qx, zero)
-    let up = qy.max(0.0)
-    let round = std.simd.f32x4.sqrt(out * out + std.simd.f32x4.splat(up * up))
-    let d = round + std.simd.f32x4.min(std.simd.f32x4.max(qx, std.simd.f32x4.splat(qy)), zero) - std.simd.f32x4.splat(r)
-    let c = std.simd.f32x4.max(std.simd.f32x4.min(mid - d * std.simd.f32x4.splat(inv), one), zero)
-    if ring > 0.0 { c = c - std.simd.f32x4.max(std.simd.f32x4.min(mid - d - std.simd.f32x4.splat(ring), one), zero) }
-    if soft { c = c * c * (std.simd.f32x4.splat(3.0) - c - c) }
-    let level = c * std.simd.f32x4.splat(alpha.min(1.0) * 256.0) + mid
-    if !(level >= one).any() { return }
-    let a = std.simd.f32x4.to_u32(level)
+fn mix4(dst: simd<u32, 4>, src: u32, a: simd<u32, 4>) -> simd<u32, 4> {
     let mask = std.simd.u32x4.splat(0xff00ff)
     let ia = std.simd.u32x4.splat(256) - a
-    let was = std.simd.u32x4.load_slice(s.px, i)
-    let rb = ((was & mask) * ia + std.simd.u32x4.splat(color & 0xff00ff) * a) >> 8 & mask
-    let g = (((was >> 8) & std.simd.u32x4.splat(0xff)) * ia + std.simd.u32x4.splat((color >> 8) & 0xff) * a) & std.simd.u32x4.splat(0xff00)
-    std.simd.u32x4.store_slice(rb | g | std.simd.u32x4.splat(0xff00_0000), mut s.px, i)
+    let rb = ((dst & mask) * ia + std.simd.u32x4.splat(src & 0xff00ff) * a) >> 8 & mask
+    let g = (((dst >> 8) & std.simd.u32x4.splat(0xff)) * ia + std.simd.u32x4.splat((src >> 8) & 0xff) * a) & std.simd.u32x4.splat(0xff00)
+    rb | g | std.simd.u32x4.splat(0xff00_0000)
 }
 
-/// Paint a rounded rectangle. `ring` above zero paints only a border that wide, inside the
-/// edge; `soft` spreads the edge over that many pixels, for shadows.
-pub fn Surface.rrect(mut s: Surface, b: RRect, color: u32, alpha: f32, ring: f32, soft: f32) {
-    if b.w <= 0.0 || b.h <= 0.0 || alpha <= 0.0 { return }
-    let hw = b.w * 0.5
-    let hh = b.h * 0.5
-    let r = b.r.min(hw).min(hh)
-    let cx = b.x + hw
-    let cy = b.y + hh
-    let half = soft.max(1.0) * 0.5
-    let (x0, x1) = cells(b.x - half, b.x + b.w + half, s.clip.x0, s.clip.x1)
-    let (y0, y1) = cells(b.y - half, b.y + b.h + half, s.clip.y0, s.clip.y1)
-    if x1 <= x0 || y1 <= y0 { return }
-    let full = cover(alpha)
-    let inv = 1.0 / soft.max(1.0)
-    let y = y0
-    while y < y1 {
-        let dy = (y.to_f32() + 0.5 - cy).abs()
-        let qy = dy - (hh - r)
-        // The flat middle: painted whole for a fill, skipped for a border.
-        let flat = rr_inside(hw, hh, r, dy, half + ring)
-        let m0 = x1
-        let m1 = x1
-        if flat > 0.0 {
-            m0 = least(most((cx - flat).ceil().to_u64(), x0), x1)
-            m1 = least(most((cx + flat).floor().to_u64(), m0), x1)
-            if ring <= 0.0 { s.span(y, m0, m1, color, full) }
+/// Lay four coverages, 0..1 times 256, over the pixels from `i`, as many as there are.
+@inline(always)
+@overflow(wrap)
+priv fn dab4(mut px: [u32], i: u64, color: u32, level: simd<f32, 4>) {
+    let a = whole4(level)
+    if i + 4 <= px.len() {
+        std.simd.u32x4.store_slice(mix4(std.simd.u32x4.load_slice(px, i), color, a), mut px, i)
+        return
+    }
+    let each = std.simd.u32x4.to_array(a)
+    for j in i..px.len() { px[j] = mix(px[j], color, each[j - i]) }
+}
+
+/// Paint the shape in the mask, and leave the mask empty for the next.
+@overflow(wrap)
+fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
+    let (w, words) = (s.mask.w, s.mask.words)
+    let full = std.simd.f32x4.splat(alpha.min(1.0) * 256.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let zero = std.simd.f32x4.splat(0.0)
+    let summed = s.mask.summed
+    for y in 0..s.mask.h {
+        let from = (s.mask.y + y) * s.w + s.mask.x
+        let line = s.px.slice_mut(from, from + w)
+        let cells = s.mask.cells.slice_mut(y * s.mask.stride, (y + 1) * s.mask.stride)
+        let hit = s.mask.hit.slice_mut(y * words, (y + 1) * words)
+        let sum: f32 = 0.0
+        let x: u64 = 0
+        for i in 0..words {
+            let bits = hit[i]
+            if bits == 0 { continue }
+            hit[i] = 0
+            while bits != 0 {
+                let at = (i * 64 + std.u64.trailing_zeros(bits)) * 4
+                bits = bits & (bits - 1)
+                let v = std.simd.f32x4.load_slice(cells, at)
+                std.simd.f32x4.store_slice(zero, mut cells, at)
+                if summed {
+                    if at > x { run(mut line[x..least(at, w)], color, cover(sum.abs().min(1.0) * alpha)) }
+                    let c = std.simd.f32x4.to_array(v)
+                    let c0 = sum + c[0]
+                    let c1 = c0 + c[1]
+                    let c2 = c1 + c[2]
+                    sum = c2 + c[3]
+                    v = std.simd.f32x4.min(abs4(std.simd.f32x4.from_array([c0, c1, c2, sum])), one)
+                    x = at + 4
+                }
+                dab4(mut line, at, color, v * full)
+            }
         }
-        let row = y * s.w
+        if summed && x < w { run(mut line[x..w], color, cover(sum.abs().min(1.0) * alpha)) }
+    }
+}
+
+/// A soft-edged rounded box, `blur` pixels from full to nothing, left out where `hid` will be
+/// drawn over it. Both boxes are in plane units; `at` puts them on the frame.
+@overflow(wrap)
+fn Surface.shade(mut s: Surface, b: RRect, hid: RRect, blur: f32, at: Place, color: u32, alpha: f32) {
+    let soft = (blur * at.k).max(1.0)
+    let (hw, hh) = (b.w * 0.5 * at.k, b.h * 0.5 * at.k)
+    if hw <= 0.0 || hh <= 0.0 || alpha <= 0.0 { return }
+    let r = (b.r * at.k).min(hw).min(hh)
+    let mid = at.at(pt(b.x + b.w * 0.5, b.y + b.h * 0.5))
+    let (c, n) = (at.c / at.k, at.s / at.k)
+    let (ow, oh) = (hw + soft * 0.5, hh + soft * 0.5)
+    let (y0, y1) = cells(mid.y - ow * n.abs() - oh * c.abs(), mid.y + ow * n.abs() + oh * c.abs(), s.clip.y0, s.clip.y1)
+    let inset = (hid.r * at.k * 0.3).max(1.0)
+    let over = at.at(pt(hid.x + hid.w * 0.5, hid.y + hid.h * 0.5))
+    let (iw, ih) = (hid.w * 0.5 * at.k - inset, hid.h * 0.5 * at.k - inset)
+    let zero = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let steps = std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let (sx, sy) = (std.simd.f32x4.splat(hw - r), std.simd.f32x4.splat(hh - r))
+    let full = std.simd.f32x4.splat(alpha.min(1.0) * 256.0)
+    for y in y0..y1 {
+        let (f, t) = chord(y.to_f32() + 0.5, mid, ow, oh, c, n)
+        let (x0, x1) = cells(f, t, s.clip.x0, s.clip.x1)
+        let (hf, ht) = chord(y.to_f32() + 0.5, over, iw, ih, c, n)
+        let (h0, h1) = if ht > hf { (least(most(hf.ceil().to_u64(), x0), x1), least(most(ht.floor().to_u64(), x0), x1)) } else { (x1, x1) }
+        let line = s.px.slice_mut(y * s.w, y * s.w + x1)
+        let dy = y.to_f32() + 0.5 - mid.y
         let x = x0
         while x < x1 {
-            if x == m0 && m1 > m0 {
-                x = m1
+            if x >= h0 && x < h1 {
+                x = h1
                 continue
             }
-            // Four at a time wherever four fit before the flat middle or the end.
-            if x + 4 <= (if x < m0 { m0 } else { x1 }) {
-                s.edge4(row + x, x.to_f32() + 0.5 - cx, hw - r, qy, r, inv, ring, soft > 0.0, alpha, color)
-                x += 4
-                continue
-            }
-            let d = rr_dist((x.to_f32() + 0.5 - cx).abs() - (hw - r), qy, r)
-            let c = std.f32.clamp(0.5 - d * inv, 0.0, 1.0)
-            if ring > 0.0 { c -= std.f32.clamp(0.5 - (d + ring), 0.0, 1.0) }
-            if soft > 0.0 { c = c * c * (3.0 - 2.0 * c) }
-            s.dab(row + x, color, cover(c * alpha))
-            x += 1
+            let dx = std.simd.f32x4.splat(x.to_f32() + 0.5 - mid.x) + steps
+            let qx = abs4(dx * std.simd.f32x4.splat(c) + std.simd.f32x4.splat(dy * n)) - sx
+            let qy = abs4(std.simd.f32x4.splat(dy * c) - dx * std.simd.f32x4.splat(n)) - sy
+            let (ax, ay) = (std.simd.f32x4.max(qx, zero), std.simd.f32x4.max(qy, zero))
+            let d = root4(ax * ax + ay * ay) + std.simd.f32x4.min(std.simd.f32x4.max(qx, qy), zero) - std.simd.f32x4.splat(r)
+            let v = std.simd.f32x4.clamp(std.simd.f32x4.splat(0.5) - d * std.simd.f32x4.splat(1.0 / soft), 0.0, 1.0)
+            let level = v * v * (one + one + one - v - v) * full
+            let end = if x < h0 { h0 } else { x1 }
+            if (level >= std.simd.f32x4.splat(0.5)).any() { dab4(mut line[..end], x, color, level) }
+            x = least(x + 4, end)
         }
-        y += 1
     }
 }
 
-pub fn Surface.fill(mut s: Surface, b: RRect, color: u32) { s.rrect(b, color, 1.0, 0.0, 0.0) }
-
-pub fn Surface.disc(mut s: Surface, c: Pt, radius: f32, color: u32, alpha: f32) {
-    s.rrect(RRect { x: c.x - radius, y: c.y - radius, w: radius * 2.0, h: radius * 2.0, r: radius }, color, alpha, 0.0, 0.0)
-}
-
-/// A straight stroke with round ends.
-pub fn Surface.line(mut s: Surface, a: Pt, b: Pt, width: f32, color: u32, alpha: f32) {
-    // Thinner than a pixel fades instead of breaking up.
-    let rad = width.max(1.0) * 0.5
-    let ink = alpha * width.min(1.0)
-    let reach = rad + 0.5
-    let (x0, x1) = cells(a.x.min(b.x) - reach, a.x.max(b.x) + reach, s.clip.x0, s.clip.x1)
-    let (y0, y1) = cells(a.y.min(b.y) - reach, a.y.max(b.y) + reach, s.clip.y0, s.clip.y1)
-    if x1 <= x0 || y1 <= y0 { return }
-    let dx = b.x - a.x
-    let dy = b.y - a.y
-    let len2 = dx * dx + dy * dy
-    let inv = if len2 > 0.000001 { 1.0 / len2 } else { 0.0 }
-    let len = std.f32.sqrt(len2)
-    let y = y0
-    while y < y1 {
-        let py = y.to_f32() + 0.5 - a.y
-        // Only the part of the row the stroke can reach.
-        let from = x0
-        let to = x1
-        if dy.abs() > 0.001 {
-            let mid = a.x + py * dx / dy
-            let wide = reach * len / dy.abs()
-            let (f, t) = cells(mid - wide, mid + wide, x0, x1)
-            from = f
-            to = t
+/// Where a row of pixels, its middle at `y`, crosses a box about `mid` turned by the angle whose
+/// cosine and sine are `c` and `n`; the second is the smaller when it doesn't.
+fn chord(y: f32, mid: Pt, hw: f32, hh: f32, c: f32, n: f32) -> (f32, f32) {
+    let dy = y - mid.y
+    let (from, to): (f32, f32) = (-1.0e9, 1.0e9)
+    for slab in [(c, dy * n, hw), (0.0 - n, dy * c, hh)] {
+        let (along, off, half) = slab
+        if along.abs() < 0.00001 {
+            if off.abs() > half { return (0.0, -1.0) }
+            continue
         }
-        let row = y * s.w
-        let x = from
-        while x < to {
-            let px = x.to_f32() + 0.5 - a.x
-            let t = std.f32.clamp((px * dx + py * dy) * inv, 0.0, 1.0)
-            let ex = px - dx * t
-            let ey = py - dy * t
-            let c = std.f32.clamp(reach - std.f32.sqrt(ex * ex + ey * ey), 0.0, 1.0)
-            s.dab(row + x, color, cover(c * ink))
-            x += 1
-        }
-        y += 1
+        let (p, q) = ((0.0 - half - off) / along, (half - off) / along)
+        from = from.max(p.min(q))
+        to = to.min(p.max(q))
     }
-}
-
-/// Add one edge of a polygon to a coverage buffer `w` wide: each cell gets how much area the
-/// edge adds from there to the right, so a running sum along a row is the coverage.
-pub fn accumulate(mut acc: [f32], w: u64, h: u64, p: Pt, q: Pt) {
-    if p.y == q.y { return }
-    let down = p.y < q.y
-    let a = if down { p } else { q }
-    let b = if down { q } else { p }
-    let dir: f32 = if down { 1.0 } else { -1.0 }
-    let slope = (b.x - a.x) / (b.y - a.y)
-    let x = if a.y < 0.0 { a.x - a.y * slope } else { a.x }
-    let y = a.y.to_u64()
-    let end = least(b.y.ceil().to_u64(), h)
-    while y < end {
-        let row = y * w
-        let dy = (y.to_f32() + 1.0).min(b.y) - y.to_f32().max(a.y)
-        let next = x + slope * dy
-        let d = dy * dir
-        let l = x.min(next)
-        let r = x.max(next)
-        let lf = l.floor()
-        let li = lf.to_u64()
-        let ri = r.ceil().to_u64()
-        if ri <= li + 1 {
-            let m = 0.5 * (x + next) - lf
-            acc[row + li] += d - d * m
-            acc[row + li + 1] += d * m
-        } else {
-            let k = 1.0 / (r - l)
-            let f0 = 1.0 - (l - lf)
-            let a0 = 0.5 * k * f0 * f0
-            let f1 = r - r.ceil() + 1.0
-            let am = 0.5 * k * f1 * f1
-            acc[row + li] += d * a0
-            if ri == li + 2 {
-                acc[row + li + 1] += d * (1.0 - a0 - am)
-            } else {
-                let a1 = k * (0.5 + f0)
-                acc[row + li + 1] += d * (a1 - a0)
-                for i in li + 2..ri - 1 { acc[row + i] += d * k }
-                let a2 = a1 + (ri - li - 3).to_f32() * k
-                acc[row + ri - 1] += d * (1.0 - a2 - am)
-            }
-            acc[row + ri] += d * am
-        }
-        x = next
-        y += 1
-    }
-}
-
-/// `n` zeroes, in the storage already there.
-pub fn zero(mut v: Vec<f32>, n: u64) {
-    v.clear()
-    v.reserve(n)
-    for _ in 0..n { v.push(0.0) }
-}
-
-/// Fill a small closed polygon (arrowheads, icons).
-pub fn Surface.polygon(mut s: Surface, pts: [Pt], color: u32, alpha: f32) {
-    if pts.len() < 3 { return }
-    let lo = pts[0]
-    let hi = pts[0]
-    for p in pts {
-        lo = pt(lo.x.min(p.x), lo.y.min(p.y))
-        hi = pt(hi.x.max(p.x), hi.y.max(p.y))
-    }
-    let ox = lo.x.floor()
-    let oy = lo.y.floor()
-    if hi.x < 0.0 || hi.y < 0.0 || ox >= s.w.to_f32() || oy >= s.h.to_f32() { return }
-    let w = (hi.x - ox).ceil().to_u64() + 2
-    let h = (hi.y - oy).ceil().to_u64() + 1
-    if w > 2048 || h > 2048 { return }
-    zero(mut s.acc, w * h)
-    let prev = pts[pts.len() - 1]
-    for p in pts {
-        accumulate(mut s.acc, w, h, pt(prev.x - ox, prev.y - oy), pt(p.x - ox, p.y - oy))
-        prev = p
-    }
-    for y in 0..h {
-        let sy = oy + y.to_f32()
-        if sy < s.clip.y0.to_f32() || sy >= s.clip.y1.to_f32() { continue }
-        let row = sy.to_u64() * s.w
-        let sum: f32 = 0.0
-        for x in 0..w {
-            sum += s.acc[y * w + x]
-            let sx = ox + x.to_f32()
-            if sx < s.clip.x0.to_f32() || sx >= s.clip.x1.to_f32() { continue }
-            s.dab(row + sx.to_u64(), color, cover(sum.abs().min(1.0) * alpha))
-        }
-    }
+    (mid.x + from, mid.x + to)
 }
 
 /// The picture's pixels into `out`, as many as it holds.

@@ -1,0 +1,208 @@
+namespace pixel
+
+/// A picture's pixels with their alpha multiplied in, and the same again at half the size, and half
+/// that, down to one, so a shrunk picture never skips any of them.
+struct Art { w: u64, h: u64, px: Vec<u32>, halves: Vec<Half> }
+
+@derive(Copy)
+struct Half { at: u64, w: u64, h: u64 }
+
+/// The pictures a drawing names, by their `src`.
+pub struct Pictures { kept: Map<str, Art> }
+
+pub fn Pictures.new() -> Pictures { Pictures { kept: Map.new() } }
+
+/// Keep a picture: `w` by `h` pixels of straight RGBA. False when the bytes don't fit that.
+pub fn Pictures.put(mut p: Pictures, src: str, w: u64, h: u64, rgba: [u8]) -> bool {
+    let .Some(art) = Art.of(w, h, rgba) else { return false }
+    p.kept.insert(src.clone(), move art)
+    true
+}
+
+pub fn Pictures.has(p: Pictures, src: str) -> bool { p.kept.contains(src) }
+
+@overflow(wrap)
+fn Art.of(w: u64, h: u64, rgba: [u8]) -> Option<Art> {
+    if w == 0 || h == 0 || w > 32768 || h > 32768 || rgba.len() != w * h * 4 { return .None }
+    let px: Vec<u32> = Vec.with_capacity(w * h * 4 / 3 + 32)
+    for i in 0..w * h {
+        let a = rgba[i * 4 + 3].to_u32()
+        let (r, g, b) = (rgba[i * 4].to_u32(), rgba[i * 4 + 1].to_u32(), rgba[i * 4 + 2].to_u32())
+        px.push(if a == 255 { 0xff00_0000 | b << 16 | g << 8 | r } else { a << 24 | (b * a + 127) / 255 << 16 | (g * a + 127) / 255 << 8 | (r * a + 127) / 255 })
+    }
+    let art = Art { w, h, px: move px, halves: [Half { at: 0, w, h }] }
+    let last = Half { at: 0, w, h }
+    while last.w > 1 || last.h > 1 {
+        let next = Half { at: art.px.len(), w: (last.w + 1) / 2, h: (last.h + 1) / 2 }
+        for y in 0..next.h {
+            let y1 = least(y * 2 + 1, last.h - 1)
+            for x in 0..next.w {
+                let x1 = least(x * 2 + 1, last.w - 1)
+                let four = [art.px[last.at + y * 2 * last.w + x * 2], art.px[last.at + y * 2 * last.w + x1], art.px[last.at + y1 * last.w + x * 2], art.px[last.at + y1 * last.w + x1]]
+                let (rb, ag): (u32, u32) = (0x20002, 0x20002)
+                for v in four {
+                    rb += v & 0xff00ff
+                    ag += v >> 8 & 0xff00ff
+                }
+                art.px.push(rb >> 2 & 0xff00ff | (ag >> 2 & 0xff00ff) << 8)
+            }
+        }
+        art.halves.push(next)
+        last = next
+    }
+    .Some(move art)
+}
+
+/// The smallest of the halves that still has `need` pixels across, or the whole picture.
+fn Art.level(a: Art, need: f32) -> u64 {
+    let l: u64 = 0
+    while l + 1 < a.halves.len() && a.halves[l + 1].w.to_f32() >= need { l += 1 }
+    l
+}
+
+@overflow(wrap)
+fn Art.straight(a: Art, level: u64) -> Vec<u8> {
+    let h = a.halves[level]
+    let out: Vec<u8> = Vec.with_capacity(h.w * h.h * 4)
+    for i in h.at..h.at + h.w * h.h {
+        let v = a.px[i]
+        let al = std.num.max(v >> 24, 1)
+        for shift in [0u32, 8, 16] { out.push(std.num.min(((v >> shift & 0xff) * 255 + al / 2) / al, 255).to_u8()) }
+        out.push((v >> 24).to_u8())
+    }
+    move out
+}
+
+/// Draw a picture stretched over a box in plane units. With a `tint` only its alpha counts.
+@overflow(wrap)
+fn Surface.art(mut s: Surface, a: Art, box: Box, at: Place, alpha: f32, tint: Option<u32>) {
+    let (w, h) = (box.w * at.k, box.h * at.k)
+    if w <= 0.0 || h <= 0.0 { return }
+    let (c, n) = (at.c / at.k, at.s / at.k)
+    let o = at.at(pt(box.x, box.y))
+    let mid = at.at(pt(box.x + box.w * 0.5, box.y + box.h * 0.5))
+    let around = at.around(box)
+    let (y0, y1) = cells(around.y - 0.5, around.y + around.h + 0.5, s.clip.y0, s.clip.y1)
+    let l = a.level((w * 0.75).min(h * 0.75 * a.w.to_f32() / a.h.to_f32()))
+    let half = a.halves[l]
+    let shrunk = (1u64 << l).to_f32()
+    let (gx, gy) = (a.w.to_f32() / shrunk / w, a.h.to_f32() / shrunk / h)
+    let look = Look { half, gx, gy, c, n, o, w, h, full: alpha.min(1.0) * 256.0, tint }
+    for y in y0..y1 {
+        let (f, t) = chord(y.to_f32() + 0.5, mid, w * 0.5 + 0.5, h * 0.5 + 0.5, c, n)
+        let (x0, x1) = cells(f, t, s.clip.x0, s.clip.x1)
+        if x1 <= x0 { continue }
+        let line = s.px.slice_mut(y * s.w, y * s.w + x1)
+        let x = x0
+        if n == 0.0 {
+            let (from, to) = cells((x0.to_f32() - o.x) * gx - 1.0, (x1.to_f32() - o.x) * gx + 2.0, 0, half.w)
+            half.across(a.px.view_of(), (y.to_f32() + 0.5 - o.y) * gy, from, to, mut s.across)
+            let flat = Look { half: Half { at: 0, w: half.w, h: 1 }, ..look }
+            while x < x1 {
+                flat.lay4(s.across.view_of(), mut line, x, y, true)
+                x += 4
+            }
+            continue
+        }
+        while x < x1 {
+            look.lay4(a.px.view_of(), mut line, x, y, false)
+            x += 4
+        }
+    }
+}
+
+@derive(Copy)
+struct Look { half: Half, gx: f32, gy: f32, c: f32, n: f32, o: Pt, w: f32, h: f32, full: f32, tint: Option<u32> }
+
+/// The pixels `from..to` of a row at height `y`, which may fall between two, put at the same places
+/// in `out`.
+@overflow(wrap)
+priv fn Half.across(l: Half, px: [u32], y: f32, from: u64, to: u64, mut out: Vec<u32>) {
+    if out.len() < l.w { out = Vec.filled(l.w, 0) }
+    let at = std.f32.clamp(y - 0.5, 0.0, (l.h - 1).to_f32())
+    let row = at.to_u64()
+    let t = ((at - row.to_f32()) * 256.0).to_u32()
+    let above = px[l.at + row * l.w..l.at + (row + 1) * l.w]
+    let next = l.at + least(row + 1, l.h - 1) * l.w
+    let below = px[next..next + l.w]
+    let part = std.simd.u32x4.splat(t)
+    let into = out.view_of_mut()
+    let x = from
+    while x + 4 <= to {
+        std.simd.u32x4.store_slice(between4(std.simd.u32x4.load_slice(above, x), std.simd.u32x4.load_slice(below, x), part), mut into, x)
+        x += 4
+    }
+    while x < to {
+        into[x] = std.simd.u32x4.lane(between4(std.simd.u32x4.splat(above[x]), std.simd.u32x4.splat(below[x]), part), 0)
+        x += 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn Look.lay4(l: Look, px: [u32], mut line: [u32], x: u64, y: u64, flat: bool) {
+    let dx = std.simd.f32x4.splat(x.to_f32() + 0.5 - l.o.x) + std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let dy = y.to_f32() + 0.5 - l.o.y
+    let u = dx * std.simd.f32x4.splat(l.c) + std.simd.f32x4.splat(dy * l.n)
+    let v = std.simd.f32x4.splat(dy * l.c) - dx * std.simd.f32x4.splat(l.n)
+    let near = std.simd.f32x4.min(std.simd.f32x4.min(u, std.simd.f32x4.splat(l.w) - u), std.simd.f32x4.min(v, std.simd.f32x4.splat(l.h) - v))
+    let k = whole4(std.simd.f32x4.clamp(near + std.simd.f32x4.splat(0.5), 0.0, 1.0) * std.simd.f32x4.splat(l.full))
+    let px4 = whole4(between_ends(u * std.simd.f32x4.splat(l.gx), l.half.w))
+    let py4 = whole4(between_ends(v * std.simd.f32x4.splat(l.gy), l.half.h))
+    let byte = std.simd.u32x4.splat(255)
+    let from = std.simd.u32x4.to_array((py4 >> 8) * std.simd.u32x4.splat(l.half.w.to_u32()) + (px4 >> 8))
+    let (right, down) = (least(l.half.w - 1, 1), if l.half.h > 1 { l.half.w } else { 0 })
+    let of = px[l.half.at..l.half.at + l.half.w * l.half.h]
+    let (i0, i1, i2, i3) = (from[0].to_u64(), from[1].to_u64(), from[2].to_u64(), from[3].to_u64())
+    let got = between4(four(of, i0, i1, i2, i3, 0), four(of, i0, i1, i2, i3, right), px4 & byte)
+    if !flat { got = between4(got, between4(four(of, i0, i1, i2, i3, down), four(of, i0, i1, i2, i3, down + right), px4 & byte), py4 & byte) }
+    let odd = std.simd.u32x4.splat(0xff00ff)
+    if l.tint is .Some(dye) {
+        let a = (got >> 24) * k >> 8
+        got = std.simd.u32x4.splat(dye & 0xff00ff) * (a + (a >> 7)) >> 8 & odd | (std.simd.u32x4.splat(dye >> 8 & 0xff) * (a + (a >> 7)) & std.simd.u32x4.splat(0xff00)) | a << 24
+    } else {
+        got = (got & odd) * k >> 8 & odd | ((got >> 8 & odd) * k & std.simd.u32x4.splat(0xff00ff00))
+    }
+    let a = got >> 24
+    let rest = std.simd.u32x4.splat(256) - a - (a >> 7)
+    if x + 4 <= line.len() {
+        std.simd.u32x4.store_slice(over4(std.simd.u32x4.load_slice(line, x), got, rest), mut line, x)
+        return
+    }
+    let was = [0u32; 4]
+    for i in x..line.len() { was[i - x] = line[i] }
+    let out = std.simd.u32x4.to_array(over4(std.simd.u32x4.from_array(was), got, rest))
+    for i in x..line.len() { line[i] = out[i - x] }
+}
+
+/// A place along a side of `n` pixels as 256ths from the middle of the first, short of the last's.
+@inline(always)
+priv fn between_ends(v: simd<f32, 4>, n: u64) -> simd<f32, 4> {
+    std.simd.f32x4.clamp((v - std.simd.f32x4.splat(0.5)) * std.simd.f32x4.splat(256.0), 0.0, ((n - 1).to_f32() * 256.0 - 1.0).max(0.0))
+}
+
+@inline(always)
+priv fn four(px: [u32], a: u64, b: u64, c: u64, d: u64, by: u64) -> simd<u32, 4> {
+    std.simd.u32x4.from_array([px[a + by], px[b + by], px[c + by], px[d + by]])
+}
+
+/// What was there, `rest` of 256 of it, under colours with their alpha multiplied in.
+@inline(always)
+@overflow(wrap)
+priv fn over4(was: simd<u32, 4>, got: simd<u32, 4>, rest: simd<u32, 4>) -> simd<u32, 4> {
+    let odd = std.simd.u32x4.splat(0xff00ff)
+    let rb = ((was & odd) * rest >> 8 & odd) + (got & odd)
+    let g = ((was >> 8 & std.simd.u32x4.splat(0xff)) * rest & std.simd.u32x4.splat(0xff00)) + (got & std.simd.u32x4.splat(0xff00))
+    rb | g | std.simd.u32x4.splat(0xff00_0000)
+}
+
+/// Every channel from `a` to `b` by `t` of 256.
+@inline(always)
+@overflow(wrap)
+fn between4(a: simd<u32, 4>, b: simd<u32, 4>, t: simd<u32, 4>) -> simd<u32, 4> {
+    let odd = std.simd.u32x4.splat(0xff00ff)
+    let back = std.simd.u32x4.splat(256) - t
+    let rb = ((a & odd) * back + (b & odd) * t) >> 8 & odd
+    let ag = ((a >> 8 & odd) * back + (b >> 8 & odd) * t) & std.simd.u32x4.splat(0xff00ff00)
+    rb | ag
+}
