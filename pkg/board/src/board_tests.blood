@@ -193,27 +193,45 @@ test "any ops: twice is once, undo is exact, JSON changes nothing, and the books
     }
 }
 
+test "a new item goes on top, also when something is on the highest layer" {
+    let b = blank()
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"y","z":1000000}},{"op":"put","item":{"id":"z","z":1000000}},{"op":"put","item":{"id":"low","z":-1000000}}"#)?)
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"b"}}"#)?).len() == 4
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a"}}"#)?)
+    assert stacked(b) == "low y z b a" && check_books(b)
+}
+
+fn Dice.high_ops(mut d: Dice, most: u64) -> Vec<Op> {
+    let out: Vec<Op> = []
+    for o in d.ops(most) {
+        let high = o.clone()
+        if high is .Put { item, top } && d.roll(4) == 0 { high = .Put { item: Item { z: FAR.to_f32(), ..item.clone() }, top } }
+        out.push(move high)
+    }
+    move out
+}
+
 test "a page with entries of its own under way ends up as the log says" (seed: u64) {
     let d = Dice { at: seed * 104729 + 5 }
     let (server, truth, shown) = (blank(), blank(), blank())
     let pending: Vec<Vec<Op>> = []
+    let ids: Vec<str> = []
     for _ in 0..80u64 {
         if d.roll(2) == 0 {
-            let mine = d.ops(3)
-            let _ = shown.apply(mine)
+            let mine = d.high_ops(3)
+            ids.append_move(shown.apply(mine))
             pending.push(move mine)
             continue
         }
         let ours = pending.len() > 0 && d.roll(2) == 0
-        let entry = if ours { pending[0].clone() } else { d.ops(3) }
+        let entry = if ours { pending[0].clone() } else { d.high_ops(3) }
         let _ = server.apply(sent(entry))
-        let _ = truth.apply(sent(entry))
-        let may = entry.clone()
-        for p in pending { may.append_cloned(p) }
+        ids.append_move(truth.apply(sent(entry)))
         if ours { pending = pending.slice(1, pending.len()) }
-        let _ = shown.follow(truth, may)
+        let _ = shown.reset_to(truth, ids)
         assert shown == truth
-        for p in pending { let _ = shown.apply(p) }
+        ids.clear()
+        for p in pending { ids.append_move(shown.apply(p)) }
         let fresh = truth.clone()
         for p in pending { let _ = fresh.apply(p) }
         assert shown == fresh

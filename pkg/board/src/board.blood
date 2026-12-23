@@ -50,7 +50,7 @@ pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
                 let i = Item.new(item.id, item.kind)
                 let _ = i.take(item, item.kind.fields())
                 let was = b.find(item.id)
-                if top { i.z = if was is .Some(s) { b.slots[s].item.z } else { b.above() } }
+                if top { i.z = if was is .Some(s) { b.slots[s].item.z } else { b.free_layer(mut moved) } }
                 if was is .Some(s) && b.slots[s].item == i { continue }
                 b.store(move i)
                 moved.insert(item.id.clone())
@@ -72,6 +72,19 @@ pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
 fn Board.above(b: Board) -> f32 {
     if b.order.len() == 0 { return 0.0 }
     tidy((b.slots[b.order[b.order.len() - 1]].item.z.to_f64() + 1.0).floor().min(FAR), 3)
+}
+
+/// The layer above everything. When the highest there can be is taken, all are numbered from 0 again.
+priv fn Board.free_layer(mut b: Board, mut moved: Set<str>) -> f32 {
+    let n = b.order.len()
+    if n == 0 { return 0.0 }
+    let top = b.slots[b.order[n - 1]].item.z.to_f64()
+    if top + 1.0 <= FAR { return tidy((top + 1.0).floor(), 3) }
+    for i in 0..n {
+        b.slots[b.order[i]].item.z = i.to_f32()
+        moved.insert(b.slots[b.order[i]].item.id.clone())
+    }
+    n.to_f32()
 }
 
 /// Copy some fields from another item, those this one's kind has. Answers whether any was different.
@@ -271,6 +284,18 @@ pub fn Board.inverse(b: Board, d: Deed) -> Vec<Op> {
     }
     if d.title.0 != d.title.1 && b.title == d.title.1 { out.push(.Title { to: d.title.0.clone() }) }
     move out
+}
+
+/// Make this board the same as `truth` again, given every id they may differ by: all that `apply`
+/// has answered for either since they were last the same.
+pub fn Board.reset_to(mut b: Board, truth: Board, ids: Vec<str>) -> Vec<str> {
+    let back: Vec<Op> = [.Title { to: truth.title.clone() }]
+    let done: Set<str> = Set.new()
+    for id in ids {
+        if !done.insert(id.clone()) { continue }
+        back.push(if truth.copy_of(id) is .Some(i) { .Put { item: move i, top: false } } else { .Del { id: id.clone() } })
+    }
+    b.apply(back)
 }
 
 /// Make this board, which is `truth` with other ops on top, `truth` again, given all the ops the two

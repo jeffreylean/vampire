@@ -44,7 +44,7 @@ them, so an agent's typo never passes silently.
 | `x` `y` | all but `arrow` | top left |
 | `w` `h` | all but `arrow` `ink` | 0 means fitted to its text; a box is never smaller than its text needs |
 | `turn` | all but `arrow` | 0 |
-| `z` | all | layer, higher on top, ties by id. A `put` without it goes on top if new, and keeps its layer if not |
+| `z` | all | layer, higher on top, ties by id. A `put` without it goes on top if new, and keeps its layer if not. When the highest layer is taken, all are numbered from 0 again to make room |
 | `text` | all but `ink` `image` | `""`. A card's first line is its title. On an arrow it is the label |
 | `hue` | all | `ink` `grey` `red` `orange` `yellow` `green` `blue` `violet` |
 | `fill` | shapes, note | `none` `soft` `solid` `hatch`; a note's default is `soft` |
