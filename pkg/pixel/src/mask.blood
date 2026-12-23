@@ -172,13 +172,15 @@ fn Mask.stroke(mut m: Mask, t: Trail, rad: f32, beat: (f32, f32)) {
     m.coverage = .Direct
     let o = pt(m.x.to_f32(), m.y.to_f32())
     let (on, pitch) = (beat.0, beat.0 + beat.1)
+    let limit = pitch * (1u64 << (F32_MANTISSA_BITS + 1)).to_f32()
     let i: u64 = 0
     for end in t.ends {
         let gone: f32 = 0.0
         let last = i + 1
         while last < end {
-            let a = pt(t.pts[last - 1].x - o.x, t.pts[last - 1].y - o.y)
-            let b = pt(t.pts[last].x - o.x, t.pts[last].y - o.y)
+            let (p, q) = (t.pts[last - 1], t.pts[last])
+            let a = pt(p.x - o.x, p.y - o.y)
+            let b = pt(q.x - o.x, q.y - o.y)
             last += 1
             if beat.1 <= 0.0 {
                 m.capsule(a, b, rad)
@@ -186,16 +188,43 @@ fn Mask.stroke(mut m: Mask, t: Trail, rad: f32, beat: (f32, f32)) {
             }
             let (dx, dy) = (b.x - a.x, b.y - a.y)
             let len = std.f32.sqrt(dx * dx + dy * dy)
-            if len > 0.0 {
-                let (from, to) = m.within(a, b, rad + 1.0)
-                let n = ((gone + from * len - on) / pitch).ceil().max(0.0)
-                while n * pitch <= gone + to * len {
-                    let (f, g) = (((n * pitch - gone) / len).max(0.0), ((n * pitch + on - gone) / len).min(1.0))
-                    m.capsule(pt(a.x + snap_pixel(dx * f), a.y + snap_pixel(dy * f)), pt(a.x + snap_pixel(dx * g), a.y + snap_pixel(dy * g)), rad)
-                    n += 1.0
+            let start = gone
+            gone += len
+            // Beyond 2^24 pitches adjacent dashes share an f32. Rebase on the stretch
+            // around the mask, keeping the phase of the hidden part.
+            if gone >= limit {
+                let x = q.x.to_f64() - p.x.to_f64()
+                let y = q.y.to_f64() - p.y.to_f64()
+                let distance = std.f64.sqrt(x * x + y * y)
+                gone = (start.to_f64() + distance).rem_euclid(pitch.to_f64()).to_f32()
+                let origin_x = p.x.to_f64() - o.x.to_f64()
+                let origin_y = p.y.to_f64() - o.y.to_f64()
+                let closest = -(origin_x * x + origin_y * y) / distance
+                let reach = (m.w.to_f64() + m.h.to_f64()) + 2.0 * (rad.to_f64() + 1.0)
+                if closest + reach >= limit.to_f64() - start.to_f64() {
+                    let from = (closest - reach).max(0.0)
+                    let to = (closest + reach).min(distance)
+                    if from >= to { continue }
+                    start = (start.to_f64() + from).rem_euclid(pitch.to_f64()).to_f32()
+                    a = pt((origin_x + x * (from / distance)).to_f32(), (origin_y + y * (from / distance)).to_f32())
+                    len = (to - from).to_f32()
+                    dx = (x * ((to - from) / distance)).to_f32()
+                    dy = (y * ((to - from) / distance)).to_f32()
+                    b = pt(a.x + dx, a.y + dy)
                 }
             }
-            gone += len
+            if len <= 0.0 { continue }
+            let (from, to) = m.within(a, b, rad + 1.0)
+            if from > to { continue }
+            let first = start + from * len
+            let stop = start + to * len
+            let n = ((first - on) / pitch).ceil().to_u64()
+            while n.to_f32() * pitch <= stop {
+                let at = n.to_f32() * pitch
+                let (f, g) = (((at - start) / len).max(0.0), ((at + on - start) / len).min(1.0))
+                m.capsule(pt(a.x + snap_pixel(dx * f), a.y + snap_pixel(dy * f)), pt(a.x + snap_pixel(dx * g), a.y + snap_pixel(dy * g)), rad)
+                n += 1
+            }
         }
         i = end
     }

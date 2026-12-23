@@ -293,3 +293,16 @@ test "whole pixel pans keep every letter at the same subpixel position" {
         }
     }
 }
+
+priv fn dashed_from(start: Pt, dash: Dash) -> Surface {
+    let path: Vec<Seg> = [.Move(start), .Line(pt(20.0, 100.0))]
+    frame([plate([.Stroke { path: move path, width: 2.0, dash, color: 0, alpha: 1.0 }])], 1.0)
+}
+
+test "dashes and dots keep their phase when the line starts far off screen" {
+    for dash in [Dash.Dashed, Dash.Dotted] {
+        let near = dashed_from(pt(240.0, 100.0), dash)
+        let far = dashed_from(pt(3.0e8, 20.0), dash)
+        assert far.px == near.px
+    }
+}
