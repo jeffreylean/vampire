@@ -114,6 +114,8 @@ function replay(log) {
 const parts = {
   async "writers and listeners"() {
     const s = await start(join(root, "live"))
+    assert.deepEqual(await ok(s, "GET", "/api/canvases"), [])
+    assert.deepEqual((await ok(s, "GET", "/api/canvases/shelf")).items, [])
     const name = await make(s, "Live")
     const ears = [follow(s, name), follow(s, name)]
     await until("the listeners", () => ears.every(l => l.at === 1))

@@ -111,7 +111,7 @@ priv fn encoded<T: std.Json>(x: T) -> http.Response { json(200, std.bytes.of_str
 priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http.RequestMeta, req: http.Request) -> http.Response
     needs { http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError }
 {
-    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    let now = now_ms()
     let name = req.param(0) ?? ""
     std.sync.Shared.with_mutex(room) { mut r =>
         match meta.route_id {

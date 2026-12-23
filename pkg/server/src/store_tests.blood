@@ -257,6 +257,20 @@ test "a picture sent again is whole, whatever has become of its file" {
     }
 }
 
+test "the shelf is there from the start but not in the list, and a canvas titled Shelf is another" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vampire")?
+        defer tmp.close()?
+        let s = Store.new(tmp.path())?
+        assert s.list()?.is_empty()
+        let _ = s.add("shelf", put("a", "1"), 5)?
+        assert s.make("Shelf", 6)?.name == "shelf-2"
+        let after = Store.new(tmp.path())?
+        assert ids(after.open[after.at("shelf")?]) == "a"
+        assert after.list()? == [Row { name: "shelf-2", title: "Shelf", changed: 6, items: 0 }]
+    }
+}
+
 test "a title makes a name that is safe and free" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?

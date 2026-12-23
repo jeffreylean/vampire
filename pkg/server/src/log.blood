@@ -14,6 +14,8 @@ struct Log {
 @derive(Copy, Eq, Show, std.Json)
 struct Taken { n: u64, t: u64 }
 
+fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
 fn log_path(dir: str) -> str { "$dir/log.jsonl" }
 
 fn Log.n(l: Log) -> u64 { l.ends.len() }

@@ -31,11 +31,14 @@ priv const CHUNK_BYTES: u64 = 8
 const PICTURES: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: ASSET_BYTES / CHUNK_BYTES }
 
 priv const HALF_MADE: str = "canvases/.half-made"
+priv const SHELF: str = "shelf"
 
-fn Store.new(dir: str, move measure: pixel.Measure = pixel.Measure.even()) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Store.new(dir: str, move measure: pixel.Measure = pixel.Measure.even()) -> Store needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Fs.remove_tree("$dir/$HALF_MADE")?
     for part in ["canvases", "trash", HALF_MADE] { std.sys.Fs.make_dir_all("$dir/$part")? }
-    Store { dir: dir.clone(), measure: move measure, open: [] }
+    let s = Store { dir: dir.clone(), measure: move measure, open: [] }
+    if !std.sys.Fs.exists(s.place(SHELF))? { let _ = s.found(SHELF, "Shelf", "", 0, now_ms(), .None)? }
+    move s
 }
 
 /// Lower case only: to a Mac's disk `A` and `a` are the same folder.
@@ -88,7 +91,7 @@ fn Store.add(mut s: Store, name: str, move e: board.Entry, now: u64) -> (Taken, 
 fn Store.list(mut s: Store) -> Vec<Row> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let out: Vec<Row> = []
     for d in std.sys.Fs.list("${s.dir}/canvases")? {
-        if !is_name(d.name) { continue }
+        if !is_name(d.name) || d.name == SHELF { continue }
         try { out.push(s.row(d.name)?) } catch {
             Refusal { .. } => ()
             std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("can't list ${d.name}: $path: $kind")
@@ -115,7 +118,7 @@ priv fn Store.row(s: Store, name: str) -> Row needs { std.sys.Fs, std.sys.Stdio 
 
 fn Store.make(s: Store, title: str, now: u64) -> Named needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
     if title.len() > TITLE_MAX { fail Refusal { status: 400, why: "\"title\" has ${title.len()} bytes; it can have at most $TITLE_MAX" } }
-    s.found(title, "", 0, now, .None)?
+    s.found(s.name_for(title)?, title, "", 0, now, .None)?
 }
 
 /// Make a canvas with all that another has, its history too.
@@ -124,12 +127,11 @@ fn Store.double(mut s: Store, name: str, now: u64) -> Named needs { std.sys.Fs, 
     let l = s.open[i]
     let tail = " copy"
     let title = if l.board.title.is_empty() { "" } else { "${l.board.title[..l.board.title.floor_char_boundary(TITLE_MAX - tail.len())]}$tail" }
-    s.found(title, std.sys.Fs.read(log_path(l.dir))?, l.n(), std.num.max(l.t, now), .Some("${l.dir}/assets"))?
+    s.found(s.name_for(title)?, title, std.sys.Fs.read(log_path(l.dir))?, l.n(), std.num.max(l.t, now), .Some("${l.dir}/assets"))?
 }
 
-/// Make a canvas of `log`, which has `n` entries, with a title after them, and the assets in a folder.
-/// It is made aside and moved into place, so it is there whole or not at all.
-priv fn Store.found(s: Store, title: str, log: [u8], n: u64, t: u64, assets: Option<str>) -> Named needs { std.sys.Fs } fails { std.sys.IoError } {
+/// A name made from a title that no canvas has, nor had before it went to the trash.
+priv fn Store.name_for(s: Store, title: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let stem = slug(title)
     let name = stem.clone()
     let k: u64 = 2
@@ -137,6 +139,12 @@ priv fn Store.found(s: Store, title: str, log: [u8], n: u64, t: u64, assets: Opt
         name = "$stem-$k"
         k += 1
     }
+    move name
+}
+
+/// Make a canvas of `log`, which has `n` entries, with a title after them, and the assets in a folder.
+/// It is made aside and moved into place, so it is there whole or not at all.
+priv fn Store.found(s: Store, name: str, title: str, log: [u8], n: u64, t: u64, assets: Option<str>) -> Named needs { std.sys.Fs } fails { std.sys.IoError } {
     let made = "${s.dir}/$HALF_MADE/$name"
     std.sys.Fs.remove_tree(made)?
     std.sys.Fs.make_dir_all("$made/assets")?
@@ -149,7 +157,7 @@ priv fn Store.found(s: Store, title: str, log: [u8], n: u64, t: u64, assets: Opt
     text.push_byte('\n')
     std.sys.Fs.write_durable(log_path(made), text.into_vec(), .Stable)?
     s.move_to(made, s.place(name))?
-    Named { name: move name, title: title.clone() }
+    Named { name: name.clone(), title: title.clone() }
 }
 
 priv fn slug(title: str) -> str {

@@ -174,7 +174,7 @@ The server listens on loopback only, port 1897. It refuses a request whose `Host
 | Request | Answer |
 |---|---|
 | `GET /` and page files | the page |
-| `GET /api/canvases` | `[{"name", "title", "changed", "items"}]`, newest first |
+| `GET /api/canvases` | `[{"name", "title", "changed", "items"}]`, newest first, without `shelf` |
 | `POST /api/canvases` `{"title"?}` | makes one: `{"name", "title"}` |
 | `POST /api/canvases/:name/trash` | moves its folder to `trash/`: `{}` |
 | `POST /api/canvases/:name/copy` | makes a copy: `{"name", "title"}` |
@@ -197,6 +197,9 @@ for `log?after=` every couple of seconds instead.
 An error is `{"error"}` with the status to match. Ops have at most 8 MB, pictures 30 MB. A picture that is
 too large to draw, over 32768 pixels wide or high or 67108864 in all, is refused. A canvas's name
 comes from its title when it is made and never changes; the title does, by a `title` op.
+
+The canvas called `shelf` is the page's shelf. The server makes it when it starts, so it is there to read
+and fill like any other, and no other canvas gets its name.
 
 **On disk:** `~/Library/Application Support/Vampire/canvases/<name>/` holds `log.jsonl` and `assets/`.
 Glyphs from pages are in `glyphs/` beside `canvases/`.
