@@ -58,10 +58,9 @@ test "what is partly out of sight looks as it does in full" {
     let t = pixel.Type.new()
     let whole = p.shown_in(b, "", [], 0.0, mut t)
     for n in 1..14u64 {
-        // By steps of the dot grid, so the dots agree as well; one cut by the frame's edge is left out.
         let by = n * 28
         let moved = p.shown_in(b, "", [], by.to_f32(), mut t)
-        for y in 0..H { for x in 1..W - by { assert contrast(color_at(moved, x, y), color_at(whole, x + by, y)) < 1.03 } }
+        for y in 0..H { for x in 0..W - by { assert contrast(color_at(moved, x, y), color_at(whole, x + by, y)) < 1.03 } }
     }
 }
 
@@ -93,6 +92,64 @@ test "after each change only its ids are made again, and the frame is as if made
     let _ = b.apply(ops_in(r#"{"op":"set","id":"d","to":{"x":100}}"#)?)
     p.update(b, ["e", "nobody"])
     assert shown(mut p, b, "", []) == was
+}
+
+priv fn Plates.touch_up(mut p: Plates, mut s: pixel.Surface, b: board.Board, v: pixel.View, part: pixel.Box, mut t: pixel.Type) {
+    s.clip_to(part, v)
+    p.frame(mut s, b, Scene { view: v, dpr: 1.0 }, mut t, pixel.Pictures.new())
+}
+
+test "drawing only the part that changed gives the frame that drawing all of it does" {
+    let marked = r#",{"id":"w","kind":"text","x":150,"y":250,"text":"Marked words, long ones"},{"id":"v","kind":"ink","x":160,"y":258,"nib":"marker","width":18,"pts":[0,0,0.5,40,0,0.5]}"#
+    let b = board_with("$ALL$marked")?
+    let p = Plates.of(b, false)
+    let _ = p.changed()
+    let t = pixel.Type.new()
+    for k in [1.0f32, 1.3] {
+        let v = pixel.View { cam: pixel.pt(3.0, 2.0), k }
+        let s = pixel.Surface.new(W, H)
+        p.touch_up(mut s, b, v, pixel.Box { x: 0.0, y: 0.0, w: 999.0, h: 999.0 }, mut t)
+        for step in [
+            r#"{"op":"set","id":"c","to":{"x":60,"y":150}}"#, r#"{"op":"set","id":"c","to":{"kind":"rect"}}"#
+            r#"{"op":"set","id":"c","to":{"kind":"card","z":99}}"#, r#"{"op":"set","id":"c","to":{"z":0}}"#
+            r#"{"op":"set","id":"v","to":{"x":230}}"#, r#"{"op":"set","id":"n","to":{"y":220,"z":14.5}}"#
+            r#"{"op":"set","id":"n","to":{"y":120}}"#, r#"{"op":"del","id":"v"}"#, r#"{"op":"set","id":"a","to":{"text":"","width":2}}"#
+            r#"{"op":"set","id":"d","to":{"turn":1.5}},{"op":"set","id":"i","to":{"x":185}}"#
+        ] {
+            let c = b.apply(ops_in(step)?)
+            p.update(b, c)
+            let .Some(part) = p.changed() else { fail board.Bad { why: "nothing changed" } }
+            assert part.w * part.h < 90000.0
+            p.touch_up(mut s, b, v, part, mut t)
+            let whole = pixel.Surface.new(W, H)
+            p.touch_up(mut whole, b, v, pixel.Box { x: 0.0, y: 0.0, w: 999.0, h: 999.0 }, mut t)
+            for y in 0..H { for x in 0..W { assert contrast(color_at(s.px, x, y), color_at(whole.px, x, y)) < 1.03 } }
+        }
+        b = board_with("$ALL$marked")?
+        p = Plates.of(b, false)
+        let _ = p.changed()
+    }
+    assert p.changed() is .None
+}
+
+test "a frame slid along and filled in at its edges is the frame from there" {
+    let b = board_with(ALL)?
+    let p = Plates.of(b, false)
+    let t = pixel.Type.new()
+    for by in [(5i64, 0i64), (-7, 0), (0, 9), (0, -31), (12, 6), (-13, 40), (1, -1), (500, 3)] {
+        let (from, to) = (pixel.pt(20.0, 10.0), pixel.pt(20.0 - by.0.to_f32(), 10.0 - by.1.to_f32()))
+        let all = pixel.Box { x: -999.0, y: -999.0, w: 2999.0, h: 2999.0 }
+        let s = pixel.Surface.new(W, H)
+        p.touch_up(mut s, b, pixel.View { cam: from, k: 1.0 }, all, mut t)
+        s.scroll(by.0, by.1)
+        let v = pixel.View { cam: to, k: 1.0 }
+        let (dx, dy) = (by.0.to_f32(), by.1.to_f32())
+        p.touch_up(mut s, b, v, pixel.Box { x: if dx > 0.0 { to.x } else { to.x + W.to_f32() + dx }, y: to.y, w: dx.abs(), h: H.to_f32() }, mut t)
+        p.touch_up(mut s, b, v, pixel.Box { x: to.x, y: if dy > 0.0 { to.y } else { to.y + H.to_f32() + dy }, w: W.to_f32(), h: dy.abs() }, mut t)
+        let whole = pixel.Surface.new(W, H)
+        p.touch_up(mut whole, b, v, all, mut t)
+        for y in 0..H { for x in 0..W { assert contrast(color_at(s.px, x, y), color_at(whole.px, x, y)) < 1.03 } }
+    }
 }
 
 test "a change of light changes everything, and back" {

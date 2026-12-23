@@ -26,6 +26,8 @@ const by = i => (i % 16) / 8
 time('all plates made anew', () => e.bench_fill(b, 7))
 time('300 items, kept', i => e.bench_frame(b, 1, by(i), 0))
 time('300 items, a card and arrows moving', i => e.bench_frame(b, 1, by(i), 1))
+time('  drawing only what that changed', i => e.bench_frame(b, 1, by(i), 3))
+time('300 items, sliding by 8 pixels', i => e.bench_frame(b, 1, by(i), 4))
 time('300 items, one being edited', i => e.bench_frame(b, 1, by(i), 2))
 time('twice the size, 75 in sight', i => e.bench_frame(b, 2, by(i), 0))
 for (const [kind, name] of ['cards', 'shapes and notes', 'cards and arrows', 'ink'].entries()) {

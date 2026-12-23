@@ -241,6 +241,12 @@ least 4.5 to 1.
 At 2720×1640 on one core, a frame that shows 300 mixed items has 12 ms. Plates are kept per item and
 made again only when the item or the light changes.
 
+Most frames draw far less than everything. After `Plates.update`, `Plates.changed` answers the part of
+the plane that looks different: narrow the surface to it with `Surface.clip_to` and draw the frame
+again there. To pan, move the camera by whole pixels, `Surface.scroll` the last frame by as many, and
+draw the two bands that came into sight. Either takes about 1 ms where the whole frame takes 13. A new
+zoom, size or light needs the whole frame.
+
 ## House rules
 
 - Comments are for what a name can't say: what other packages must know to call something, and limits

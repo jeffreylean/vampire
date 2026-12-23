@@ -83,19 +83,32 @@ pub fn bench_font(handle: u64, data: [u8]) -> bool {
 }
 
 /// Draw one frame, `k` pixels to the unit, moved by `by`. With `how` 1 a card that has arrows moves
-/// first, and with 2 a card's words are left out. Answers a number made from the pixels, so that
+/// first, and with 2 a card's words are left out. With 3 the card moves and only what that changed is
+/// drawn; with 4 the last frame slides 8 pixels and only its edges are drawn. Answers a number made from the pixels, so that
 /// nothing is left out.
 @export("bench_frame")
 pub fn bench_frame(handle: u64, k: f32, by: f32, how: u32) -> u32 {
     let .Some(b) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move b) }
-    if how == 1 {
+    if how == 1 || how == 3 {
         let i = board.Item.new("i24", .Card)
         i.x = 550.0 + by * 10.0
         let changed = b.b.apply([.Set { to: board.Patch.of(move i, [.X]) }])
         b.plates.update(b.b, changed)
     }
-    b.plates.frame(mut b.s, b.b, look.Scene { view: pixel.View { cam: pixel.pt(by, by), k }, dpr: 1.0, bare: if how == 2 { "i24" } else { "" } }, mut b.t, b.pics)
+    let changed = b.plates.changed()
+    let view = pixel.View { cam: if how == 3 { pixel.pt(0.0, 0.0) } else { pixel.pt(by, by) }, k }
+    let (w, h) = (b.s.w.to_f32() / k, b.s.h.to_f32() / k)
+    let parts: Vec<pixel.Box> = [pixel.Box { x: view.cam.x, y: view.cam.y, w, h }]
+    if how == 3 && changed is .Some(c) { parts = [c] }
+    if how == 4 {
+        b.s.scroll(-8, -8)
+        parts = [pixel.Box { x: view.cam.x + w - 8.0 / k, y: view.cam.y, w: 8.0 / k, h }, pixel.Box { x: view.cam.x, y: view.cam.y + h - 8.0 / k, w, h: 8.0 / k }]
+    }
+    for p in parts {
+        b.s.clip_to(p, view)
+        b.plates.frame(mut b.s, b.b, look.Scene { view, dpr: 1.0, bare: if how == 2 { "i24" } else { "" } }, mut b.t, b.pics)
+    }
     let sum: u32 = 0
     for y in 0..b.s.h { sum = sum.wrapping_add(b.s.px[y * b.s.w + y]) }
     sum

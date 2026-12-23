@@ -53,6 +53,13 @@ pub fn Surface.set_clip(mut s: Surface, x: f32, y: f32, w: f32, h: f32) {
     s.clip = Clip { x0: least(x.round().to_u64(), x1), y0: least(y.round().to_u64(), y1), x1, y1 }
 }
 
+/// Narrow drawing to every pixel that a box on the plane touches.
+pub fn Surface.clip_to(mut s: Surface, b: Box, v: View) {
+    let (x0, x1) = cells((b.x - v.cam.x) * v.k, (b.x + b.w - v.cam.x) * v.k, 0, s.w)
+    let (y0, y1) = cells((b.y - v.cam.y) * v.k, (b.y + b.h - v.cam.y) * v.k, 0, s.h)
+    s.clip = Clip { x0, y0, x1, y1 }
+}
+
 @inline
 pub fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 
@@ -108,7 +115,11 @@ priv fn run(mut px: [u32], color: u32, a: u32) {
     }
 }
 
-pub fn Surface.clear(mut s: Surface, color: u32) { run(mut s.px.slice_mut(0, s.w * s.h), color, 256) }
+/// One colour all over the clip.
+pub fn Surface.clear(mut s: Surface, color: u32) {
+    let c = s.clip
+    for y in c.y0..c.y1 { run(mut s.px.slice_mut(y * s.w + c.x0, y * s.w + c.x1), color, 256) }
+}
 
 @inline(always)
 @overflow(wrap)
@@ -249,22 +260,68 @@ fn chord(y: f32, mid: Pt, hw: f32, hh: f32, c: f32, n: f32) -> (f32, f32) {
 }
 
 /// The picture's pixels into `out`, as many as it holds.
-pub fn Surface.copy_to(s: Surface, mut out: [u32]) {
-    let n = least(out.len(), s.px.len())
+pub fn Surface.copy_to(s: Surface, mut out: [u32]) { copy(s.px, mut out) }
+
+/// What another frame of the same size has inside this one's clip.
+pub fn Surface.lay(mut s: Surface, from: Surface) {
+    let c = s.clip
+    for y in c.y0..c.y1 {
+        let (a, b) = (y * s.w + c.x0, y * s.w + c.x1)
+        copy(from.px[a..b], mut s.px.slice_mut(a, b))
+    }
+}
+
+priv fn copy(from: [u32], mut to: [u32]) {
+    let n = least(to.len(), from.len())
     let i: u64 = 0
     while i + 4 <= n {
-        std.simd.u32x4.store_slice(std.simd.u32x4.load_slice(s.px, i), mut out, i)
+        std.simd.u32x4.store_slice(std.simd.u32x4.load_slice(from, i), mut to, i)
         i += 4
     }
     while i < n {
-        out[i] = s.px[i]
+        to[i] = from[i]
+        i += 1
+    }
+}
+
+/// Move all of the frame right and down by whole pixels. Where nothing moves to, it stays as it was.
+pub fn Surface.scroll(mut s: Surface, dx: i64, dy: i64) {
+    let (ax, ay) = (least(dx.abs().to_u64(), s.w), least(dy.abs().to_u64(), s.h))
+    for k in 0..s.h - ay {
+        let (to, from) = if dy > 0 { (s.h - 1 - k, s.h - 1 - k - ay) } else { (k, k + ay) }
+        slide(mut s.px, to * s.w + if dx > 0 { ax } else { 0 }, from * s.w + if dx > 0 { 0 } else { ax }, s.w - ax)
+    }
+}
+
+/// `n` pixels from `from` to `to`, which may overlap.
+priv fn slide(mut px: [u32], to: u64, from: u64, n: u64) {
+    if to > from {
+        let i = n
+        while i >= 4 {
+            i -= 4
+            std.simd.u32x4.store_slice(std.simd.u32x4.load_slice(px, from + i), mut px, to + i)
+        }
+        while i > 0 {
+            i -= 1
+            px[to + i] = px[from + i]
+        }
+        return
+    }
+    let i: u64 = 0
+    while i + 4 <= n {
+        std.simd.u32x4.store_slice(std.simd.u32x4.load_slice(px, from + i), mut px, to + i)
+        i += 4
+    }
+    while i < n {
+        px[to + i] = px[from + i]
         i += 1
     }
 }
 
 /// A small square of whole pixels, for things too small to have a shape.
 pub fn Surface.speck(mut s: Surface, x: f32, y: f32, side: u64, color: u32) {
-    let (x0, y0) = (most(x.round().to_u64(), s.clip.x0), most(y.round().to_u64(), s.clip.y0))
-    let (x1, y1) = (least(x0 + side, s.clip.x1), least(y0 + side, s.clip.y1))
+    let (left, top) = ((x + 0.5).floor(), (y + 0.5).floor())
+    let (x0, x1) = cells(left, left + side.to_f32(), s.clip.x0, s.clip.x1)
+    let (y0, y1) = cells(top, top + side.to_f32(), s.clip.y0, s.clip.y1)
     for j in y0..y1 { for i in x0..x1 { s.px[j * s.w + i] = color } }
 }
