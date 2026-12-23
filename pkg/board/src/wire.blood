@@ -48,9 +48,12 @@ priv fn Grip.on(b: Body, spot: Option<pixel.Pt>) -> Grip {
     Grip { ports: move ports, aim: c, body: .Some(b), spot: false }
 }
 
+/// The slot of the item an end holds on to. An arrow can't be held.
+fn Board.holder(b: Board, e: End) -> Option<u64> { if b.find(e.id) is .Some(s) && !(b.slots[s].item.kind is .Arrow) { .Some(s) } else { .None } }
+
 /// What an end holds, or the point it was last at; `.None` when it has neither.
 priv fn Board.grip(b: Board, e: End) -> Option<Grip> {
-    if !e.id.is_empty() && b.find(e.id) is .Some(s) && !(b.slots[s].item.kind is .Arrow) { return .Some(Grip.on(b.slots[s].body(), e.spot)) }
+    if b.holder(e) is .Some(s) { return .Some(Grip.on(b.slots[s].body(), e.spot)) }
     .Some(Grip.loose(e.last?))
 }
 

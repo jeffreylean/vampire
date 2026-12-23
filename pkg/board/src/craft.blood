@@ -22,11 +22,28 @@ pub fn Board.drop(b: Board, ids: Vec<str>) -> Vec<Op> {
                 i.line.to = End { last: .Some(w.head.at) }
                 has.add(.To)
             }
+            let now = b.wire_of(i)
+            if far(from_to(now.tail.at, w.tail.at)) > 0.02 {
+                i.line.from = b.pinned(i.line.from, w.tail.at)
+                has.add(.From)
+            }
+            if far(from_to(now.head.at, w.head.at)) > 0.02 {
+                i.line.to = b.pinned(i.line.to, w.head.at)
+                has.add(.To)
+            }
             out.push(.Set { to: Patch { item: move i, has, clear: Fields.none() } })
         }
     }
     for id in gone.items_view() { out.push(.Del { id: id.clone() }) }
     move out
+}
+
+/// An end kept where it is now, whatever happens to the other one.
+priv fn Board.pinned(b: Board, e: End, at: pixel.Pt) -> End {
+    let .Some(s) = b.holder(e) else { return End { last: .Some(at), ..e.clone() } }
+    let (box, turn) = (b.slots[s].box, b.slots[s].item.turn)
+    let p = spin(at, center(box), -turn)
+    End { spot: .Some(pixel.pt((p.x - box.x) / box.w, (p.y - box.y) / box.h)), ..e.clone() }
 }
 
 @derive(Copy, Eq, Show)

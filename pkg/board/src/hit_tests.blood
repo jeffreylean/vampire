@@ -29,6 +29,28 @@ test "a family is whole groups and what frames hold" {
     assert b.family(["out", "gone"]) == ["out"]
 }
 
+test "dropping what an arrow holds leaves both its ends where they were" (seed: u64) {
+    let d = Dice { at: seed * 4001 + 7 }
+    for _ in 0..200u64 {
+        let b = blank()
+        let (one, two) = (d.item(), d.item())
+        one.id = "a"
+        two.id = "b"
+        if one.kind is .Arrow { one.kind = .Rect }
+        if two.kind is .Arrow { two.kind = .Diamond }
+        let w = Item.new("w", .Arrow)
+        w.line.route = [Route.Curve, .Straight, .Elbow][d.roll(3)]
+        w.line.from.id = "a"
+        if d.roll(4) > 0 { w.line.to.id = "b" }
+        w.line.bend = if d.roll(2) == 0 { 0.0 } else { d.float(200.0) }
+        let _ = b.apply([.Put { item: move one, top: false }, .Put { item: move two, top: false }, .Put { item: move w, top: true }])
+        let was = wire_at(b, "w")
+        let _ = b.apply(b.drop([if d.roll(2) == 0 { "a" } else { "b" }]))
+        let now = wire_at(b, "w")
+        assert near(now.tail.at, was.tail.at.x, was.tail.at.y) && near(now.head.at, was.head.at.x, was.head.at.y)
+    }
+}
+
 test "dropping an item leaves its arrows where they were" {
     let b = made("$PAIR,{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"},{\"id\":\"v\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"a\"}")?
     let (box, start) = (box_at(b, "w"), b.clone())
