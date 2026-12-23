@@ -53,7 +53,7 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
     let x = EDGE + PAD
     let press = box(x, EDGE + PAD, around - PAD * 2.0 + b.wide(text, 14.0, 1), side)
     let ink = b.tap(mut p, Tap { does: .Show { open: .Canvases }, label: "Canvases", box: press, tip: !(b.open is .Canvases) }, .Bar)
-    p.icon(.Fangs, pixel.pt(x + 18.0, mid), 20.0, ink)
+    p.icon(.Logo, pixel.pt(x + 18.0, mid), 20.0, ink)
     b.say(mut p, text, x + 36.0, mid, 14.0, 1, ink)
     p.icon(.Down, pixel.pt(press.x + press.w - 14.0, mid), 14.0, b.palette.muted)
     let end = press.x + press.w

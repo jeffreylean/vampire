@@ -323,7 +323,7 @@ with it. Agents can fill it as they fill any canvas. It isn't in the list.
 ## Look
 
 What makes it Vampire's: cards with a coloured dot and a soft shadow; arrows that leave and enter
-sideways in a long S, from ring ports; fang-shaped heads; the fang mark. No blood, no drips, and red is
+sideways in a long S, from ring ports; fang-shaped heads; the winged V. No blood, no drips, and red is
 one ink among eight.
 
 | | Day | Night |

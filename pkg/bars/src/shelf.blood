@@ -80,7 +80,7 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
     b.rolls[1] = by
     p.rolls(true)
     if all == 0 {
-        p.icon(.Fangs, pixel.pt(x + w * 0.5, from + 34.0), 34.0, b.tone(0.28))
+        p.icon(.Logo, pixel.pt(x + w * 0.5, from + 34.0), 34.0, b.tone(0.28))
         let words = if b.facts.shelf is .None { "Reading the shelf…" } else { "Select something and keep it here, to have it at hand on every canvas." }
         let rows = b.measure.rows(0, 13.0, inner - 16.0, words)
         for i in 0..rows.len() { b.say_mid(mut p, words[rows[i].from..rows[i].to], box(x, from + 62.0 + i.to_f32() * 19.0, w, 19.0), 13.0, 0, c.muted) }

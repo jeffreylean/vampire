@@ -2,7 +2,7 @@ namespace bars
 
 @derive(Copy, Eq, Show)
 enum Icon {
-    Fangs, Select, Hand, Rect, Ellipse, Diamond, Card, Arrow, Pen, Text, Note, Eraser, Highlighter, Lasso, Laser, Frame
+    Logo, Select, Hand, Rect, Ellipse, Diamond, Card, Arrow, Pen, Text, Note, Eraser, Highlighter, Lasso, Laser, Frame
     Picture, Camera, Undo, Redo, Minus, Plus, Fit, Find, Shelf, Export, Sun, Moon, Keys, More, Style, Down, Left, Right, Up, Close, Tick
     Cut, Copy, Paste, Duplicate, Bin, Edit, Lock, Unlock, Link, Unlink, Open, Group, Ungroup, Everything, Zoomed
     Front, Forward, Backward, Back, FlipAcross, FlipDown
@@ -12,7 +12,7 @@ enum Icon {
 
 priv fn Icon.shape(i: Icon) -> (str, str) {
     match i {
-        .Fangs => ("M1.2 3.8C5.4 6.7 12.6 6.7 16.8 3.8", "M2.3 5.2C4.2 6 6 6.4 7.7 6.5C7.5 10 6.4 13 5 15.2C3.5 12.8 2.5 9.6 2.3 5.2ZM15.7 5.2C13.8 6 12 6.4 10.3 6.5C10.5 10 11.6 13 13 15.2C14.5 12.8 15.5 9.6 15.7 5.2Z")
+        .Logo => ("", "M0.3 2.7C4.8 3.2 7.2 6.9 9 10.9C10.8 6.9 13.2 3.2 17.7 2.7C16.1 4.9 15.9 7.1 16.8 9.1C14.5 8.7 13.1 10 13 12.3C11.2 12.5 9.9 14.5 9 17C8.1 14.5 6.8 12.5 5 12.3C4.9 10 3.5 8.7 1.2 9.1C2.1 7.1 1.9 4.9 0.3 2.7ZO9 4.4 2")
         .Select => ("M4 3L14.6 8.9L9.7 10.2L7.3 14.8Z", "")
         .Hand => ("M6 9.4L6 4.7C6 3.3 8.2 3.3 8.2 4.7L8.2 8.4M8.2 8.2L8.2 3.5C8.2 2.1 10.4 2.1 10.4 3.5L10.4 8.4M10.4 8.4L10.4 4.5C10.4 3.1 12.6 3.1 12.6 4.5L12.6 9M12.6 8.8L12.6 6.6C12.6 5.2 14.8 5.2 14.8 6.6L14.8 10.6C14.8 13.8 12.9 15.8 10 15.8C7.6 15.8 6.5 14.9 5.4 13.3L3.1 10C2.3 8.7 4.1 7.4 5.1 8.6L6 9.8", "")
         .Rect => ("M4.5 4.5L13.5 4.5C14.3 4.5 15 5.2 15 6L15 12C15 12.8 14.3 13.5 13.5 13.5L4.5 13.5C3.7 13.5 3 12.8 3 12L3 6C3 5.2 3.7 4.5 4.5 4.5Z", "")
