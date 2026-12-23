@@ -1,0 +1,90 @@
+namespace desk
+
+pub const ZOOM_MIN: f32 = 0.05
+pub const ZOOM_MAX: f32 = 8.0
+
+priv const GLIDE: f64 = 260.0
+
+@derive(Copy)
+struct Glide { from: pixel.View, to: pixel.View, since: f64 }
+
+/// The plane point under a point of the page.
+pub fn Desk.plane(d: Desk, p: pixel.Pt) -> pixel.Pt { pixel.pt(d.view.cam.x + p.x / d.view.k, d.view.cam.y + p.y / d.view.k) }
+
+/// The point of the page over a plane point.
+pub fn Desk.on_page(d: Desk, p: pixel.Pt) -> pixel.Pt { pixel.pt((p.x - d.view.cam.x) * d.view.k, (p.y - d.view.cam.y) * d.view.k) }
+
+/// The part of the plane that is seen.
+pub fn Desk.seen(d: Desk) -> pixel.Box { pixel.Box { x: d.view.cam.x, y: d.view.cam.y, w: d.page.x / d.view.k, h: d.page.y / d.view.k } }
+
+/// A view at zoom `k` with a plane point under a point of the page.
+priv fn aimed(k: f32, at: pixel.Pt, p: pixel.Pt) -> pixel.View { pixel.View { cam: pixel.pt(at.x - p.x / k, at.y - p.y / k), k } }
+
+/// Look elsewhere by hand; the gesture under way goes along.
+fn Desk.set_view(mut d: Desk, v: pixel.View) {
+    d.glide = .None
+    d.view = v
+    d.step()
+}
+
+fn Desk.zoom_about(mut d: Desk, p: pixel.Pt, factor: f32) { d.set_view(aimed((d.view.k * factor).max(ZOOM_MIN).min(ZOOM_MAX), d.plane(p), p)) }
+
+fn Desk.pan_by(mut d: Desk, dx: f32, dy: f32) { d.set_view(pixel.View { cam: pixel.pt(d.view.cam.x - dx / d.view.k, d.view.cam.y - dy / d.view.k), k: d.view.k }) }
+
+fn Desk.wheel(mut d: Desk, at: pixel.Pt, dx: f32, dy: f32, mods: Mods) {
+    if mods.cmd {
+        d.zoom_about(at, std.f32.exp((dy * -0.01).max(-0.5).min(0.5)))
+        return
+    }
+    if mods.shift && dx == 0.0 { d.pan_by(-dy, 0.0) } else { d.pan_by(-dx, -dy) }
+}
+
+/// The middle of the part of the page clear of the bars.
+fn Desk.middle(d: Desk) -> pixel.Pt { board.center(d.clear) }
+
+fn Desk.glide_to(mut d: Desk, to: pixel.View) { d.glide = .Some(Glide { from: d.view, to, since: d.now }) }
+
+fn Desk.glide_zoom(mut d: Desk, k: f32) {
+    let p = d.middle()
+    d.glide_to(aimed(k.max(ZOOM_MIN).min(ZOOM_MAX), d.plane(p), p))
+}
+
+priv fn Desk.fitting(d: Desk, b: pixel.Box) -> f32 {
+    let room: f32 = 32.0
+    ((d.clear.w - room * 2.0).max(40.0) / b.w.max(1.0)).min((d.clear.h - room * 2.0).max(40.0) / b.h.max(1.0))
+}
+
+fn Desk.glide_over(mut d: Desk, b: pixel.Box, most: f32) { d.glide_to(aimed(d.fitting(b).min(most).max(ZOOM_MIN), board.center(b), d.middle())) }
+
+fn Desk.everything(d: Desk) -> Option<pixel.Box> { d.shown.bounds_of([s.item.id.clone() for s in d.shown.slots]) }
+
+/// Show everything at once, without a smooth move: for when a canvas opens.
+pub fn Desk.fit(mut d: Desk) {
+    d.act(.ZoomFit)
+    if d.glide is .Some(g) { d.view = g.to }
+    d.glide = .None
+}
+
+/// Select an item and bring it into view, as for a search result.
+pub fn Desk.go_to(mut d: Desk, id: str) {
+    let .Some(b) = d.shown.bounds_of([id.clone()]) else { return }
+    d.use_tool(.Select)
+    d.pick(d.unit(id))
+    d.glide_over(b, d.view.k.max(0.5).min(1.5))
+}
+
+priv fn Glide.at(g: Glide, t: f64) -> pixel.View {
+    let s = ((t - g.since) / GLIDE).max(0.0).min(1.0).to_f32()
+    if s >= 1.0 { return g.to }
+    let e = 1.0 - (1.0 - s) * (1.0 - s) * (1.0 - s)
+    let k = g.from.k * std.f32.pow(g.to.k / g.from.k, e)
+    let (a, b) = (1.0 / g.from.k, 1.0 / g.to.k)
+    let w = if (a - b).abs() > 0.001 * a { (a - 1.0 / k) / (a - b) } else { e }
+    pixel.View { cam: board.plus(g.from.cam, board.from_to(g.from.cam, g.to.cam), w), k }
+}
+
+fn Desk.move_view(mut d: Desk) {
+    let .Some(g) = d.glide else { return }
+    d.view = g.at(d.now)
+    if d.now - g.since >= GLIDE { d.glide = .None }
+}

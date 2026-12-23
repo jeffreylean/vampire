@@ -1,0 +1,381 @@
+/// Everything a person can ask for by key, menu or button, in one table.
+namespace desk
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Select, Hand, Rect, Ellipse, Diamond, Card, Arrow, Pen, Text, Note, Eraser, Highlighter, Lasso, Laser, Frame }
+
+@derive(Copy, Eq, Show)
+pub enum Edge { Left, Middle, Right, Top, Center, Bottom }
+
+@derive(Copy, Eq, Show)
+pub enum Act {
+    Use { tool: Tool }
+    /// Keep the tool in hand after using it.
+    Keep
+    Undo
+    Redo
+    Cut
+    Copy
+    Paste
+    Duplicate
+    Delete
+    SelectAll
+    /// Out of a group, or select nothing.
+    Leave
+    /// Type into what is selected.
+    Edit
+    /// One step of `x` and `y`, or ten.
+    Nudge { x: i32, y: i32, far: bool }
+    Group
+    Ungroup
+    Lock
+    Link
+    OpenLink
+    CopyStyle
+    PasteStyle
+    Flip { upright: bool }
+    Align { to: Edge }
+    Spread { upright: bool }
+    Order { to: board.Shift }
+    TextSize { up: bool }
+    ZoomIn
+    ZoomOut
+    ZoomFull
+    ZoomFit
+    ZoomPicked
+    /// Show the grid. What is moved keeps to it only with `GridSnap`.
+    Grid
+    GridSnap
+    Snap
+    Search
+    Help
+}
+
+/// Where the help sheet lists an act.
+@derive(Copy, Eq, Show)
+pub enum Part { Tools, Edit, Arrange, View }
+
+/// `keys` has each way to press it, parted by spaces, as `key_names` writes them. With `page` on, it
+/// is the page that does it: `Desk.asks` says when.
+pub struct Row { act: Act, name: str, part: Part, keys: str = "", page: bool = false }
+
+pub const ACTS: [Row; 67] = [
+    Row { act: .Use(.Select), name: "Select", part: .Tools, keys: "V 1" }
+    Row { act: .Use(.Hand), name: "Hand", part: .Tools, keys: "H" }
+    Row { act: .Use(.Rect), name: "Rectangle", part: .Tools, keys: "R 2" }
+    Row { act: .Use(.Ellipse), name: "Ellipse", part: .Tools, keys: "O 3" }
+    Row { act: .Use(.Diamond), name: "Diamond", part: .Tools, keys: "D 4" }
+    Row { act: .Use(.Card), name: "Card", part: .Tools, keys: "C 5" }
+    Row { act: .Use(.Arrow), name: "Arrow", part: .Tools, keys: "A 6" }
+    Row { act: .Use(.Pen), name: "Pen", part: .Tools, keys: "P 7" }
+    Row { act: .Use(.Text), name: "Text", part: .Tools, keys: "T 8" }
+    Row { act: .Use(.Note), name: "Note", part: .Tools, keys: "N 9" }
+    Row { act: .Use(.Eraser), name: "Eraser", part: .Tools, keys: "E 0" }
+    Row { act: .Use(.Highlighter), name: "Highlighter", part: .Tools, keys: "M" }
+    Row { act: .Use(.Lasso), name: "Lasso", part: .Tools, keys: "L" }
+    Row { act: .Use(.Laser), name: "Laser", part: .Tools, keys: "K" }
+    Row { act: .Use(.Frame), name: "Frame", part: .Tools, keys: "F" }
+    Row { act: .Keep, name: "Keep the tool in hand", part: .Tools, keys: "Q" }
+    Row { act: .Undo, name: "Undo", part: .Edit, keys: "⌘Z" }
+    Row { act: .Redo, name: "Redo", part: .Edit, keys: "⇧⌘Z ⌘Y" }
+    Row { act: .Cut, name: "Cut", part: .Edit, keys: "⌘X", page: true }
+    Row { act: .Copy, name: "Copy", part: .Edit, keys: "⌘C", page: true }
+    Row { act: .Paste, name: "Paste", part: .Edit, keys: "⌘V", page: true }
+    Row { act: .Duplicate, name: "Duplicate", part: .Edit, keys: "⌘D" }
+    Row { act: .Delete, name: "Delete", part: .Edit, keys: "⌫ ⌦" }
+    Row { act: .SelectAll, name: "Select all", part: .Edit, keys: "⌘A" }
+    Row { act: .Leave, name: "Select nothing", part: .Edit, keys: "Esc" }
+    Row { act: .Edit, name: "Edit text", part: .Edit, keys: "↵" }
+    Row { act: .TextSize { up: true }, name: "Bigger text", part: .Edit, keys: "⇧⌘." }
+    Row { act: .TextSize { up: false }, name: "Smaller text", part: .Edit, keys: "⇧⌘," }
+    Row { act: .Link, name: "Add a link…", part: .Edit, keys: "⌘K", page: true }
+    Row { act: .OpenLink, name: "Open the link", part: .Edit, page: true }
+    Row { act: .CopyStyle, name: "Copy style", part: .Edit, keys: "⌥⌘C" }
+    Row { act: .PasteStyle, name: "Paste style", part: .Edit, keys: "⌥⌘V" }
+    Row { act: .Search, name: "Find", part: .Edit, keys: "⌘F", page: true }
+    Row { act: .Nudge { x: -1, y: 0, far: false }, name: "Nudge left", part: .Arrange, keys: "←" }
+    Row { act: .Nudge { x: 1, y: 0, far: false }, name: "Nudge right", part: .Arrange, keys: "→" }
+    Row { act: .Nudge { x: 0, y: -1, far: false }, name: "Nudge up", part: .Arrange, keys: "↑" }
+    Row { act: .Nudge { x: 0, y: 1, far: false }, name: "Nudge down", part: .Arrange, keys: "↓" }
+    Row { act: .Nudge { x: -1, y: 0, far: true }, name: "Nudge further left", part: .Arrange, keys: "⇧←" }
+    Row { act: .Nudge { x: 1, y: 0, far: true }, name: "Nudge further right", part: .Arrange, keys: "⇧→" }
+    Row { act: .Nudge { x: 0, y: -1, far: true }, name: "Nudge further up", part: .Arrange, keys: "⇧↑" }
+    Row { act: .Nudge { x: 0, y: 1, far: true }, name: "Nudge further down", part: .Arrange, keys: "⇧↓" }
+    Row { act: .Group, name: "Group", part: .Arrange, keys: "⌘G" }
+    Row { act: .Ungroup, name: "Ungroup", part: .Arrange, keys: "⇧⌘G" }
+    Row { act: .Lock, name: "Lock", part: .Arrange, keys: "⇧⌘L" }
+    Row { act: .Order(.Forward), name: "Bring forward", part: .Arrange, keys: "⌘]" }
+    Row { act: .Order(.Backward), name: "Send backward", part: .Arrange, keys: "⌘[" }
+    Row { act: .Order(.Front), name: "Bring to front", part: .Arrange, keys: "⇧⌘]" }
+    Row { act: .Order(.Back), name: "Send to back", part: .Arrange, keys: "⇧⌘[" }
+    Row { act: .Flip { upright: false }, name: "Flip across", part: .Arrange, keys: "⇧H" }
+    Row { act: .Flip { upright: true }, name: "Flip upside down", part: .Arrange, keys: "⇧V" }
+    Row { act: .Align(.Left), name: "Align left", part: .Arrange, keys: "⇧⌘←" }
+    Row { act: .Align(.Middle), name: "Align middles across", part: .Arrange }
+    Row { act: .Align(.Right), name: "Align right", part: .Arrange, keys: "⇧⌘→" }
+    Row { act: .Align(.Top), name: "Align top", part: .Arrange, keys: "⇧⌘↑" }
+    Row { act: .Align(.Center), name: "Align middles down", part: .Arrange }
+    Row { act: .Align(.Bottom), name: "Align bottom", part: .Arrange, keys: "⇧⌘↓" }
+    Row { act: .Spread { upright: false }, name: "Space out across", part: .Arrange }
+    Row { act: .Spread { upright: true }, name: "Space out down", part: .Arrange }
+    Row { act: .ZoomIn, name: "Zoom in", part: .View, keys: "⌘= ⌘+ ⇧⌘+ ⇧⌘=" }
+    Row { act: .ZoomOut, name: "Zoom out", part: .View, keys: "⌘-" }
+    Row { act: .ZoomFull, name: "Zoom to 100 %", part: .View, keys: "⇧0 ⌘0" }
+    Row { act: .ZoomFit, name: "Show everything", part: .View, keys: "⇧1" }
+    Row { act: .ZoomPicked, name: "Zoom to the selection", part: .View, keys: "⇧2" }
+    Row { act: .Grid, name: "Grid", part: .View, keys: "⌘'" }
+    Row { act: .Snap, name: "Snapping", part: .View, keys: "⌥S" }
+    Row { act: .GridSnap, name: "Snap to the grid", part: .View, keys: "⇧⌥S" }
+    Row { act: .Help, name: "Keys", part: .View, keys: "⇧? ?", page: true }
+]
+
+/// Where an act's row is in the table.
+pub fn Act.row(a: Act) -> u64 {
+    let i: u64 = 0
+    while i + 1 < ACTS.len() && ACTS[i].act != a { i += 1 }
+    i
+}
+
+/// The act a key asks for.
+priv fn act_for(key: str, code: str, mods: Mods) -> Option<Act> {
+    let (typed, place) = key_names(key, code, mods)
+    for name in [typed, place] { for r in ACTS { for k in r.keys.split(" ") { if !k.is_empty() && k == name { return .Some(r.act) } } } }
+    .None
+}
+
+/// Whether an act would do something now.
+pub fn Desk.can(d: Desk, a: Act) -> bool {
+    if d.is_dragging() { return a is .Leave | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .Snap | .GridSnap }
+    match a {
+        .Use { .. } | .Keep | .Paste | .SelectAll | .Link | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .GridSnap | .Snap | .Search | .Help => true
+        .Undo => d.sync.undos.len() > 0
+        .Redo => d.sync.redos.len() > 0
+        .Copy | .Lock | .CopyStyle | .ZoomPicked => d.picked.len() > 0
+        .Leave => d.picked.len() > 0 || !(d.tool is .Select) || d.offer is .Some(_)
+        .Cut | .Duplicate | .Delete | .Nudge { .. } | .Flip { .. } | .Order { .. } => d.any_free()
+        .PasteStyle => d.copied_style is .Some(_) && d.any_free()
+        .Edit => d.only_picked() is .Some(i) && !i.lock && has_words(i.kind)
+        .Group => d.any_free() && d.units().len() > 1
+        .Ungroup => {
+            for id in d.picked.items_view() { if d.shown.find(id) is .Some(s) && !d.group_of(d.shown.slots[s].item).is_empty() { return true } }
+            false
+        }
+        .OpenLink => d.only_picked() is .Some(i) && !i.link.is_empty()
+        .Align { .. } => d.any_free() && d.parts().len() > 1
+        .Spread { .. } => d.any_free() && d.parts().len() > 2
+        .TextSize { .. } => d.any_free() && d.look().has.has(.Size)
+    }
+}
+
+/// Whether a switch is on: the tool in hand, the grid, snapping, and whether the selection is locked.
+pub fn Desk.is_on(d: Desk, a: Act) -> bool {
+    match a {
+        .Use { tool } => d.tool == tool
+        .Keep => d.keep
+        .Grid => d.grid
+        .GridSnap => d.grid_snap
+        .Snap => d.snap
+        .Lock => d.picked.len() > 0 && !d.any_free()
+        _ => false
+    }
+}
+
+/// Do an act, when it can be done.
+pub fn Desk.act(mut d: Desk, a: Act) {
+    if !d.can(a) { return }
+    if a is .Leave && d.is_dragging() {
+        d.give_up()
+        return
+    }
+    if a is .Nudge { x, y, far } {
+        d.nudge(x, y, far)
+        d.finish()
+        return
+    }
+    if !d.is_dragging() && !(d.doing is .Nothing) { d.finish() }
+    match a {
+        .Use { tool } => d.use_tool(tool)
+        .Keep => d.keep = !d.keep
+        .Undo | .Redo => {
+            let u = d.sync.undo(a is .Redo)
+            d.follow(u.ops.clone())
+            if u.back.len() > 0 { d.pick(u.back) }
+        }
+        .Cut | .Copy | .Paste | .Link | .Search | .Help => d.asks.push(.Do { act: a })
+        .OpenLink => if d.only_picked() is .Some(i) { d.asks.push(.Open { link: i.link.clone() }) }
+        .Duplicate => d.duplicate()
+        .Delete => d.commit(d.sync.base.drop(d.carried()))
+        .SelectAll => {
+            d.use_tool(.Select)
+            d.pick([s.item.id.clone() for s in d.shown.slots if !s.item.lock && (d.inside.is_empty() || within_group(s.item.group, d.inside))])
+        }
+        .Leave => d.leave()
+        .Edit => if d.only_picked() is .Some(i) { d.type_into(i.id) }
+        .Nudge { .. } => {}
+        .Group => d.group()
+        .Ungroup => d.ungroup()
+        .Lock => {
+            let to = board.Item.new("", .Rect)
+            to.lock = d.any_free()
+            d.commit([.Set { to: board.Patch.of(board.Item { id: id.clone(), ..to.clone() }, [.Lock]) } for id in d.picked.items_view()])
+        }
+        .CopyStyle => d.copy_style()
+        .PasteStyle => if d.copied_style is .Some(s) { d.restyle(s.clone(), true) }
+        .Flip { upright } => {
+            let ids = d.carried()
+            if d.sync.base.bounds_of(ids) is .Some(box) { d.commit(Warp.stretch(board.center(box), 0.0, if upright { 1.0 } else { -1.0 }, if upright { -1.0 } else { 1.0 }).ops(d.sync.base, ids, WHOLE)) }
+        }
+        .Align { to } => d.align(to)
+        .Spread { upright } => d.spread(upright)
+        .Order { to } => d.commit(d.sync.base.arrange(d.carried(), to))
+        .TextSize { up } => d.text_size(up)
+        .ZoomIn => d.glide_zoom(d.zoom_to_be() * 1.25)
+        .ZoomOut => d.glide_zoom(d.zoom_to_be() / 1.25)
+        .ZoomFull => d.glide_zoom(1.0)
+        .ZoomFit => if d.everything() is .Some(box) { d.glide_over(box, 1.0) } else { d.glide_zoom(1.0) }
+        .ZoomPicked => if d.shown.bounds_of(d.picked.items()) is .Some(box) { d.glide_over(box, 2.0) }
+        .Grid => d.grid = !d.grid
+        .GridSnap => d.grid_snap = !d.grid_snap
+        .Snap => d.snap = !d.snap
+    }
+}
+
+/// Whether something that isn't locked is selected.
+priv fn Desk.any_free(d: Desk) -> bool {
+    for id in d.picked.items_view() { if d.shown.find(id) is .Some(_) && !d.locked(id) { return true } }
+    false
+}
+
+/// The zoom once the smooth move under way is done.
+priv fn Desk.zoom_to_be(d: Desk) -> f32 { if d.glide is .Some(g) { g.to.k } else { d.view.k } }
+
+fn Desk.use_tool(mut d: Desk, t: Tool) {
+    if !(d.doing is .Nothing) { d.finish() }
+    d.tool = t
+    d.offer = .None
+    if !(t is .Select | .Hand | .Laser) { d.clear_picked() }
+    d.hover()
+}
+
+/// One step out: of an offer, a group, the selection, and at last the tool.
+priv fn Desk.leave(mut d: Desk) {
+    if d.offer.take() is .Some(_) { return }
+    if !d.inside.is_empty() && d.picked.len() > 0 {
+        let id = d.picked.items_view()[0].clone()
+        let at: u64 = 0
+        while (try d.inside.find_from("/", at)) is .Ok(i) { at = i + 1 }
+        d.inside = if at == 0 { "" } else { d.inside[0..at - 1].clone() }
+        d.pick(d.unit(id))
+        return
+    }
+    if d.picked.len() > 0 { d.clear_picked() } else { d.tool = .Select }
+}
+
+/// Take the selection one step on. Held down, a key goes on with the same gesture.
+fn Desk.nudge(mut d: Desk, x: i32, y: i32, far: bool) {
+    let step = if d.grid_snap { GRID } else { 1.0 }
+    if far { step *= if d.grid_snap { 5.0 } else { 10.0 } }
+    let by = pixel.pt(x.to_f32() * step, y.to_f32() * step)
+    if d.doing is .Nudge { by: sum, ids } { d.doing = .Nudge { ids: ids.clone(), by: board.plus(sum, by, 1.0) } } else {
+        if !(d.doing is .Nothing) { d.finish() }
+        d.doing = .Nudge { ids: d.carried(), by }
+    }
+    d.step()
+}
+
+priv fn Desk.group(mut d: Desk) {
+    let name = d.sync.fresh()
+    d.regroup { path => join_path(name, path) }
+}
+
+/// Give the selected items other groups; `to` is told the path they have inside the open one.
+priv fn Desk.regroup(mut d: Desk, to: |str| -> str) {
+    let out: Vec<board.Op> = []
+    let from: u64 = if d.inside.is_empty() { 0 } else { d.inside.len() + 1 }
+    for id in d.picked.items_view() {
+        let .Some(i) = d.sync.base.copy_of(id) else { continue }
+        let path = i.group[pixel.least(from, i.group.len())..].clone()
+        i.group = join_path(d.inside, to(path))
+        // As long as the server takes.
+        if i.group.len() > 256 { return }
+        out.push(.Set { to: board.Patch.of(move i, [.Group]) })
+    }
+    d.commit(move out)
+}
+
+priv fn join_path(a: str, b: str) -> str { if a.is_empty() { b.clone() } else if b.is_empty() { a.clone() } else { "$a/$b" } }
+
+priv fn Desk.ungroup(mut d: Desk) {
+    d.regroup { path =>
+        let cut = path.find("/") ?? path.len()
+        path[pixel.least(cut + 1, path.len())..].clone()
+    }
+}
+
+/// The selection's parts with what they carry, leaving out arrows that follow and what another part
+/// carries already.
+priv fn Desk.parts(d: Desk) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let seen: Map<str, u64> = Map.new()
+    let units = d.units()
+    let all = [d.carried_of(u) for u in units]
+    for a in all { for id in a { seen.insert(id.clone(), (seen.get(id) ?? 0) + 1) } }
+    for i in 0..units.len() {
+        if all[i].len() == 0 || (seen.get(units[i][0]) ?? 0) > 1 && all[i].len() == units[i].len() { continue }
+        if units[i].len() == 1 && d.shown.find(units[i][0]) is .Some(s) && follows(d.shown, s) { continue }
+        out.push(all[i].clone())
+    }
+    move out
+}
+
+priv fn Desk.align(mut d: Desk, to: Edge) {
+    let parts = d.parts()
+    let boxes = [d.sync.base.bounds_of(p) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } for p in parts]
+    let all = boxes[0]
+    for b in boxes { all = board.both(all, b) }
+    let out: Vec<board.Op> = []
+    for i in 0..parts.len() {
+        let b = boxes[i]
+        let by: pixel.Pt = match to {
+            .Left => pixel.pt(all.x - b.x, 0.0)
+            .Middle => pixel.pt(all.x + all.w * 0.5 - b.x - b.w * 0.5, 0.0)
+            .Right => pixel.pt(all.x + all.w - b.x - b.w, 0.0)
+            .Top => pixel.pt(0.0, all.y - b.y)
+            .Center => pixel.pt(0.0, all.y + all.h * 0.5 - b.y - b.h * 0.5)
+            .Bottom => pixel.pt(0.0, all.y + all.h - b.y - b.h)
+        }
+        out.append_move(Warp.move_by(by).ops(d.sync.base, parts[i], WHOLE))
+    }
+    d.commit(move out)
+}
+
+/// Make the gaps between things alike, leaving the two at the ends where they are.
+priv fn Desk.spread(mut d: Desk, upright: bool) {
+    let parts = d.parts()
+    let spans: Vec<(f32, f32, u64)> = []
+    for i in 0..parts.len() { if d.sync.base.bounds_of(parts[i]) is .Some(b) { spans.push(if upright { (b.y, b.h, i) } else { (b.x, b.w, i) }) } }
+    spans.sort_by { (a: (f32, f32, u64), b: (f32, f32, u64)) -> std.Ordering => if a.0 + a.1 * 0.5 < b.0 + b.1 * 0.5 { std.Ordering.Less } else { std.Ordering.Greater } }
+    let last = spans[spans.len() - 1]
+    let free = last.0 + last.1 - spans[0].0
+    for s in spans { free -= s.1 }
+    let gap = free / (spans.len() - 1).to_f32()
+    let at = spans[0].0
+    let out: Vec<board.Op> = []
+    for s in spans {
+        let by = at - s.0
+        out.append_move(Warp.move_by(if upright { pixel.pt(0.0, by) } else { pixel.pt(by, 0.0) }).ops(d.sync.base, parts[s.2], WHOLE))
+        at += s.1 + gap
+    }
+    d.commit(move out)
+}
+
+priv fn Desk.text_size(mut d: Desk, up: bool) {
+    let out: Vec<board.Op> = []
+    for id in d.picked.items() {
+        let .Some(i) = d.sync.base.copy_of(id) else { continue }
+        if !has_words(i.kind) { continue }
+        i.size = (if up { i.size * 1.25 } else { i.size / 1.25 }).round().max(4.0).min(400.0)
+        out.append_move([o.clone() for o in d.style_ops(board.Patch.of(move i, [.Size])) if o is .Set { to } && to.item.id == id])
+    }
+    d.commit(move out)
+}

@@ -1,0 +1,153 @@
+/// What goes on top of the items: plain data in plane points, for the page to draw in its own
+/// colours and at one size whatever the zoom.
+namespace desk
+
+/// A handle of the selection: a side or a corner, -1 to 1 each way from the middle, the one that
+/// turns, and an arrow's own.
+@derive(Copy, Eq, Show)
+pub enum Grip { Side { x: i32, y: i32 }, Turn, Tail, Head, Bend }
+
+pub struct Overlay {
+    /// Around the selection; none for one arrow, which has only its handles.
+    frame: Option<Frame>
+    grips: Vec<(Grip, pixel.Pt)>
+    guides: Vec<Guide>
+    /// The selection box being drawn, and the lasso.
+    box: Option<pixel.Box>
+    lasso: Vec<pixel.Pt>
+    ports: Vec<Port>
+    /// What a click would select, and the item an arrow's end would hold on to: both to light up.
+    over: Option<str>
+    aim: Option<str>
+    /// The group that is open.
+    group: Option<pixel.Box>
+    /// The laser's trail, each point with how much of it is left, 1 to 0.
+    laser: Vec<(pixel.Pt, f32)>
+    /// Items about to be erased, to fade.
+    fading: Vec<str>
+    /// Where a new card is offered for an arrow dropped on nothing.
+    offer: Option<pixel.Pt>
+}
+
+pub fn Desk.overlay(d: Desk) -> Overlay {
+    let p = d.plane(d.hand.at)
+    let one = d.only_picked()
+    let still = d.doing is .Nothing | .Size { .. } | .Turn { .. } | .Tip { .. } | .Bend { .. }
+    let laser: Vec<(pixel.Pt, f32)> = []
+    for s in d.laser { laser.push((s.at, (1.0 - (d.now - s.t) / LASER).max(0.0).min(1.0).to_f32())) }
+    Overlay {
+        frame: if one is .Some(i) && i.kind is .Arrow || d.doing is .Restyle { .. } { .None } else { d.frame() }
+        grips: if still { d.grips() } else { [] }
+        guides: d.guides.clone()
+        box: if d.doing is .Box { .. } && d.hand.moved { .Some(board.span([d.hand.start, p])) } else { .None }
+        lasso: if d.doing is .Loop { ring, .. } { ring.clone() } else { [] }
+        ports: if d.doing is .Nothing { d.ports() } else { [] }
+        over: d.over_item.clone(), aim: d.aim.clone()
+        group: if d.inside.is_empty() { .None } else { d.shown.bounds_of([s.item.id.clone() for s in d.shown.slots if within_group(s.item.group, d.inside)]) }
+        laser: move laser
+        fading: if d.doing is .Erase { ids, .. } { ids.items() } else { [] }
+        offer: if d.offer is .Some(o) { .Some(o.at) } else { .None }
+    }
+}
+
+priv const TURN_OUT: f32 = 40.0
+priv const GRIP: f32 = 8.0
+
+fn Desk.grips(d: Desk) -> Vec<(Grip, pixel.Pt)> {
+    if !(d.tool is .Select) || d.picked.len() == 0 { return [] }
+    for id in d.picked.items_view() { if d.locked(id) { return [] } }
+    let one = d.only_picked()
+    if one is .Some(i) && i.kind is .Arrow {
+        let w = d.shown.wire_of(i)
+        let out: Vec<(Grip, pixel.Pt)> = [(.Tail, w.tail.at), (.Head, w.head.at)]
+        if w.side.x != 0.0 || w.side.y != 0.0 { out.push((.Bend, w.mid)) }
+        return out
+    }
+    let .Some(f) = d.frame() else { return [] }
+    let (w, h) = (f.box.w * d.view.k, f.box.h * d.view.k)
+    let words = one is .Some(i) && i.kind is .Text
+    let out: Vec<(Grip, pixel.Pt)> = []
+    for y in [-1i32, 0, 1] {
+        for x in [-1i32, 0, 1] {
+            if x == 0 && y == 0 { continue }
+            if x == 0 && (words || w < 48.0) || y == 0 && h < 32.0 { continue }
+            out.push((.Side { x, y }, f.point(0.5 + x.to_f32() * 0.5, 0.5 + y.to_f32() * 0.5)))
+        }
+    }
+    let up = board.spin(pixel.pt(0.0, -TURN_OUT / d.view.k), pixel.pt(0.0, 0.0), f.turn)
+    out.push((.Turn, board.plus(f.point(0.5, 0.0), up, 1.0)))
+    move out
+}
+
+/// The handle at a plane point. A side can be pulled anywhere along it, also when it is too short to
+/// have a handle in its middle.
+fn Desk.grip_at(d: Desk, p: pixel.Pt) -> Option<Grip> {
+    let grips = d.grips()
+    if grips.len() == 0 { return .None }
+    let near = (if d.hand.by is .Touch { GRIP * 2.0 } else { GRIP }) / d.view.k
+    let f = d.frame() ?? Frame { box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, turn: 0.0 }
+    let q = f.flat(p)
+    let small = f.box.w.min(f.box.h) < near * 4.0 && !(grips[0].0 is .Tail)
+    if small && board.holds(board.grown(f.box, -1.0 / d.view.k), q) { return .None }
+    let best: Option<Grip> = .None
+    let least = near
+    for g in grips {
+        let far = board.far(board.from_to(g.1, p))
+        if far <= least {
+            least = far
+            best = .Some(g.0)
+        }
+    }
+    if best is .Some(_) || grips[0].0 is .Tail { return best }
+    let (dx, dy) = ((f.box.x - q.x).max(q.x - f.box.x - f.box.w), (f.box.y - q.y).max(q.y - f.box.y - f.box.h))
+    let slack = near * 0.6
+    if dx.abs() <= slack && dy < 0.0 { return .Some(.Side { x: if q.x < f.box.x + f.box.w * 0.5 { -1 } else { 1 }, y: 0 }) }
+    let words = d.only_picked() is .Some(i) && i.kind is .Text
+    if dy.abs() <= slack && dx < 0.0 && !words { return .Some(.Side { x: 0, y: if q.y < f.box.y + f.box.h * 0.5 { -1 } else { 1 } }) }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Cursor {
+    Plain, Move, Copy, Grab, Grabbing, Cross, Text, Press
+    /// To pull a side, `turn` radians on from pulling right.
+    Pull { turn: f32 }
+    Turn, Erase
+}
+
+pub fn Desk.cursor(d: Desk) -> Cursor {
+    if d.pan is .Drag { .. } | .Pinch { .. } { return .Grabbing }
+    let p = d.plane(d.hand.at)
+    match d.doing {
+        .Move { .. } => return if d.hand.mods.alt { .Copy } else { .Move }
+        .Size { ids, x, y, .. } => return d.pull_cursor(ids, x, y)
+        .Turn { .. } => return .Turn
+        .Bend { .. } => return .Grabbing
+        .Draw { .. } | .Stroke { .. } | .Wire { .. } | .Tip { .. } | .Box { .. } | .Loop { .. } | .Laser => return .Cross
+        .Erase { .. } => return .Erase
+        .Nothing | .Nudge { .. } | .Restyle { .. } | .Type { .. } => {}
+    }
+    if d.space || d.tool is .Hand { return .Grab }
+    if d.port_at(p) is .Some(_) { return .Cross }
+    match d.tool {
+        .Select => {
+            if d.grip_at(p) is .Some(g) {
+                return match g {
+                    .Side { x, y } => d.pull_cursor(d.picked.items(), x, y)
+                    .Turn => .Turn
+                    .Tail | .Head | .Bend => .Grab
+                }
+            }
+            if d.over_item is .Some(id) { return if d.hand.mods.cmd && d.shown.copy_of(id) is .Some(i) && !i.link.is_empty() { .Press } else { .Move } }
+            if d.in_frame(p) { .Move } else { .Plain }
+        }
+        .Text => .Text
+        .Eraser => .Erase
+        _ => .Cross
+    }
+}
+
+priv fn Desk.pull_cursor(d: Desk, ids: Vec<str>, x: i32, y: i32) -> Cursor {
+    let turn = if frame_of(d.shown, ids) is .Some(f) { f.turn } else { 0.0 }
+    .Pull { turn: turn + std.f32.atan2(y.to_f32(), x.to_f32()) }
+}

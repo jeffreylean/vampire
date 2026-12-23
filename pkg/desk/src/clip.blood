@@ -1,0 +1,176 @@
+namespace desk
+
+/// Some items by themselves, lowest first: arrows that hold on to something else know where they
+/// were, and the open group isn't among their groups.
+priv fn Desk.lifted(d: Desk, ids: Vec<str>) -> Vec<board.Item> {
+    let with: Set<str> = Set.new()
+    for id in ids { with.insert(id.clone()) }
+    let out: Vec<board.Item> = []
+    for s in d.sync.base.order {
+        if !with.contains(d.sync.base.slots[s].item.id) { continue }
+        let i = d.sync.base.slots[s].item.clone()
+        i.lock = false
+        i.by = ""
+        if !d.inside.is_empty() && within_group(i.group, d.inside) { i.group = i.group[pixel.least(d.inside.len() + 1, i.group.len())..].clone() }
+        if i.kind is .Arrow {
+            let w = d.sync.base.wire_of(i)
+            if i.line.from.last is .None || !i.line.from.id.is_empty() { i.line.from.last = .Some(w.tail.at) }
+            if i.line.to.last is .None || !i.line.to.id.is_empty() { i.line.to.last = .Some(w.head.at) }
+        }
+        out.push(move i)
+    }
+    move out
+}
+
+/// Make items new ones: ids and groups of their own, and on top. Arrows between them stay between
+/// them, and an end that held on to anything else is loose where it was. `within` is a group for
+/// them all to be in.
+priv fn Desk.renew(mut d: Desk, move items: Vec<board.Item>, within: str) -> Vec<board.Item> {
+    let ids: Map<str, str> = Map.new()
+    for i in items { ids.insert(i.id.clone(), d.sync.fresh()) }
+    let groups: Map<str, str> = Map.new()
+    let z = d.sync.base.above()
+    for i in mut items {
+        i.id = ids.get(i.id) ?? i.id.clone()
+        i.z = z
+        z += 1.0
+        for head in [false, true] {
+            let e = if head { i.line.to.clone() } else { i.line.from.clone() }
+            if e.id.is_empty() { continue }
+            if ids.get_view(e.id) is .Some(to) { e.id = to.to_owned() } else { e = board.End { last: e.last } }
+            if head { i.line.to = move e } else { i.line.from = move e }
+        }
+        let path = within.clone()
+        for part in i.group.split("/") {
+            if part.is_empty() { continue }
+            if groups.get_view(part) is .None { groups.insert(part.clone(), d.sync.fresh()) }
+            if !path.is_empty() { path.push("/") }
+            path.push(groups.get(part) ?? "")
+        }
+        i.group = move path
+    }
+    move items
+}
+
+/// Copies of items where they are, as new items not on the board yet.
+fn Desk.copies(mut d: Desk, ids: Vec<str>) -> Vec<board.Item> { d.renew(d.lifted(ids), d.inside.clone()) }
+
+fn moved(i: board.Item, by: pixel.Pt) -> board.Item {
+    let out = i.clone()
+    out.x += by.x
+    out.y += by.y
+    if out.line.from.last is .Some(p) { out.line.from.last = .Some(board.plus(p, by, 1.0)) }
+    if out.line.to.last is .Some(p) { out.line.to.last = .Some(board.plus(p, by, 1.0)) }
+    move out
+}
+
+priv fn Desk.put_new(mut d: Desk, items: Vec<board.Item>, by: pixel.Pt) {
+    if items.len() == 0 { return }
+    d.commit([.Put { item: moved(i, by), top: false } for i in items])
+    d.use_tool(.Select)
+    d.pick([i.id.clone() for i in items])
+}
+
+fn Desk.duplicate(mut d: Desk) { d.put_new(d.copies(d.carried()), pixel.pt(GRID, GRID)) }
+
+/// The selection as text for the clipboard: a canvas of its own, in the same JSON as any other.
+/// Empty when nothing is selected.
+pub fn Desk.copy_text(d: Desk) -> str {
+    let ids = d.carried()
+    if ids.len() == 0 { ids = d.picked.items() }
+    let items = d.lifted(ids)
+    if items.len() == 0 { return "" }
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"name\":\"clipboard\",\"title\":\"\",\"n\":0,\"items\":[")
+    for i in 0..items.len() {
+        if i > 0 { out.push_byte(',') }
+        items[i].write(false, mut out)
+    }
+    out.push_str("]}")
+    out.to_str() ?? ""
+}
+
+pub fn Desk.cut_text(mut d: Desk) -> str {
+    let out = d.copy_text()
+    d.act(.Delete)
+    move out
+}
+
+priv fn Desk.landing(d: Desk) -> pixel.Pt { d.plane(if board.holds(d.clear, d.hand.at) { d.hand.at } else { d.middle() }) }
+
+priv fn Desk.put_one(mut d: Desk, move i: board.Item) {
+    pin(mut i, 0.5, 0.5, d.landing(), d.shown.measure)
+    d.put_new([i], pixel.pt(0.0, 0.0))
+}
+
+/// Put text from the clipboard on the canvas: copied items as they were, a web address as a text
+/// that links to it, and anything else as a text.
+pub fn Desk.paste(mut d: Desk, text: str) {
+    if text.trim().is_empty() || d.is_dragging() { return }
+    if !(d.doing is .Nothing) { d.finish() }
+    if text.trim().starts_with("{") {
+        let c = try { board.Canvas.read(text)? } catch { board.Bad { why: _ } => board.Canvas { name: "", title: "", n: 0, items: [] } }
+        if c.items.len() > 0 {
+            let items = c.items.clone()
+            let b = board.Board.of(move c, d.shown.measure.clone())
+            let box = b.bounds_of([i.id.clone() for i in items]) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            d.inside = ""
+            d.put_new(d.renew(move items, ""), board.from_to(board.center(box), d.landing()))
+            return
+        }
+    }
+    let i = d.styled(.Text)
+    let words = text.trim().replace("\r\n", "\n")
+    i.text = words[0..words.floor_char_boundary(pixel.least(words.len(), board.TEXT_MAX.to_u64()))].clone()
+    if is_address(words) { i.link = move words }
+    if i.fit(d.shown.measure).w > 640.0 { i.w = 640.0 }
+    d.put_one(move i)
+}
+
+priv fn is_address(s: str) -> bool { (s.starts_with("https://") || s.starts_with("http://")) && s.len() <= 2000 && !s.contains(" ") && !s.contains("\n") }
+
+/// Put a picture the page has uploaded on the canvas, no larger than half of what is seen.
+pub fn Desk.place_image(mut d: Desk, src: str, w: f32, h: f32) {
+    let i = d.styled(.Image)
+    let k = (d.clear.w * 0.5 / d.view.k / w.max(1.0)).min(d.clear.h * 0.5 / d.view.k / h.max(1.0)).min(1.0)
+    i.src = src.clone()
+    i.w = w * k
+    i.h = h * k
+    d.put_one(move i)
+}
+
+/// Link the selection to an address or to `canvas:<name>`, or take its link away with "". With
+/// nothing selected, a card called `title` is put down for it.
+pub fn Desk.set_link(mut d: Desk, link: str, title: str) {
+    let to = link.trim()
+    if !(to.is_empty() || to.starts_with("canvas:") || to.starts_with("http://") || to.starts_with("https://")) { to = "https://$to" }
+    if d.picked.len() == 0 {
+        if to.is_empty() { return }
+        let i = d.styled(.Card)
+        i.text = title.clone()
+        i.link = move to
+        d.put_one(move i)
+        return
+    }
+    let i = board.Item.new("", .Rect)
+    i.link = move to
+    d.commit(d.style_ops(board.Patch.of(move i, [.Link])))
+}
+
+/// The items with some text in them, as one reads: from the top down, then from the left.
+pub fn Desk.find(d: Desk, text: str) -> Vec<str> {
+    let what = folded(text.trim())
+    if what.is_empty() { return [] }
+    let at: Vec<u64> = [s for s in 0..d.shown.slots.len() if folded(d.shown.slots[s].item.text).contains(what)]
+    at.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        let (p, q) = (d.shown.slots[a].box, d.shown.slots[b].box)
+        if p.y < q.y || p.y == q.y && p.x < q.x { std.Ordering.Less } else { std.Ordering.Greater }
+    }
+    [d.shown.slots[s].item.id.clone() for s in at]
+}
+
+priv fn folded(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_char(std.text.fold_char(std.text.Char(c))) }
+    out
+}

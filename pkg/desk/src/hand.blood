@@ -1,0 +1,769 @@
+namespace desk
+
+/// What the hand is doing, with all it takes to work out its ops from `base` at any moment. Points
+/// are on the plane.
+enum Doing {
+    Nothing
+    /// `had` is the selection, and `ids` that with what it carries. `twins` are the copies made once
+    /// Option is held; they move and the items stay.
+    Move { ids: Vec<str>, had: Vec<str>, twins: Vec<board.Item>, click: Click }
+    /// Pulling a side or a corner, -1 to 1 each way from the middle.
+    Size { ids: Vec<str>, x: i32, y: i32, click: Click }
+    Turn { ids: Vec<str> }
+    Draw { item: board.Item }
+    Stroke { item: board.Item }
+    /// Pulling a new arrow. It isn't tied to the item it starts in until it has left it.
+    Wire { item: board.Item, left: bool }
+    Tip { id: str, head: bool }
+    Bend { id: str, click: Click }
+    Box { had: Vec<str> }
+    Loop { had: Vec<str>, ring: Vec<pixel.Pt> }
+    Erase { ids: Set<str>, last: pixel.Pt }
+    Laser
+    Nudge { ids: Vec<str>, by: pixel.Pt }
+    Restyle { to: board.Patch }
+    /// `item` is as it was, and `text` what its words are now. `made` when it isn't on the board yet.
+    Type { item: board.Item, made: bool, text: str }
+}
+
+enum Click { Stay, Only { id: str }, Toggle { id: str }, Clear, Deeper, Open { link: str } }
+
+enum Pan {
+    Still
+    Drag { last: pixel.Pt, tap: Tap }
+    Pinch { most: u64, since: f64, moved: bool }
+}
+
+@derive(Copy, Eq)
+enum Tap { Nothing, Menu, Clear }
+
+const DOUBLE: f64 = 400.0
+const LONG: f64 = 500.0
+
+fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press: f32, mods: Mods) {
+    if by is .Touch && d.hand.by is .Stylus && d.is_dragging() { return }
+    d.glide = .None
+    if by is .Touch {
+        d.fingers.push(Finger { id, at })
+        if d.fingers.len() > 1 {
+            if !(d.doing is .Type { .. }) { d.give_up() }
+            let most = d.fingers.len()
+            d.pan = if d.pan is .Pinch { since, moved, .. } { .Pinch { most, since, moved } } else { .Pinch { most, since: d.now, moved: false } }
+            return
+        }
+    }
+    if by is .Stylus {
+        if d.is_dragging() && d.hand.by is .Touch { d.give_up() }
+        d.stylus = true
+        d.fingers.clear()
+        d.pan = .Still
+    }
+    if d.is_dragging() || d.pan is .Drag { .. } { return }
+    let twice = button == 0 && d.now - d.hand.since < DOUBLE && !d.hand.moved && board.far(board.from_to(d.hand.from, at)) < (if by is .Mouse { 6.0 } else { 24.0 })
+    let p = d.plane(at)
+    d.hand = Hand { by, id, at, press, mods, from: at, start: p, since: if twice { -1.0e9 } else { d.now }, moved: false }
+    if button == 1 || d.space || d.tool is .Hand && button == 0 {
+        d.pan = .Drag { last: at, tap: .Nothing }
+        return
+    }
+    if !(d.doing is .Nothing) { d.finish() }
+    d.offer = .None
+    d.walls = .None
+    d.was_picked = d.picked.items()
+    d.was_inside = d.inside.clone()
+    if button != 0 {
+        d.pan = .Drag { last: at, tap: .Menu }
+        return
+    }
+    if by is .Touch && d.stylus && !(d.tool is .Select) {
+        d.pan = .Drag { last: at, tap: .Nothing }
+        return
+    }
+    d.hover()
+    if d.port_at(p) is .Some(q) && d.ringed is .Some(from) {
+        let i = d.styled(.Arrow)
+        i.line.from = board.End { id: from.clone(), spot: .Some(q.spot) }
+        d.doing = .Wire { item: move i, left: true }
+        return
+    }
+    match d.tool {
+        .Select => d.press_select(p, twice)
+        .Hand => {}
+        .Rect => d.doing = .Draw { item: d.styled(.Rect) }
+        .Ellipse => d.doing = .Draw { item: d.styled(.Ellipse) }
+        .Diamond => d.doing = .Draw { item: d.styled(.Diamond) }
+        .Card => d.doing = .Draw { item: d.styled(.Card) }
+        .Text => d.doing = .Draw { item: d.styled(.Text) }
+        .Note => d.doing = .Draw { item: d.styled(.Note) }
+        .Frame => d.doing = .Draw { item: d.styled(.Frame) }
+        .Arrow => {
+            let i = d.styled(.Arrow)
+            i.line.from = if mods.cmd { board.End { last: .Some(p) } } else { d.end_at(p, .None) }
+            let left = i.line.from.id.is_empty()
+            d.doing = .Wire { item: move i, left }
+        }
+        .Pen | .Highlighter => {
+            let i = d.styled(.Ink)
+            if d.tool is .Highlighter { i.ink.nib = .Marker }
+            i.x = p.x
+            i.y = p.y
+            d.doing = .Stroke { item: move i }
+            d.trail(p)
+            d.step()
+        }
+        .Eraser => {
+            d.doing = .Erase { ids: Set.new(), last: p }
+            d.trail(p)
+        }
+        .Lasso => d.doing = .Loop { had: d.had(), ring: [p] }
+        .Laser => {
+            d.doing = .Laser
+            d.trail(p)
+        }
+    }
+}
+
+priv fn Desk.had(d: Desk) -> Vec<str> { if d.hand.mods.shift { d.picked.items() } else { [] } }
+
+fn Desk.is_dragging(d: Desk) -> bool { !(d.doing is .Nothing | .Type { .. } | .Nudge { .. } | .Restyle { .. }) }
+
+priv fn Desk.press_select(mut d: Desk, p: pixel.Pt, twice: bool) {
+    let mods = d.hand.mods
+    let hit = d.hit(p, d.slack())
+    let grip = d.grip_at(p)
+    if twice && (grip is .None || hit is .Some(_)) {
+        d.open_at(p, hit)
+        return
+    }
+    let click: Click = if hit is .Some(id) { if mods.shift { .Toggle { id: id.clone() } } else { .Only { id: id.clone() } } } else { .Clear }
+    if grip is .Some(g) {
+        let ids = d.carried()
+        d.doing = match g {
+            .Side { x, y } => .Size { ids: move ids, x, y, click: move click }
+            .Turn => .Turn { ids: move ids }
+            .Tail => .Tip { id: ids[0].clone(), head: false }
+            .Head => .Tip { id: ids[0].clone(), head: true }
+            .Bend => .Bend { id: ids[0].clone(), click: move click }
+        }
+        return
+    }
+    if mods.cmd && hit is .Some(id) {
+        let link = if d.shown.copy_of(id) is .Some(i) { i.link.clone() } else { "" }
+        click = if link.is_empty() { .Deeper } else { .Open { link: move link } }
+    }
+    if !d.on_picked(p) {
+        if hit is .Some(id) {
+            let u = d.unit(id)
+            if mods.shift { for x in u { d.picked.insert(x.clone()) } } else { d.pick(u) }
+            if !mods.cmd { click = .Stay }
+        } else if d.in_frame(p) {
+            if mods.shift { click = .Stay }
+        } else {
+            if d.hand.by is .Touch {
+                d.pan = .Drag { last: d.hand.at, tap: .Clear }
+                return
+            }
+            let had = d.had()
+            if !mods.shift { d.clear_picked() }
+            d.doing = .Box { had: move had }
+            return
+        }
+    }
+    let ids = d.carried()
+    if ids.len() == 1 && d.shown.copy_of(ids[0]) is .Some(i) && i.kind is .Arrow && holds(d.shown, i.line.from) && holds(d.shown, i.line.to) {
+        d.doing = .Bend { id: ids[0].clone(), click: move click }
+        return
+    }
+    d.doing = .Move { ids: move ids, had: d.picked.items(), twins: [], click: move click }
+}
+
+priv fn Desk.open_at(mut d: Desk, p: pixel.Pt, hit: Option<str>) {
+    let id = if hit is .Some(h) { h.clone() } else { d.words_at(p) ?? "" }
+    let .Some(i) = d.shown.copy_of(id) else {
+        d.write_at(p)
+        return
+    }
+    let g = d.group_of(i)
+    if !g.is_empty() {
+        d.inside = move g
+        d.pick(d.unit(id))
+        return
+    }
+    if has_words(i.kind) { d.type_into(id) } else { d.pick([move id]) }
+}
+
+fn Desk.motion(mut d: Desk, id: u32, at: pixel.Pt, press: f32, mods: Mods) {
+    let before = d.fingers.clone()
+    for f in mut d.fingers { if f.id == id { f.at = at } }
+    if d.pan is .Pinch { .. } {
+        d.pinch(before)
+        return
+    }
+    let held = d.is_dragging() || d.pan is .Drag { .. }
+    if held && id != d.hand.id { return }
+    d.hand.at = at
+    d.hand.mods = mods
+    d.hand.press = press
+    if !held {
+        d.hand.id = id
+        d.hover()
+        return
+    }
+    if board.far(board.from_to(d.hand.from, at)) > (if d.hand.by is .Mouse { 3.0 } else { 8.0 }) { d.hand.moved = true }
+    if d.pan is .Drag { last, tap } {
+        if d.hand.moved || tap is .Nothing {
+            d.pan = .Drag { last: at, tap }
+            d.pan_by(at.x - last.x, at.y - last.y)
+        }
+        return
+    }
+    let p = d.plane(at)
+    d.trail(p)
+    d.step()
+}
+
+priv fn Desk.pinch(mut d: Desk, before: Vec<Finger>) {
+    if before.len() < 2 || d.fingers.len() < 2 { return }
+    let (o, n) = (board.middle(before[0].at, before[1].at), board.middle(d.fingers[0].at, d.fingers[1].at))
+    let (was, now) = (board.far(board.from_to(before[0].at, before[1].at)).max(1.0), board.far(board.from_to(d.fingers[0].at, d.fingers[1].at)))
+    if d.pan is .Pinch { most, since, .. } && board.far(board.from_to(o, n)) + (now - was).abs() > 1.0 { d.pan = .Pinch { most, since, moved: true } }
+    d.pan_by(n.x - o.x, n.y - o.y)
+    d.zoom_about(n, now / was)
+}
+
+fn Desk.up(mut d: Desk, id: u32, at: pixel.Pt, mods: Mods) {
+    d.fingers.retain { f => f.id != id }
+    if d.pan is .Pinch { most, since, moved } {
+        if d.fingers.len() > 0 { return }
+        d.pan = .Still
+        d.hand.since = -1.0e9
+        if !moved && d.now - since < 300.0 { d.act(if most == 2 { .Undo } else { .Redo }) }
+        return
+    }
+    if id != d.hand.id { return }
+    d.hand.at = at
+    if d.pan is .Drag { tap, .. } {
+        d.pan = .Still
+        if !d.hand.moved { d.tap(tap) }
+        d.hover()
+        return
+    }
+    if d.is_dragging() {
+        d.hand.mods = mods
+        d.step()
+        d.finish()
+    }
+    d.hover()
+}
+
+priv fn Desk.tap(mut d: Desk, tap: Tap) {
+    match tap {
+        .Nothing => {}
+        .Clear => d.clear_picked()
+        .Menu => {
+            let p = d.plane(d.hand.at)
+            if !d.on_picked(p) {
+                let id = d.hit(p, d.slack()) ?? d.shown.hit(p, d.slack()) ?? ""
+                if !id.is_empty() { d.pick(d.unit(id)) } else if !d.in_frame(p) { d.clear_picked() }
+            }
+            d.asks.push(.Menu { at: d.hand.at })
+        }
+    }
+}
+
+fn Desk.give_up(mut d: Desk) {
+    if d.is_dragging() {
+        let was = std.mem.take(mut d.was_picked)
+        d.pick(was)
+        d.inside = std.mem.take(mut d.was_inside)
+    }
+    if d.doing is .Laser { d.laser.clear() }
+    d.doing = .Nothing
+    d.rest()
+}
+
+fn Desk.rest(mut d: Desk) {
+    d.guides.clear()
+    d.aim = .None
+    d.walls = .None
+    d.show([])
+}
+
+/// Work out the gesture under way anew, from `base` and where the pointer is now.
+fn Desk.step(mut d: Desk) {
+    if d.doing is .Nothing && d.over.len() == 0 { return }
+    d.guides.clear()
+    d.aim = .None
+    if d.is_dragging() && !d.hand.moved && !(d.doing is .Stroke { .. } | .Erase { .. }) { return }
+    let ops: Vec<board.Op> = match std.mem.replace(mut d.doing, .Nothing) {
+        .Move { ids, had, twins, click } => {
+            let made = move twins
+            let out = d.move_ops(ids, had, mut made)
+            d.doing = .Move { ids: move ids, had: move had, twins: move made, click: move click }
+            move out
+        }
+        .Wire { item, left } => {
+            let gone = left || d.under(d.plane(d.hand.at), 0.0) != Option.Some(item.line.from.id.clone())
+            let out: Vec<board.Op> = if d.wired(item, gone) is .Some(i) { [.Put { item: i.clone(), top: false }] } else { [] }
+            d.doing = .Wire { item: move item, left: gone }
+            move out
+        }
+        .Type { item, made, text } => {
+            let now = d.sync.base.copy_of(item.id)
+            let new = made && now is .None
+            let i = now ?? item.clone()
+            let out = d.type_ops(i, new, text)
+            d.doing = .Type { item: move i, made: new, text: move text }
+            move out
+        }
+        other => {
+            let out = d.ops_for(other)
+            d.doing = move other
+            move out
+        }
+    }
+    d.show(move ops)
+}
+
+priv fn Desk.ops_for(mut d: Desk, doing: Doing) -> Vec<board.Op> {
+    let p = d.plane(d.hand.at)
+    let mods = d.hand.mods
+    match doing {
+        .Nothing | .Laser | .Erase { .. } | .Move { .. } | .Wire { .. } | .Type { .. } => []
+        .Size { ids, x, y, click: _ } => d.size_ops(ids, x, y)
+        .Turn { ids } => {
+            let .Some(f) = frame_of(d.sync.base, ids) else { return [] }
+            let c = board.center(f.box)
+            let (a, b) = (board.from_to(c, d.hand.start), board.from_to(c, p))
+            let by = std.f32.atan2(b.y, b.x) - std.f32.atan2(a.y, a.x)
+            if mods.shift { by = notched(f.turn + by) - f.turn }
+            Warp.turn_by(c, by).ops(d.sync.base, ids, WHOLE)
+        }
+        .Draw { item } => [.Put { item: d.drawn(item), top: false }]
+        .Stroke { item } => [.Put { item: item.clone(), top: false }]
+        .Tip { id, head } => {
+            let .Some(i) = d.sync.base.copy_of(id) else { return [] }
+            let end = d.loose_or_held(p, i, head)
+            let has = board.Fields.none()
+            if head {
+                i.line.to = move end
+                has.add(.To)
+            } else {
+                i.line.from = move end
+                has.add(.From)
+            }
+            d.remember_ends(mut i)
+            [.Set { to: board.Patch { item: move i, has, clear: board.Fields.none() } }]
+        }
+        .Bend { id, click: _ } => {
+            let .Some(i) = d.sync.base.copy_of(id) else { return [] }
+            let side = d.sync.base.wire_of(i).side
+            let bend = i.line.bend + board.dot(board.from_to(d.hand.start, p), side)
+            i.line.bend = if bend.abs() < 6.0 / d.view.k && !mods.cmd { 0.0 } else { bend }
+            [.Set { to: board.Patch.of(move i, [.Bend]) }]
+        }
+        .Box { had } => {
+            let ids = d.caught(d.sync.base.within(board.span([d.hand.start, p])))
+            ids.append_cloned(had)
+            d.pick(ids)
+            []
+        }
+        .Loop { had, ring } => {
+            let ids = d.caught(d.sync.base.inside(ring))
+            ids.append_cloned(had)
+            d.pick(ids)
+            []
+        }
+        .Nudge { ids, by } => Warp.move_by(by).ops(d.sync.base, ids, WHOLE)
+        .Restyle { to } => d.style_ops(to)
+    }
+}
+
+priv fn notched(a: f32) -> f32 { (a / (std.f32.PI / 12.0)).round() * (std.f32.PI / 12.0) }
+
+fn Desk.finish(mut d: Desk) {
+    let ops = d.over.clone()
+    let moved = d.hand.moved
+    let doing = std.mem.replace(mut d.doing, .Nothing)
+    match move doing {
+        .Nothing | .Laser | .Box { .. } | .Loop { .. } => d.rest()
+        .Move { click, .. } | .Size { click, .. } | .Bend { click, .. } => if moved { d.settle(move ops) } else {
+            d.rest()
+            d.clicked(click)
+        }
+        .Turn { .. } | .Tip { .. } | .Nudge { .. } | .Restyle { .. } | .Stroke { .. } => d.settle(move ops)
+        .Draw { item } => d.place(move item, move ops)
+        .Wire { item, .. } => {
+            if ops.len() == 0 || !moved {
+                d.rest()
+                if !moved && d.tool is .Select { d.pick(d.unit(item.line.from.id)) }
+                return
+            }
+            let id = item.id.clone()
+            let loose = d.aim is .None
+            d.settle(move ops)
+            d.pick([id.clone()])
+            d.put_down()
+            if loose { d.offer = .Some(Offer { arrow: move id, at: d.plane(d.hand.at) }) }
+        }
+        .Erase { ids, .. } => {
+            d.rest()
+            d.commit(d.sync.base.drop(ids.items()))
+        }
+        .Type { item, made, text } => d.typed(item, made, text, move ops)
+    }
+}
+
+fn Desk.settle(mut d: Desk, move ops: Vec<board.Op>) {
+    d.guides.clear()
+    d.aim = .None
+    d.commit(move ops)
+}
+
+priv fn Desk.put_down(mut d: Desk) { if !d.keep { d.tool = .Select } }
+
+priv fn Desk.clicked(mut d: Desk, click: Click) {
+    match click {
+        .Stay => {}
+        .Only { id } => d.pick(d.unit(id))
+        .Toggle { id } => for x in d.unit(id) { let _ = d.picked.remove(x) }
+        .Clear => d.clear_picked()
+        .Deeper => d.pick(d.deeper(d.plane(d.hand.at)))
+        .Open { link } => d.asks.push(.Open { link: link.clone() })
+    }
+}
+
+priv fn Desk.find_walls(mut d: Desk, ids: Vec<str>) {
+    if d.walls is .Some(_) { return }
+    let moving = Vec.filled(d.sync.base.slots.len(), false)
+    for id in ids { if d.sync.base.find(id) is .Some(s) { moving[s] = true } }
+    d.walls = .Some([d.sync.base.bounds(s) for s in 0..moving.len() if !moving[s] && !(d.sync.base.slots[s].item.kind is .Arrow | .Ink)])
+}
+
+priv fn Desk.reach(d: Desk) -> f32 { 7.0 / d.view.k }
+
+/// Shift a point to where it is in line, showing with what.
+priv fn Desk.snap_point(mut d: Desk, p: pixel.Pt, x: bool, y: bool) -> pixel.Pt {
+    if d.hand.mods.cmd { return p }
+    let q = p
+    if d.grid_snap {
+        if x { q.x += pull_grid(p.x) }
+        if y { q.y += pull_grid(p.y) }
+        return q
+    }
+    if !d.snap { return p }
+    d.find_walls([])
+    let (seen, reach) = (d.seen(), d.reach())
+    if d.walls is .Some(w) {
+        if x { q.x += pull_edge(w, p.x, false, seen, reach) }
+        if y { q.y += pull_edge(w, p.y, true, seen, reach) }
+    }
+    q
+}
+
+/// Show what a box is in line with, by the edges that are being moved: -1, 0 or 1 each way, and 0
+/// for neither.
+priv fn Desk.guide_box(mut d: Desk, box: pixel.Box, x: i32, y: i32) {
+    if d.hand.mods.cmd || d.grid_snap || !d.snap { return }
+    let seen = d.seen()
+    if d.walls is .Some(w) { d.guides = guides_of(w, box, seen, [[x < 0, false, x > 0], [y < 0, false, y > 0]], false) }
+}
+
+priv fn Desk.move_ops(mut d: Desk, ids: Vec<str>, had: Vec<str>, mut twins: Vec<board.Item>) -> Vec<board.Op> {
+    let mods = d.hand.mods
+    let by = board.from_to(d.hand.start, d.plane(d.hand.at))
+    let (across, down) = (by.x.abs() >= by.y.abs() || !mods.shift, by.y.abs() > by.x.abs() || !mods.shift)
+    if !across { by.x = 0.0 }
+    if !down { by.y = 0.0 }
+    if mods.alt != (twins.len() > 0 && d.picked.contains(twins[0].id)) { d.walls = .None }
+    if frame_of(d.sync.base, ids) is .Some(f) && !mods.cmd {
+        let box = if f.turn == 0.0 { f.box } else { board.span([f.point(0.0, 0.0), f.point(1.0, 0.0), f.point(1.0, 1.0), f.point(0.0, 1.0)]) }
+        box.x += by.x
+        box.y += by.y
+        let to = pixel.pt(0.0, 0.0)
+        if d.grid_snap { to = pixel.pt(pull_grid(box.x), pull_grid(box.y)) } else if d.snap {
+            if mods.alt { d.find_walls([]) } else { d.find_walls(ids) }
+            let (seen, reach) = (d.seen(), d.reach())
+            if d.walls is .Some(w) { to = pixel.pt(pull_box(w, box, false, seen, reach), pull_box(w, box, true, seen, reach)) }
+        }
+        if !across { to.x = 0.0 }
+        if !down { to.y = 0.0 }
+        by = board.plus(by, to, 1.0)
+        box.x += to.x
+        box.y += to.y
+        if d.snap && !d.grid_snap && d.walls is .Some(w) { d.guides = guides_of(w, box, d.seen(), [[across; 3], [down; 3]], true) }
+    }
+    let w = Warp.move_by(by)
+    if !mods.alt {
+        if twins.len() > 0 && d.picked.contains(twins[0].id) { d.pick(had) }
+        return w.ops(d.sync.base, ids, WHOLE)
+    }
+    if twins.len() == 0 { twins = d.copies(ids) }
+    if twins.len() > 0 && !d.picked.contains(twins[0].id) { d.pick([i.id.clone() for i in twins]) }
+    [.Put { item: moved(i, by), top: false } for i in twins]
+}
+
+priv fn Desk.size_ops(mut d: Desk, ids: Vec<str>, x: i32, y: i32) -> Vec<board.Op> {
+    let mods = d.hand.mods
+    let .Some(f) = frame_of(d.sync.base, ids) else { return [] }
+    let (hx, hy) = (x.to_f32(), y.to_f32())
+    let c = board.center(f.box)
+    let grip = pixel.pt(c.x + hx * f.box.w * 0.5, c.y + hy * f.box.h * 0.5)
+    let stay = if mods.alt { c } else { pixel.pt(c.x - hx * f.box.w * 0.5, c.y - hy * f.box.h * 0.5) }
+    let by = board.from_to(f.flat(d.hand.start), f.flat(d.plane(d.hand.at)))
+    let to = board.plus(grip, by, 1.0)
+    d.find_walls(ids)
+    if f.turn == 0.0 { to = d.snap_point(to, x != 0, y != 0) }
+    let sx = if x != 0 && f.box.w > 0.01 { (to.x - stay.x) / (grip.x - stay.x) } else { 1.0 }
+    let sy = if y != 0 && f.box.h > 0.01 { (to.y - stay.y) / (grip.y - stay.y) } else { 1.0 }
+    if sx.abs() < 0.001 { sx = 0.001 }
+    if sy.abs() < 0.001 { sy = 0.001 }
+    let one = ids.len() == 1
+    let even = mods.shift || d.keeps_shape(ids, f, x, y)
+    if even {
+        let k = if x == 0 { sy.abs() } else if y == 0 { sx.abs() } else { sx.abs().max(sy.abs()) }
+        sx = if sx < 0.0 { -k } else { k }
+        sy = if sy < 0.0 { -k } else { k }
+    }
+    let text = one && d.sync.base.copy_of(ids[0]) is .Some(i) && i.kind is .Text
+    let hold = if one && !mods.alt { Hold { x: if x == 0 { 0.5 } else { 0.5 - hx * 0.5 }, y: if y == 0 { if even { 0.5 } else { 0.0 } } else { 0.5 - hy * 0.5 }, words: false } } else { WHOLE }
+    hold.words = even && (!one || text)
+    let about = board.spin(stay, c, f.turn)
+    let ops = Warp.stretch(about, f.turn, sx, sy).ops(d.sync.base, ids, hold)
+    if f.turn == 0.0 {
+        let (ax, ay) = (stay.x + (f.box.x - stay.x) * sx, stay.y + (f.box.y - stay.y) * sy)
+        let box = board.span([pixel.pt(ax, ay), pixel.pt(ax + f.box.w * sx, ay + f.box.h * sy)])
+        d.guide_box(box, if sx < 0.0 { -x } else { x }, if sy < 0.0 { -y } else { y })
+    }
+    move ops
+}
+
+priv fn Desk.keeps_shape(d: Desk, ids: Vec<str>, f: Frame, x: i32, y: i32) -> bool {
+    for id in ids {
+        let .Some(s) = d.sync.base.find(id) else { continue }
+        let i = d.sync.base.slots[s].item
+        if i.kind is .Arrow { continue }
+        let words = i.kind is .Text | .Image
+        if ids.len() == 1 { return words && (x != 0 && y != 0) }
+        if words || std.f32.sin((i.turn - f.turn) * 2.0).abs() > 0.001 { return true }
+    }
+    false
+}
+
+/// A new item in the style of the hand, with an id of its own, on top of everything; a frame goes
+/// under it all.
+fn Desk.styled(mut d: Desk, kind: board.Kind) -> board.Item {
+    let i = board.Item.new(d.sync.fresh(), kind)
+    let b = d.sync.base
+    i.z = if kind is .Frame && b.order.len() > 0 { (b.slots[b.order[0]].item.z - 1.0).floor() } else { b.above() }
+    if kind is .Note { i.hue = .Yellow }
+    let _ = i.patch(if d.tool is .Highlighter { d.next_mark } else { d.next })
+    move i
+}
+
+priv fn Desk.drawn(mut d: Desk, item: board.Item) -> board.Item {
+    let i = item.clone()
+    let mods = d.hand.mods
+    let a = d.snap_point(d.hand.start, true, true)
+    let b = d.snap_point(d.plane(d.hand.at), true, true)
+    let (w, h) = (b.x - a.x, b.y - a.y)
+    if mods.shift {
+        let k = w.abs().max(h.abs())
+        w = if w < 0.0 { -k } else { k }
+        h = if h < 0.0 { -k } else { k }
+    }
+    if mods.alt { a = pixel.pt(a.x - w, a.y - h) }
+    let k: f32 = if mods.alt { 2.0 } else { 1.0 }
+    i.w = (w.abs() * k).max(1.0)
+    i.h = if i.kind is .Text { 0.0 } else { (h.abs() * k).max(1.0) }
+    if mods.alt { pin(mut i, 0.5, 0.5, d.hand.start, d.shown.measure) } else { pin(mut i, if w < 0.0 { 1.0 } else { 0.0 }, if h < 0.0 && !(i.kind is .Text) { 1.0 } else { 0.0 }, a, d.shown.measure) }
+    d.guide_box(pixel.Box { x: i.x, y: i.y, w: i.w, h: i.h }, if w < 0.0 { -1 } else { 1 }, if h < 0.0 { -1 } else { 1 })
+    move i
+}
+
+priv fn Desk.place(mut d: Desk, move item: board.Item, move ops: Vec<board.Op>) {
+    let kind = item.kind
+    let p = d.hand.start
+    if kind is .Text {
+        let i = move item
+        if d.hand.moved && ops.len() > 0 && ops[0] is .Put { item: o, top: _ } && o.w * d.view.k > 24.0 {
+            i.x = o.x
+            i.y = o.y
+            i.w = o.w
+        } else {
+            if d.words_at(p) is .Some(id) {
+                d.rest()
+                d.put_down()
+                d.type_into(id)
+                return
+            }
+            pin(mut i, 0.0, 0.5, p, d.shown.measure)
+        }
+        d.rest()
+        d.put_down()
+        d.doing = .Type { text: i.text.clone(), item: move i, made: true }
+        d.picked.clear()
+        d.step()
+        return
+    }
+    let id = item.id.clone()
+    if !d.hand.moved {
+        let i = move item
+        pin(mut i, 0.5, 0.5, p, d.shown.measure)
+        ops = [.Put { item: move i, top: false }]
+    }
+    d.settle(move ops)
+    d.pick([id.clone()])
+    let kept = d.keep
+    d.put_down()
+    if kind is .Card | .Note && !kept { d.type_into(id) }
+}
+
+priv fn Desk.trail(mut d: Desk, p: pixel.Pt) {
+    match std.mem.replace(mut d.doing, .Nothing) {
+        .Stroke { item } => {
+            let i = move item
+            let press: f32 = if d.hand.by is .Stylus { d.hand.press } else { 0.5 }
+            let at = pixel.pt(p.x - i.x, p.y - i.y)
+            let n = i.ink.pts.len()
+            let same = n > 0 && board.far(board.from_to(pixel.pt(i.ink.pts[n - 3], i.ink.pts[n - 2]), at)) < 0.7 / d.view.k
+            if !same && n < board.INK_MAX * 3 { for v in [at.x, at.y, press] { i.ink.pts.push(v) } }
+            d.doing = .Stroke { item: move i }
+        }
+        .Loop { had, ring } => {
+            let r = move ring
+            if board.far(board.from_to(r[r.len() - 1], p)) > 2.0 / d.view.k { r.push(p) }
+            d.doing = .Loop { had: move had, ring: move r }
+        }
+        .Erase { ids, last } => {
+            let all = move ids
+            d.rub(mut all, last, p)
+            d.doing = .Erase { ids: move all, last: p }
+        }
+        .Laser => {
+            d.laser.push(Spark { at: p, t: d.now })
+            d.doing = .Laser
+        }
+        other => d.doing = move other
+    }
+}
+
+priv fn Desk.rub(d: Desk, mut ids: Set<str>, from: pixel.Pt, to: pixel.Pt) {
+    let way = board.from_to(from, to)
+    let slack = d.slack()
+    let steps = (board.far(way) / slack).ceil().min(200.0).max(1.0).to_u64()
+    for i in 1..=steps {
+        let q = board.plus(from, way, i.to_f32() / steps.to_f32())
+        for s in d.shown.order {
+            let it = d.shown.slots[s].item
+            if it.lock || ids.contains(it.id) || !d.shown.touches(s, q, slack) { continue }
+            for x in d.unit(it.id) { ids.insert(x.clone()) }
+        }
+    }
+}
+
+/// Where an end of an arrow would hold on at a plane point: near a port on that port's side, and
+/// anywhere else on an item on the side the arrow likes best. `not` is an item to leave alone.
+fn Desk.end_at(d: Desk, p: pixel.Pt, not: Option<str>) -> board.End {
+    let loose = board.End { last: .Some(p) }
+    let .Some(id) = d.near(p, PORT_SIZE / d.view.k) else { return loose }
+    if not is .Some(n) && n == id { return loose }
+    let .Some(s) = d.shown.find(id) else { return loose }
+    let f = Frame { box: d.shown.slots[s].box, turn: d.shown.slots[s].item.turn }
+    let near = 14.0 / d.view.k
+    for q in SPOTS { if board.far(board.from_to(f.point(q.x, q.y), p)) <= near.min(f.box.w.max(f.box.h) * 0.2) { return board.End { id: move id, spot: .Some(q) } } }
+    board.End { id: move id }
+}
+
+/// The end of an arrow at the pointer. `head` says which; with Shift a loose one keeps to steps of
+/// 15 degrees from the other.
+priv fn Desk.loose_or_held(mut d: Desk, p: pixel.Pt, i: board.Item, head: bool) -> board.End {
+    let mods = d.hand.mods
+    let e = if mods.cmd { board.End { last: .Some(p) } } else { d.end_at(p, .None) }
+    if !e.id.is_empty() {
+        d.aim = .Some(e.id.clone())
+        return move e
+    }
+    let at = p
+    if mods.shift {
+        let w = d.sync.base.wire_of(i)
+        let from = if head { w.tail.at } else { w.head.at }
+        let v = board.from_to(from, p)
+        let (s, c) = std.f32.sin_cos(notched(std.f32.atan2(v.y, v.x)))
+        at = board.plus(from, pixel.pt(c, s), board.far(v))
+    } else if d.grid_snap && !mods.cmd { at = d.snap_point(p, true, true) }
+    board.End { last: .Some(at) }
+}
+
+/// The arrow being pulled out, or nothing while it is too short to see.
+priv fn Desk.wired(mut d: Desk, item: board.Item, left: bool) -> Option<board.Item> {
+    let p = d.plane(d.hand.at)
+    let i = item.clone()
+    let own = i.line.from.id.clone()
+    if !left {
+        i.line.from = board.End { last: .Some(d.hand.start) }
+        i.line.to = board.End { last: .Some(p) }
+    } else {
+        i.line.to = d.loose_or_held(p, i, true)
+        if i.line.to.id == own && !own.is_empty() && d.under(p, 0.0) is .None {
+            i.line.to = board.End { last: .Some(p) }
+            d.aim = .None
+        }
+    }
+    if board.far(board.from_to(d.hand.start, p)) * d.view.k < 8.0 { return .None }
+    d.remember_ends(mut i)
+    .Some(move i)
+}
+
+priv fn Desk.remember_ends(d: Desk, mut i: board.Item) {
+    let w = d.sync.base.wire_of(i)
+    if !i.line.from.id.is_empty() { i.line.from.last = .Some(w.tail.at) }
+    if !i.line.to.id.is_empty() { i.line.to.last = .Some(w.head.at) }
+}
+
+/// Put a card where an arrow was dropped on nothing, and have the arrow hold on to it.
+pub fn Desk.take_offer(mut d: Desk, kind: board.Kind) {
+    let .Some(o) = d.offer.take() else { return }
+    let .Some(i) = d.sync.base.copy_of(o.arrow) else { return }
+    let new = d.styled(kind)
+    let from = d.sync.base.wire_of(i).tail.at
+    let v = board.from_to(from, o.at)
+    let spot = if v.x.abs() >= v.y.abs() { pixel.pt(if v.x < 0.0 { 1.0 } else { 0.0 }, 0.5) } else { pixel.pt(0.5, if v.y < 0.0 { 1.0 } else { 0.0 }) }
+    pin(mut new, spot.x, spot.y, o.at, d.shown.measure)
+    let id = new.id.clone()
+    i.line.to = board.End { id: id.clone(), last: .Some(o.at) }
+    d.commit([.Put { item: move new, top: false }, .Set { to: board.Patch.of(move i, [.To]) }])
+    d.pick([id.clone()])
+    if has_words(kind) { d.type_into(id) }
+}
+
+/// How far a gesture near the page's edge moves the view in a millisecond, in pixels.
+fn Desk.edge_pan(d: Desk) -> Option<pixel.Pt> {
+    if !d.hand.moved || !(d.doing is .Move { .. } | .Size { .. } | .Draw { .. } | .Wire { .. } | .Tip { .. } | .Box { .. }) { return .None }
+    let v = pixel.pt(push(d.hand.at.x, d.page.x), push(d.hand.at.y, d.page.y))
+    if v.x == 0.0 && v.y == 0.0 { .None } else { .Some(v) }
+}
+
+priv fn push(at: f32, size: f32) -> f32 {
+    let near: f32 = 20.0
+    if at < near { ((near - at) / near).min(1.0) * 0.7 } else if at > size - near { ((size - near - at) / near).max(-1.0) * 0.7 } else { 0.0 }
+}
+
+fn Desk.waits_for_menu(d: Desk) -> bool { d.hand.by is .Touch && !d.hand.moved && d.fingers.len() == 1 && (d.pan is .Drag { tap: .Clear, .. } || d.doing is .Move { .. }) }
+
+fn Desk.tick(mut d: Desk) {
+    d.move_view()
+    let old = d.now - LASER
+    d.laser.retain { s => s.t > old }
+    if d.waits_for_menu() && d.now - d.hand.since > LONG {
+        d.doing = .Nothing
+        d.pan = .Still
+        d.tap(.Menu)
+        d.hand.moved = true
+    }
+    let dt = (d.now - d.ticked).max(0.0).min(50.0).to_f32()
+    d.ticked = d.now
+    if d.edge_pan() is .Some(v) { d.pan_by(v.x * dt, v.y * dt) }
+}
+
+const LASER: f64 = 900.0
