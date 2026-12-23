@@ -1,0 +1,54 @@
+namespace look
+
+/// What a picture shows. No `ids` means everything. `scale` is the pixels to a unit, for PNG, and
+/// `margin` the ground left around, in units.
+pub struct Shot { ids: Vec<str> = [], dark: bool = false, scale: f32 = 2.0, margin: f32 = 32.0 }
+
+/// The most pixels a picture has; one that would have more is drawn at a smaller scale.
+priv const PIXELS: f32 = 64000000.0
+
+priv struct Taken { plates: Vec<pixel.Plate>, box: pixel.Box, ground: u32, links: Vec<pixel.Link> }
+
+priv fn Shot.take(shot: Shot, b: board.Board) -> Taken {
+    let p = Plates.of(b, shot.dark)
+    let wanted: Set<str> = Set.new()
+    for id in shot.ids { let _ = wanted.insert(id.clone()) }
+    let out = Taken { plates: [], box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, ground: p.palette.ground, links: [] }
+    for l in p.layers {
+        let looks = p.looks[l.at]
+        if wanted.len() > 0 && !wanted.contains(looks.id) { continue }
+        let k = match l.what { .Whole => looks.whole, .Port { n } => looks.ports[n].ring, .Words { n } => p.lifted[n] }
+        out.box = if out.plates.len() > 0 { board.both(out.box, k.reach) } else { k.reach }
+        out.plates.push(k.plate.clone())
+        if l.what is .Whole && b.find(looks.id) is .Some(s) && !b.slots[s].item.link.is_empty() { out.links.push(pixel.Link { box: b.bounds(s), to: b.slots[s].item.link.clone() }) }
+    }
+    let m = shot.margin.max(1.0)
+    let (x, y) = ((out.box.x - m).floor(), (out.box.y - m).floor())
+    out.box = pixel.Box { x, y, w: (out.box.x + out.box.w + m).ceil() - x, h: (out.box.y + out.box.h + m).ceil() - y }
+    move out
+}
+
+pub fn picture(b: board.Board, shot: Shot, mut t: pixel.Type, pics: pixel.Pictures) -> pixel.Surface {
+    let it = shot.take(b)
+    let k = shot.scale.min(std.f32.sqrt(PIXELS / it.box.w / it.box.h))
+    let s = pixel.Surface.new(pixel.most((it.box.w * k).round().to_u64(), 1), pixel.most((it.box.h * k).round().to_u64(), 1))
+    s.clear(pixel.rgb(it.ground))
+    for p in it.plates { s.plate(p, pixel.View { cam: pixel.pt(it.box.x, it.box.y), k }, mut t, pics) }
+    move s
+}
+
+pub fn png_of(s: pixel.Surface) -> Vec<u8> {
+    let rgba: Vec<u8> = Vec.with_capacity(s.px.len() * 4)
+    for v in s.px { rgba.push_bytes([(v & 0xff).to_u8(), (v >> 8 & 0xff).to_u8(), (v >> 16 & 0xff).to_u8(), 255]) }
+    image.png_encode(image.Image { w: s.w.to_u32(), h: s.h.to_u32(), pixels: move rgba }) ?? []
+}
+
+pub fn picture_svg(b: board.Board, shot: Shot, t: pixel.Type, pics: pixel.Pictures) -> Vec<u8> {
+    let it = shot.take(b)
+    pixel.svg_of(it.plates, it.box, .Some(it.ground), it.links, t, pics)
+}
+
+pub fn picture_pdf(b: board.Board, shot: Shot, t: pixel.Type, pics: pixel.Pictures) -> Vec<u8> {
+    let it = shot.take(b)
+    pixel.pdf_of(it.plates, it.box, .Some(it.ground), it.links, t, pics)
+}
