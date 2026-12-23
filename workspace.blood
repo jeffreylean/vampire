@@ -1,4 +1,9 @@
 /// Vampire: an agent-native canvas for the browser, in Blood.
 Workspace {
     members: ["pkg/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
 }
