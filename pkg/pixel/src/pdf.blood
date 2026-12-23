@@ -54,11 +54,18 @@ pub fn pdf_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: 
         n.push_str("<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [")
         put_nums(mut n, [(l.box.x - box.x) * k, (box.y + box.h - l.box.y - l.box.h) * k, (l.box.x + l.box.w - box.x) * k, (box.y + box.h - l.box.y) * k])
         n.push_str("] /A << /S /URI /URI (")
-        for c in std.bytes.of_str(l.to) {
-            if c == '(' || c == ')' || c == '\\' { n.push_byte('\\') }
-            if c > 32 && c < 127 { n.push_byte(c) } else {
-                n.push_byte('%')
-                n.push_hex(c.to_u64(), 2, .Upper)
+        for i in 0..l.to.len() {
+            let c = l.to.byte(i)
+            let escape = match c {
+                '%' => i + 2 >= l.to.len() || !std.text.is_ascii_hexdigit(l.to.byte(i + 1)) || !std.text.is_ascii_hexdigit(l.to.byte(i + 2))
+                '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' => true
+                _ => c <= 32 || c >= 127
+            }
+            if escape {
+                put_escape(mut n, c)
+            } else {
+                if c == '(' || c == ')' { n.push_byte('\\') }
+                n.push_byte(c)
             }
         }
         n.push_str(") >> >>")

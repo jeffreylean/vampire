@@ -59,6 +59,11 @@ fn under(hid: RRect) -> Vec<Seg> {
 /// Whether a link may go in a file: only to the web or a mail address, never a script.
 fn Link.opens(l: Link) -> bool { l.to.starts_with("https://") || l.to.starts_with("http://") || l.to.starts_with("mailto:") }
 
+priv fn put_escape(mut b: std.bytes.Bytes, byte: u8) {
+    b.push_byte('%')
+    b.push_hex(byte.to_u64(), 2, .Upper)
+}
+
 /// A number with no more than `places` decimals, and none that are zero.
 fn put_num(mut b: std.bytes.Bytes, v: f32, places: u64) {
     let unit: u64 = 1

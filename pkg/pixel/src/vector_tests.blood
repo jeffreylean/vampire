@@ -17,7 +17,7 @@ priv const AREA: Box = Box { x: -10.0, y: -20.0, w: 120.0, h: 100.0 }
 
 priv fn links() -> Vec<Link> {
     let b = Box { x: 10.0, y: 10.0, w: 40.0, h: 30.0 }
-    [Link { box: b, to: "https://a.b/?x=\"1\"&y=(2)" }, Link { box: b, to: "javascript:alert(1)" }]
+    [Link { box: b, to: "https://a.b/é%2B\"<1>?x=1&y=(2)" }, Link { box: b, to: "javascript:alert(1)" }]
 }
 
 test "an SVG holds what was drawn, its links, and no scripts" {
@@ -26,7 +26,7 @@ test "an SVG holds what was drawn, its links, and no scripts" {
     for part in [
         "viewBox=\"-10 -20 120 100\"", "fill=\"#f6f5f2\"", "rotate(28.6479 50 50)", "opacity=\"0.5\""
         "M1 2 L30.5 40.25 ", "stroke=\"#c8443f\" stroke-opacity=\"0.5\" stroke-dasharray=\"8 8\"", "feGaussianBlur"
-        "href=\"data:image/png;base64,", "fill=\"#808080\"", "<a href=\"https://a.b/?x=&quot;1&quot;&amp;y=(2)\""
+        "href=\"data:image/png;base64,", "fill=\"#808080\"", "<a href=\"https://a.b/é%2B&quot;&lt;1>?x=1&amp;y=(2)\""
     ] { assert s.contains(part) }
     assert !s.contains("javascript")
 }
@@ -49,10 +49,17 @@ test "a PDF reads back as one page with what was drawn and its link" {
     let _ = pdf.check_doc(d, mut doc)?
     assert pdf.collect_pages(d, mut doc)?.len() == 1
     let raw = std.text.from_utf8_lossy(d)
-    assert raw.contains("/MediaBox [0 0 90 75 ]") && raw.contains("/URI (https://a.b/?x=\"1\"&y=\\(2\\))") && !raw.contains("javascript")
+    assert raw.contains("/MediaBox [0 0 90 75 ]")
+    assert raw.contains("/URI (https://a.b/%C3%A9%2B%22%3C1%3E?x=1&y=\\(2\\))") && !raw.contains("javascript")
     assert raw.contains("/Rect [15 30 45 52.5 ]")
     let inside = streams(d)?
     for part in ["1 2 m\n30.5 40.25 l\nS", "[8 8 ] 0 d", "0.7843 0.2667 0.2471 RG", "0.502 0.502 0.502 rg"] { assert inside.contains(part) }
+}
+
+test "a PDF escapes a bare percent and preserves escaped bytes" {
+    let link = Link { box: AREA, to: "https://a.b/%20^\\`{|}%" }
+    let d = pdf_of([], AREA, .None, [move link], Type.new(), Pictures.new())
+    assert std.text.from_utf8_lossy(d).contains("/URI (https://a.b/%20%5E%5C%60%7B%7C%7D%25)")
 }
 
 test "text needs no font in either" {
