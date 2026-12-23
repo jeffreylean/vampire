@@ -32,10 +32,10 @@ struct World {
     wrong: str
 }
 
-/// Add to the log the way the server does, which has only the request's JSON to go by.
 fn World.log_it(mut w: World, e: board.Entry) fails { board.Bad } {
     let text = std.bytes.Bytes.new()
     e.write(mut text)
+    if text.len() > board.ENTRY_BYTES { fail board.Bad { why: "too much at once" } }
     let c = board.Entry.read(text)?.check(w.truth)?
     let ops = board.stamp(c.entry().ops.clone(), e.by)
     let _ = w.truth.apply(ops)

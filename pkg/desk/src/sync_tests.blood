@@ -250,7 +250,7 @@ test "somebody deletes what an arrow is pulled from" {
     assert h.one().kind is .Arrow && h.one().line.to.id == "b" && h.box(h.one().id).w > 50.0
 }
 
-test "more than the server takes at once goes in parts, and is undone as one" {
+test "a change to more things than an entry holds is undone as one" {
     let b = board.Board.new(pixel.Measure.even())
     let many: Vec<board.Op> = []
     for i in 0..6000u64 {
@@ -260,12 +260,52 @@ test "more than the server takes at once goes in parts, and is undone as one" {
         many.push(.Put { item: move it, top: false })
     }
     let _ = b.apply(many)
-    let d = Desk.new(b.clone(), 0, "me", 1)
-    d.act(.SelectAll)
-    d.act(.Delete)
-    assert d.shown.len() == 0 && d.sync.pending.len() == 2 && d.sync.pending[0].entry().turn == d.sync.pending[1].entry().turn && d.sync.pending[0].entry().ops.len() == 5000
-    d.act(.Undo)
-    assert d.shown == b && d.sync.pending.len() == 4
+    let h = sit_on(b)
+    h.d.act(.SelectAll)
+    h.d.act(.Delete)
+    assert h.d.shown.len() == 0 && h.answers() == ["", ""]
+    h.undo()
+    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+}
+
+test "an undo or a redo that is refused can be asked for again, and so can what came before it" {
+    let h = sit(PAIR, 1.0)?
+    h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+    h.click(50.0, 30.0, NONE)
+    let _ = h.key("Delete", NONE)
+    let _ = h.serve()
+    let _ = h.serve()
+    for _ in 0..2u64 {
+        h.undo()
+        assert h.d.shown.find("a") is .Some(_)
+        let e = h.d.asks_for(h.t)
+        h.d.refused(e.key, "not now")
+        assert h.d.shown.find("a") is .None && !h.d.can(.Redo) && h.sent() == 0
+    }
+    h.undo()
+    let _ = h.serve()
+    assert h.d.shown.find("a") is .Some(_) && h.d.can(.Redo)
+    let _ = h.key("y", CMD)
+    let e = h.d.asks_for(h.t)
+    h.d.refused(e.key, "not now")
+    assert h.d.shown.find("a") is .Some(_) && h.d.can(.Redo)
+    h.undo()
+    assert h.box("b").x == 300.0 && h.d.shown.find("a") is .Some(_)
+}
+
+test "when a part of an undo is refused, the rest isn't sent and all of it can be undone again" {
+    let b = long_strokes(90)
+    let h = sit_on(b)
+    h.d.act(.SelectAll)
+    h.d.act(.Delete)
+    assert h.answers() == [""]
+    h.undo()
+    let _ = h.serve()
+    let e = h.d.asks_for(h.t)
+    h.d.refused(e.key, "not now")
+    assert h.sent() == 0 && h.d.shown.len() > 0 && h.d.shown.len() < 50
+    h.undo()
+    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
 }
 
 test "the title is undone too" {

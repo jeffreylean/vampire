@@ -1,6 +1,5 @@
 namespace desk
 
-/// What the server says to each request, as it reads them, until there are no more.
 fn Hands.answers(mut h: Hands) -> Vec<str> {
     let out: Vec<str> = []
     while h.d.next(h.t) is .Some(c) {
@@ -9,7 +8,7 @@ fn Hands.answers(mut h: Hands) -> Vec<str> {
         e.write(mut text)
         let why = try {
             let _ = board.Entry.read(text)?.check(h.d.sync.truth)?
-            ""
+            if text.len() > board.ENTRY_BYTES { "too much at once" } else { "" }
         } catch { board.Bad { why } => move why }
         if why.is_empty() { h.d.taken(e.key, h.d.sync.n + 1, 1) } else { h.d.refused(e.key, why) }
         out.push(move why)
@@ -83,4 +82,52 @@ test "grouping deeper than a group can go changes nothing, and the person is tol
     h.d.act(.SelectAll)
     h.d.act(.Group)
     assert h.item("a").group == deep && h.item("b").group == "" && h.sent() == 0 && h.told() == 1
+}
+
+fn long_strokes(n: u64) -> board.Board {
+    let it = board.Item.new("", .Ink)
+    it.by = "you"
+    for k in 0..board.INK_MAX { for v in [(k % 900).to_f32() + 100.11, (k % 700).to_f32() + 100.11, 0.53] { it.ink.pts.push(v) } }
+    let b = board.Board.new(pixel.Measure.even())
+    let _ = b.apply([.Put { item: board.Item { id: "i$i", x: i.to_f32() * 1000.0, ..it.clone() }, top: false } for i in 0..n])
+    move b
+}
+
+fn sit_on(b: board.Board) -> Hands { Hands { d: Desk.new(b.clone(), 0, "me", 7), t: 10_000.0 } }
+
+test "what is more than one request holds goes in several, and is undone and redone as one" {
+    let b = long_strokes(50)
+    let h = sit_on(b)
+    h.d.act(.SelectAll)
+    let all = h.d.copy_text()
+    h.d.act(.Delete)
+    assert h.d.shown.len() == 0 && h.answers() == [""]
+    h.undo()
+    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+    let _ = h.key("y", CMD)
+    assert h.d.shown.len() == 0 && h.answers() == ["", ""] && h.d.sync.truth.len() == 0
+    h.undo()
+    h.d.paste(all)
+    assert h.d.shown.len() == 100 && h.answers() == ["", "", "", ""] && h.d.sync.truth == h.d.shown
+    h.undo()
+    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+}
+
+test "an undo that waits takes more requests when there is more to bring back" {
+    let b = long_strokes(50)
+    let h = sit_on(b)
+    h.d.act(.SelectAll)
+    h.d.act(.Delete)
+    assert h.answers() == [""]
+    let (back, gone): (Vec<board.Op>, Vec<board.Op>) = ([], [])
+    for i in 0..40u64 {
+        back.push(.Put { item: board.Item.new("i$i", .Rect), top: false })
+        gone.push(.Del { id: "i$i" })
+    }
+    h.d.heard(board.Entry { n: 2, t: 2, by: "you", turn: "y", key: "y2", ops: move back })
+    h.undo()
+    h.d.heard(board.Entry { n: 3, t: 3, by: "you", turn: "y", key: "y3", ops: move gone })
+    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+    let _ = h.key("y", CMD)
+    assert h.d.shown.len() == 0
 }
