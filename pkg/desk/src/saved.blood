@@ -50,7 +50,8 @@ fn Sync.resume(mut s: Sync, text: str, mut why_lost: Vec<str>) -> Vec<str> fails
     let undoable = w.undoable()
     for i in 0..w.deed_lines.len() {
         let line: str = lines.get(1 + w.entry_lines + i) ?? ""
-        try { s.deeds.insert(w.deed_lines[i].clone(), board.Deed.read(line)?) } catch { board.Bad { why: _ } => {} }
+        let deed: Option<board.Deed> = try { .Some(board.Deed.read(line)?) } catch { board.Bad { why: _ } => .None }
+        if deed is .Some(what) { s.deeds.insert(w.deed_lines[i].clone(), what.clone()) }
     }
     s.asked = w.asked.clone()
     s.asked_before = s.deeds.lookup(s.asked)
