@@ -14,6 +14,18 @@ test "a hit follows outlines, turns, words and lines" {
     assert b.hit(pixel.pt(250.0, 50.0), 3.0) == Option.Some("over")
 }
 
+test "every line of a frame's title is part of it, also once it is turned" {
+    for turn in ["0", "1.5708"] {
+        let b = made("{\"id\":\"f\",\"kind\":\"frame\",\"w\":300,\"h\":200,\"turn\":$turn,\"text\":\"one\\ntwo\\nthree\\nfour\"}")?
+        let title = item_at(b, "f").words(box_at(b, "f"), b.measure)[0].box
+        for line in 0..4u64 {
+            let p = spin(pixel.pt(title.x + 10.0, title.y + title.h * (line.to_f32() + 0.5) / 4.0), pixel.pt(150.0, 100.0), item_at(b, "f").turn)
+            assert b.hit(p, 3.0) == Option.Some("f")
+        }
+        assert b.hit(pixel.pt(150.0, 100.0), 3.0) is .None && b.hit(spin(pixel.pt(150.0, title.y - 10.0), pixel.pt(150.0, 100.0), item_at(b, "f").turn), 3.0) is .None
+    }
+}
+
 test "a box and a lasso take what is wholly inside" {
     let b = made(r#"{"id":"a","w":50,"h":50},{"id":"b","x":100,"w":50,"h":50},{"id":"c","x":200,"w":60,"h":20,"turn":1.5708},{"id":"w","kind":"arrow","from":"a","to":"b"}"#)?
     assert b.within(pixel.Box { x: -1.0, y: -1.0, w: 152.0, h: 60.0 }) == ["a", "b", "w"]
@@ -27,6 +39,11 @@ test "a family is whole groups and what frames hold" {
     assert b.family(["f"]) == ["f", "in", "mate"]
     assert b.family(["mate"]) == ["in", "mate"]
     assert b.family(["out", "gone"]) == ["out"]
+}
+
+test "a frame holds an arrow only with its label" {
+    let b = made(r#"{"id":"f","kind":"frame","w":300,"h":200},{"id":"high","kind":"arrow","from":{"x":20,"y":2},"to":{"x":250,"y":2},"text":"label"},{"id":"low","kind":"arrow","from":{"x":20,"y":50},"to":{"x":250,"y":50},"text":"label"}"#)?
+    assert b.family(["f"]) == ["f", "low"]
 }
 
 test "dropping what an arrow holds leaves both its ends where they were" (seed: u64) {

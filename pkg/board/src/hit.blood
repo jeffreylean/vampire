@@ -1,11 +1,16 @@
 namespace board
 
 /// What an item covers on the plane: its corners once turned, points around an ellipse, or the
-/// points of a line.
+/// points of a line and the corners of its label.
 pub fn Board.rim(b: Board, slot: u64) -> Vec<pixel.Pt> {
     let s = b.slots[slot]
     match s.item.kind {
-        .Arrow => flat(b.wire_of(s.item).path)
+        .Arrow => {
+            let w = b.wire_of(s.item)
+            let out = flat(w.path)
+            if s.item.label(w.mid, b.measure) is .Some(l) { out.append_move((Body { kind: .Rect, box: l.box, turn: 0.0 }).rim()) }
+            move out
+        }
         .Ink => s.stroke()
         _ => s.body().rim()
     }
@@ -36,8 +41,8 @@ pub fn Board.touches(b: Board, slot: u64, p: pixel.Pt, slack: f32) -> bool {
     let s = b.slots[slot]
     let i = s.item
     let near = slack + i.width * 0.5
-    let room = if i.kind is .Frame { near + OVER + i.size * pixel.LEADING * 2.0 } else { near }
-    if !holds(grown(b.bounds(slot), room), p) { return false }
+    let titled = i.kind is .Frame && !i.text.is_empty()
+    if !titled && !holds(grown(b.bounds(slot), near), p) { return false }
     if i.kind is .Ink { return gap_to(p, s.stroke()) <= near }
     if i.kind is .Arrow {
         let w = b.wire_of(i)
