@@ -121,23 +121,32 @@ test "fit, zoom to the selection and 100 percent move smoothly" {
     let _ = h.tell(.Tick)
     let _ = h.tell(.Tick)
     assert h.d.view.k < was && h.d.view.k > 0.2
-    h.t += 1000.0
-    let _ = h.tell(.Tick)
+    h.glide()
     let (a, b) = (h.d.on_page(pixel.pt(0.0, 0.0)), h.d.on_page(pixel.pt(4100.0, 3060.0)))
     assert a.x >= 200.0 && a.y >= 100.0 && b.x <= 1000.0 && b.y <= 800.0 && !h.d.is_busy()
     h.d.pick(["far"])
     h.d.act(.ZoomPicked)
-    h.t += 1000.0
-    let _ = h.tell(.Tick)
+    h.glide()
     assert h.d.view.k == 2.0 && near_pt(h.d.on_page(pixel.pt(4050.0, 3030.0)), 600.0, 450.0)
     let _ = h.key("=", CMD)
     let _ = h.key("=", CMD)
-    h.t += 1000.0
-    let _ = h.tell(.Tick)
+    h.glide()
     assert near(h.d.view.k, 3.125) && near_pt(h.d.on_page(pixel.pt(4050.0, 3030.0)), 600.0, 450.0)
     let _ = h.key("0", CMD)
     h.d.fit()
     assert h.d.view.k < 0.3 && !h.d.is_busy()
+}
+
+test "a zoom asked for long after the last event moves as smoothly as any" {
+    let h = sit(PAIR, 1.0)?
+    h.d.pick(["a"])
+    h.t += 5000.0
+    h.d.act(.ZoomPicked)
+    let _ = h.tell(.Tick)
+    let _ = h.tell(.Tick)
+    assert h.d.view.k > 1.0 && h.d.view.k < 1.5
+    h.glide()
+    assert h.d.view.k == 2.0 && !h.d.is_busy()
 }
 
 test "holding something at the edge of the page moves the view" {

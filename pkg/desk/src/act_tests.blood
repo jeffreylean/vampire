@@ -132,8 +132,7 @@ test "find looks through words as one reads, and going to one brings it into vie
     let h = sit("{\"id\":\"a\",\"x\":5000,\"y\":100,\"text\":\"Über Auth\"},{\"id\":\"b\",\"x\":9000,\"text\":\"auth\"},{\"id\":\"c\",\"text\":\"no\"}", 1.0)?
     assert h.d.find("AUTH") == ["b", "a"] && h.d.find("über") == ["a"] && h.d.find(" ").len() == 0
     h.d.go_to("b")
-    h.t += 1000.0
-    let _ = h.tell(.Tick)
+    h.glide()
     let p = h.d.on_page(board.center(h.box("b")))
     assert h.picked() == "b" && near_pt(p, 800.0, 700.0) && !h.d.is_busy()
 }

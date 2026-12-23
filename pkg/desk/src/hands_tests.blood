@@ -65,6 +65,12 @@ fn Hands.keys(mut h: Hands, key: str, times: u64, mods: Mods) {
     let _ = h.tell(.KeyUp { key: key.clone(), mods: NONE })
 }
 
+fn Hands.glide(mut h: Hands) {
+    let _ = h.tell(.Tick)
+    h.t += 1000.0
+    let _ = h.tell(.Tick)
+}
+
 fn Hands.words(mut h: Hands, text: str) { let _ = h.tell(.Words { text: text.clone() }) }
 
 fn Hands.item(h: Hands, id: str) -> board.Item { h.d.sync.base.copy_of(id) ?? board.Item.new("missing", .Rect) }

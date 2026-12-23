@@ -6,7 +6,7 @@ pub const ZOOM_MAX: f32 = 8.0
 priv const GLIDE_MS: f64 = 260.0
 
 @derive(Copy)
-struct Glide { from: pixel.View, to: pixel.View, since: f64 }
+struct Glide { from: pixel.View, to: pixel.View, since: Option<f64> }
 
 /// The plane point under a point of the page.
 pub fn Desk.plane(d: Desk, p: pixel.Pt) -> pixel.Pt { pixel.pt(d.view.cam.x + p.x / d.view.k, d.view.cam.y + p.y / d.view.k) }
@@ -42,7 +42,7 @@ fn Desk.wheel(mut d: Desk, at: pixel.Pt, dx: f32, dy: f32, mods: Mods) {
 /// The middle of the part of the page clear of the bars.
 fn Desk.middle(d: Desk) -> pixel.Pt { board.center(d.clear) }
 
-fn Desk.glide_to(mut d: Desk, to: pixel.View) { d.glide = .Some(Glide { from: d.view, to, since: d.now }) }
+fn Desk.glide_to(mut d: Desk, to: pixel.View) { d.glide = .Some(Glide { from: d.view, to, since: .None }) }
 
 fn Desk.glide_zoom(mut d: Desk, k: f32) {
     let p = d.middle()
@@ -73,8 +73,8 @@ pub fn Desk.go_to(mut d: Desk, id: str) {
     d.glide_over(b, d.view.k.max(0.5).min(1.5))
 }
 
-priv fn Glide.at(g: Glide, t: f64) -> pixel.View {
-    let s = ((t - g.since) / GLIDE_MS).max(0.0).min(1.0).to_f32()
+priv fn Glide.after(g: Glide, ms: f64) -> pixel.View {
+    let s = (ms / GLIDE_MS).max(0.0).min(1.0).to_f32()
     if s >= 1.0 { return g.to }
     let e = 1.0 - (1.0 - s) * (1.0 - s) * (1.0 - s)
     let k = g.from.k * std.f32.pow(g.to.k / g.from.k, e)
@@ -85,6 +85,7 @@ priv fn Glide.at(g: Glide, t: f64) -> pixel.View {
 
 fn Desk.move_view(mut d: Desk) {
     let .Some(g) = d.glide else { return }
-    d.view = g.at(d.now)
-    if d.now - g.since >= GLIDE_MS { d.glide = .None }
+    let since = g.since ?? d.now
+    d.view = g.after(d.now - since)
+    d.glide = if d.now - since < GLIDE_MS { .Some(Glide { since: .Some(since), ..g }) } else { .None }
 }
