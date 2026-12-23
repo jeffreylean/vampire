@@ -1,0 +1,177 @@
+namespace look
+
+/// A place on such a line, and half its width there.
+@derive(Copy)
+struct Dab { at: pixel.Pt, r: f32 }
+
+priv const ROUND: f32 = 0.5522847
+
+priv fn quad(a: pixel.Pt, c: pixel.Pt, p: pixel.Pt) -> pixel.Seg {
+    .Cubic { b: board.plus(a, board.from_to(a, c), 2.0 / 3.0), c: board.plus(p, board.from_to(p, c), 2.0 / 3.0), p }
+}
+
+/// The way a line goes at each of its points, of which it has two or more: along the circle through
+/// that point and its neighbours.
+fn bearings(pts: [pixel.Pt]) -> Vec<pixel.Pt> {
+    let last = pts.len() - 1
+    let steps = [board.from_to(pts[i - 1], pts[i]) for i in 1..=last]
+    let ways = Vec.filled(pts.len(), board.unit(steps[0]))
+    for i in 1..last { ways[i] = board.unit(board.plus(board.plus(pixel.pt(0.0, 0.0), board.unit(steps[i - 1]), board.far(steps[i])), board.unit(steps[i]), board.far(steps[i - 1]))) }
+    if last == 1 { return move ways }
+    ways[0] = mirrored(ways[1], board.unit(steps[0]))
+    ways[last] = mirrored(ways[last - 1], board.unit(steps[last - 1]))
+    move ways
+}
+
+priv fn mirrored(way: pixel.Pt, chord: pixel.Pt) -> pixel.Pt { board.plus(pixel.pt(-way.x, -way.y), chord, 2.0 * board.dot(way, chord)) }
+
+fn ease(pts: [pixel.Pt], mut out: Vec<pixel.Seg>) {
+    let ways = bearings(pts)
+    let steps = [board.far(board.from_to(pts[i - 1], pts[i])) for i in 1..pts.len()]
+    for i in 0..steps.len() {
+        let (before, after) = (steps[i].min(steps[if i > 0 { i - 1 } else { i }] * 2.5), steps[i].min(steps[pixel.least(i + 1, steps.len() - 1)] * 2.5))
+        out.push(.Cubic { b: board.plus(pts[i], ways[i], before / 3.0), c: board.plus(pts[i + 1], ways[i + 1], -after / 3.0), p: pts[i + 1] })
+    }
+}
+
+priv fn cap(d: Dab, side: pixel.Pt, way: pixel.Pt, mut out: Vec<pixel.Seg>) {
+    let (a, top, b) = (board.plus(d.at, side, d.r), board.plus(d.at, way, d.r), board.plus(d.at, side, -d.r))
+    let k = d.r * ROUND
+    out.push(.Cubic { b: board.plus(a, way, k), c: board.plus(top, side, k), p: top })
+    out.push(.Cubic { b: board.plus(top, side, -k), c: board.plus(b, way, k), p: b })
+}
+
+fn dot(at: pixel.Pt, r: f32, color: u32) -> pixel.Mark { .Stroke { path: [.Move(at), .Line(at)], width: r * 2.0, dash: .Solid, color, alpha: 1.0 } }
+
+fn circle(at: pixel.Pt, r: f32) -> Vec<pixel.Seg> { outline(.Ellipse, pixel.Box { x: at.x - r, y: at.y - r, w: r * 2.0, h: r * 2.0 }, 0.0) }
+
+fn thinned(line: Vec<Dab>) -> Vec<Dab> {
+    let out: Vec<Dab> = []
+    let from: u64 = 0
+    for i in 0..line.len() {
+        if i > 0 && i + 1 < line.len() {
+            let (a, b) = (line[from], line[i + 1])
+            let way = board.from_to(a.at, b.at)
+            let len = board.far(way)
+            let plain = len > 0.01 && len < 26.0
+            for k in from + 1..=i {
+                if !plain { break }
+                let d = board.from_to(a.at, line[k].at)
+                let along = board.dot(d, way) / len
+                plain = board.dot(d, board.aside(way)).abs() / len < 0.06 && along > 0.0 && along < len && (a.r + (b.r - a.r) * along / len - line[k].r).abs() < 0.1
+            }
+            if plain { continue }
+        }
+        out.push(line[i])
+        from = i
+    }
+    move out
+}
+
+fn sharp(line: Vec<Dab>, k: u64) -> bool { k > 0 && k + 1 < line.len() && board.dot(board.unit(board.from_to(line[k - 1].at, line[k].at)), board.unit(board.from_to(line[k].at, line[k + 1].at))) < 0.25 }
+
+fn brush(line: Vec<Dab>, mut out: Vec<pixel.Seg>) {
+    if line.len() == 0 { return }
+    if line.len() == 1 {
+        out.append_move(circle(line[0].at, line[0].r))
+        return
+    }
+    let line = thinned(line)
+    let from: u64 = 0
+    for i in 1..line.len() {
+        if sharp(line, i) || i + 1 == line.len() {
+            stretch(line[from..i + 1], mut out)
+            from = i
+        }
+    }
+}
+
+priv fn stretch(line: [Dab], mut out: Vec<pixel.Seg>) {
+    let last = line.len() - 1
+    let pts = [d.at for d in line]
+    let ways = bearings(pts)
+    let right = [board.plus(line[i].at, board.aside(ways[i]), line[i].r) for i in 0..=last]
+    let left = [board.plus(line[i].at, board.aside(ways[i]), -line[i].r) for i in 0..=last]
+    left.reverse()
+    out.push(.Move(right[0]))
+    ease(right, mut out)
+    cap(line[last], board.aside(ways[last]), ways[last], mut out)
+    ease(left, mut out)
+    cap(line[0], pixel.pt(ways[0].y, -ways[0].x), pixel.pt(-ways[0].x, -ways[0].y), mut out)
+    out.push(.Close)
+}
+
+fn track(line: Vec<Dab>, mut out: Vec<pixel.Seg>) {
+    if line.len() == 0 { return }
+    out.push(.Move(line[0].at))
+    if line.len() == 1 {
+        out.push(.Line(line[0].at))
+        return
+    }
+    let pts = [d.at for d in line]
+    ease(pts, mut out)
+}
+
+/// Lines as one mark. Dashed or dotted they keep to one `width`.
+fn drawn(lines: Vec<Vec<Dab>>, width: f32, dash: pixel.Dash, color: u32) -> pixel.Mark {
+    let path: Vec<pixel.Seg> = []
+    if dash is .Solid {
+        for l in lines { brush(l, mut path) }
+        return .Fill { path: move path, color, alpha: 1.0 }
+    }
+    for l in lines { track(l, mut path) }
+    .Stroke { path: move path, width, dash, color, alpha: 1.0 }
+}
+
+struct Way { legs: Vec<Leg>, len: f32 }
+
+/// One curve of it: how far along the path it starts, and the lengths up to each sixteenth.
+@derive(Copy)
+struct Leg { bow: board.Bow, from: f32, len: [f32; 17], bent: bool }
+
+fn Way.of(path: Vec<pixel.Seg>) -> Way {
+    let w = Way { legs: [], len: 0.0 }
+    let here = pixel.pt(0.0, 0.0)
+    for s in path {
+        let (bow, bent) = match s {
+            .Move(p) => {
+                here = p
+                continue
+            }
+            .Line(p) => (board.Bow { a: here, b: board.plus(here, board.from_to(here, p), 1.0 / 3.0), c: board.plus(here, board.from_to(here, p), 2.0 / 3.0), d: p }, false)
+            .Cubic { b, c, p } => (board.Bow { a: here, b, c, d: p }, true)
+            .Close => continue
+        }
+        let leg = Leg { bow, from: w.len, len: [0.0; 17], bent }
+        for i in 1..=16u64 { leg.len[i] = leg.len[i - 1] + board.far(board.from_to(bow.at((i - 1).to_f32() / 16.0), bow.at(i.to_f32() / 16.0))) }
+        here = bow.d
+        if leg.len[16] > 0.001 {
+            w.len += leg.len[16]
+            w.legs.push(leg)
+        }
+    }
+    move w
+}
+
+fn Way.at(w: Way, d: f32) -> pixel.Pt {
+    let l: u64 = 0
+    while l + 1 < w.legs.len() && w.legs[l + 1].from <= d { l += 1 }
+    let leg = w.legs[l]
+    let on = std.f32.clamp(d - leg.from, 0.0, leg.len[16])
+    let i: u64 = 0
+    while i < 15 && leg.len[i + 1] < on { i += 1 }
+    leg.bow.at((i.to_f32() + (on - leg.len[i]) / (leg.len[i + 1] - leg.len[i]).max(0.0001)) / 16.0)
+}
+
+fn Way.stops(w: Way, a: f32, b: f32) -> Vec<f32> {
+    let out: Vec<f32> = [a]
+    for leg in w.legs {
+        let n = std.f32.clamp(leg.len[16] / if leg.bent { 11.0 } else { 60.0 }, 4.0, 30.0).to_u64()
+        for i in 0..n {
+            let d = leg.from + leg.len[16] * i.to_f32() / n.to_f32()
+            if d > a + 4.0 && d < b - 4.0 { out.push(d) }
+        }
+    }
+    out.push(b)
+    move out
+}

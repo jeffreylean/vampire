@@ -1,0 +1,40 @@
+namespace look
+
+priv fn said(kind: board.Kind, hue: board.Hue, fill: board.Fill, p: Palette) -> u32 {
+    let i = board.Item.new("a", kind)
+    i.hue = hue
+    i.fill = fill
+    i.w = 200.0
+    i.text = "Title\nbody"
+    let b = board.Board.new(pixel.Measure.even())
+    let _ = b.apply([.Put { item: move i, top: true }])
+    let out: u32 = 0
+    for m in plate_of(b, 0, p, .Words).marks { if m is .Words { color, .. } { out = color } }
+    out
+}
+
+test "text can be read on every hue and fill, by day and by night" {
+    for dark in [false, true] {
+        let p = Palette.of(dark)
+        for h in board.HUES {
+            let d = p.dye(h.1)
+            let grounds: Vec<u32> = [p.ground, blend(p.ground, p.card, 0.45)]
+            for o in board.HUES { grounds.push(blend(p.ground, p.dye(o.1).soft, 0.4)) }
+            for g in grounds { assert contrast(said(.Arrow, h.1, .None, p), g) >= CLEAR }
+            for fill in [board.Fill.None, .Soft, .Solid, .Hatch] {
+                let under = match fill { .None => [p.ground, p.card], .Soft => [d.soft, d.soft], .Solid => [d.solid, d.solid], .Hatch => [p.ground, d.hatch] }
+                for u in under { assert contrast(said(.Rect, h.1, fill, p), u) >= CLEAR }
+                let paper = match fill { .None => p.card, .Soft | .Hatch => d.paper, .Solid => d.solid }
+                assert contrast(said(.Note, h.1, fill, p), paper) >= CLEAR
+            }
+            assert contrast(said(.Card, h.1, .None, p), p.card) >= CLEAR
+            for kind in [board.Kind.Text, .Frame] { for g in [p.ground, p.card] { assert contrast(said(kind, h.1, .None, p), g) >= CLEAR } }
+        }
+        assert contrast(p.text, p.card) >= CLEAR && contrast(p.muted, p.ground) >= CLEAR && contrast(p.muted, p.card) >= CLEAR
+    }
+}
+
+test "contrast is what the web says it is" {
+    assert (contrast(0x000000, 0xffffff) - 21.0).abs() < 0.01 && (contrast(0xffffff, 0x767676) - 4.54).abs() < 0.01
+    assert contrast(0x123456, 0x123456) == 1.0
+}

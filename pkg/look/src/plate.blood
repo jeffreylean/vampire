@@ -1,0 +1,145 @@
+namespace look
+
+/// How much of an item: all of it, all but its words (they are being edited), or only those.
+@derive(Copy, Eq, Show)
+pub enum Part { Whole, Bare, Words }
+
+/// How the item in a slot looks. Ports are not part of an arrow's plate: see `Plates`.
+pub fn plate_of(b: board.Board, slot: u64, p: Palette, part: Part) -> pixel.Plate {
+    let i = b.slots[slot].item
+    let box = b.slots[slot].box
+    let marks: Vec<pixel.Mark> = []
+    let d = p.dye(i.hue)
+    let words = i.words(box, b.measure)
+    if b.label(i.id) is .Some(l) { words.push(l) }
+    let lines: Vec<Line> = []
+    for k in 0..words.len() { lines.append_move(lines_of(i, words[k], i.shade(p, k), b.measure)) }
+    if part != .Words {
+        let clear = [pixel.Box { x: l.box.x - 5.0, y: l.box.y, w: l.box.w + 10.0, h: l.box.h } for l in lines]
+        match i.kind {
+            .Rect | .Ellipse | .Diamond => shape(i, box, d, clear, mut marks)
+            .Card => card(i, box, p, mut marks)
+            .Note => note(i, box, p, clear, mut marks)
+            .Frame => frame(i, box, p, mut marks)
+            .Arrow => arrow(b, i, p, words, mut marks)
+            .Ink => ink(i, d, mut marks)
+            .Image => {
+                marks.push(.Picture { src: i.src.clone(), box, alpha: 1.0 })
+                marks.push(.Stroke { path: outline(.Rect, box, 0.0), width: 1.0, dash: .Solid, color: p.edge, alpha: 1.0 })
+            }
+            .Text => {}
+        }
+    }
+    if part != .Bare { for l in lines { marks.push(.Words { face: l.words.face, size: l.words.size, at: pixel.pt(l.box.x, l.box.y + (pixel.LEADING + b.measure.cap) * 0.5 * l.words.size), text: std.bytes.of_str(i.text[l.words.from..l.words.to]), color: l.color, alpha: 1.0 }) } }
+    if part != .Words && !i.link.is_empty() { badge(i, corner(b, i, box, words), p, mut marks) }
+    pixel.Plate { marks: move marks, turn: if i.kind is .Arrow { 0.0 } else { i.turn }, about: board.center(box), alpha: i.alpha }
+}
+
+/// The colour of an item's words; a card has its title first and its body second.
+priv fn board.Item.shade(i: board.Item, p: Palette, nth: u64) -> u32 {
+    let d = p.dye(i.hue)
+    match i.kind {
+        .Card => if nth == 0 { p.text } else { blend(p.text, p.muted, 0.7) }
+        .Text => d.word
+        .Frame => if i.hue is .Ink { p.muted } else { d.word }
+        .Arrow => blend(p.text, d.word, 0.5)
+        _ => if i.fill is .Solid { d.on } else { p.text }
+    }
+}
+
+/// One line of an item's text, as wide as its letters. The middle of a capital is in its middle.
+struct Line { words: board.Words, box: pixel.Box, color: u32 }
+
+priv fn lines_of(i: board.Item, w: board.Words, color: u32, m: pixel.Measure) -> Vec<Line> {
+    let text: [u8] = i.text
+    let high = pixel.LEADING * w.size
+    let y = w.box.y
+    let out: Vec<Line> = []
+    for r in m.rows(w.face, w.size, w.box.w, text[w.from..w.to]) {
+        let left = match w.align { .Left => 0.0, .Center => (w.box.w - r.w) * 0.5, .Right => w.box.w - r.w }
+        if r.to > r.from { out.push(Line { words: board.Words { from: w.from + r.from, to: w.from + r.to, ..w }, box: pixel.Box { x: w.box.x + left, y, w: r.w, h: high }, color }) }
+        y += high
+    }
+    move out
+}
+
+fn round_box(b: pixel.Box, r: f32) -> pixel.RRect { pixel.RRect { x: b.x, y: b.y, w: b.w, h: b.h, r } }
+
+priv fn sheet(b: pixel.RRect, color: u32, edge: u32, mut out: Vec<pixel.Mark>) {
+    out.push(.Fill { path: pixel.rounded(b), color, alpha: 1.0 })
+    out.push(.Stroke { path: pixel.rounded(b), width: 1.0, dash: .Solid, color: edge, alpha: 1.0 })
+}
+
+priv fn card(i: board.Item, b: pixel.Box, p: Palette, mut out: Vec<pixel.Mark>) {
+    let box = round_box(b, 10.0)
+    let deep = i.link.starts_with("canvas:")
+    if deep {
+        let under = pixel.RRect { x: b.x + 8.0, y: b.y + 10.0, w: (b.w - 16.0).max(1.0), h: (b.h - 5.0).max(1.0), r: 9.0 }
+        out.push(.Shade { box: pixel.RRect { y: under.y + 5.0, ..under }, hid: under, blur: 18.0, color: p.shadow, alpha: p.shade })
+        sheet(under, blend(p.card, p.edge, 0.45), p.edge, mut out)
+    }
+    out.push(.Shade { box: pixel.RRect { y: box.y + if deep { 2.0 } else { 5.0 }, ..box }, hid: box, blur: if deep { 8.0 } else { 16.0 }, color: p.shadow, alpha: p.shade })
+    sheet(box, p.card, p.edge, mut out)
+    let r = i.kind.room()
+    out.push(dot(pixel.pt(b.x + r.side + 4.5, b.y + r.top + pixel.LEADING * i.size * 0.5), 4.5, p.dye(i.hue).line))
+}
+
+priv fn note(i: board.Item, b: pixel.Box, p: Palette, words: Vec<pixel.Box>, mut out: Vec<pixel.Mark>) {
+    let d = p.dye(i.hue)
+    let (x, y) = (b.x + b.w, b.y + b.h)
+    let (r, f) = (3.0f32, (b.w.min(b.h) * 0.22).min(17.0))
+    let paper = match i.fill { .None => p.card, .Soft | .Hatch => d.paper, .Solid => d.solid }
+    out.push(.Shade { box: pixel.RRect { x: b.x + 3.0, y: b.y + 8.0, w: b.w - 6.0, h: b.h, r: 6.0 }, hid: pixel.RRect { x: b.x, y: b.y, w: b.w, h: b.h - f, r }, blur: 14.0, color: p.shadow, alpha: p.shade * 1.25 })
+    let q = r * 0.45
+    let path: Vec<pixel.Seg> = [
+        .Move(pixel.pt(b.x + r, b.y)), .Line(pixel.pt(x - r, b.y)), .Cubic { b: pixel.pt(x - q, b.y), c: pixel.pt(x, b.y + q), p: pixel.pt(x, b.y + r) }
+        .Line(pixel.pt(x, y - f)), .Line(pixel.pt(x - f, y))
+        .Line(pixel.pt(b.x + r, y)), .Cubic { b: pixel.pt(b.x + q, y), c: pixel.pt(b.x, y - q), p: pixel.pt(b.x, y - r) }
+        .Line(pixel.pt(b.x, b.y + r)), .Cubic { b: pixel.pt(b.x, b.y + q), c: pixel.pt(b.x + q, b.y), p: pixel.pt(b.x + r, b.y) }
+        .Close
+    ]
+    let deep = if p.dark { p.text } else if i.fill is .Solid { p.shadow } else if i.hue is .Ink { 0xa98a4a } else { d.line }
+    let rim = blend(paper, deep, if i.fill is .None { 0.3 } else { 0.14 })
+    out.push(.Fill { path: path.clone(), color: paper, alpha: 1.0 })
+    if i.fill is .Hatch {
+        let h = Hand.of(i)
+        out.push(hatch(i, hatching(.Note, b, r, 8.0, f), words, blend(paper, deep, 0.2), mut h))
+    }
+    out.push(.Stroke { path: move path, width: 1.0, dash: .Solid, color: rim, alpha: 1.0 })
+    out.push(.Fill { path: [
+        .Move(pixel.pt(x, y - f)), .Cubic { b: pixel.pt(x - f * 0.3, y - f * 0.92), c: pixel.pt(x - f * 0.62, y - f * 1.02), p: pixel.pt(x - f * 0.94, y - f * 0.94) }
+        .Cubic { b: pixel.pt(x - f * 1.02, y - f * 0.62), c: pixel.pt(x - f * 0.92, y - f * 0.3), p: pixel.pt(x - f, y) }, .Close
+    ], color: blend(paper, deep, 0.26), alpha: 1.0 })
+}
+
+priv fn frame(i: board.Item, b: pixel.Box, p: Palette, mut out: Vec<pixel.Mark>) {
+    let d = p.dye(i.hue)
+    let plain = i.hue is .Ink
+    out.push(.Fill { path: pixel.rounded(round_box(b, 14.0)), color: if plain { p.card } else { d.soft }, alpha: if plain { 0.45 } else { 0.4 } })
+    out.push(.Stroke { path: pixel.rounded(round_box(b, 14.0)), width: 1.5, dash: i.dash, color: if plain { blend(p.edge, p.muted, 0.3) } else { blend(p.ground, d.line, 0.55) }, alpha: 1.0 })
+}
+
+priv fn corner(b: board.Board, i: board.Item, box: pixel.Box, words: Vec<board.Words>) -> pixel.Pt {
+    if i.kind is .Text { return pixel.pt(box.x + box.w + 12.0, box.y + 8.0) }
+    if !(i.kind is .Arrow) { return pixel.pt(box.x + box.w - 3.0, box.y + 3.0) }
+    if words.len() > 0 { return pixel.pt(words[0].box.x + words[0].box.w + 13.0, words[0].box.y + 4.0) }
+    b.wire_of(i).mid
+}
+
+priv fn badge(i: board.Item, at: pixel.Pt, p: Palette, mut out: Vec<pixel.Mark>) {
+    out.push(dot(at, 9.0, p.card))
+    out.push(.Stroke { path: circle(at, 9.0), width: 1.0, dash: .Solid, color: p.edge, alpha: 1.0 })
+    let lines: [[(f32, f32); 3]; 2] = if i.link.starts_with("canvas:") {
+        [[(-1.6, -3.6), (3.8, -3.6), (3.8, 1.6)], [(-3.8, -1.2), (1.4, -1.2), (1.4, 3.8)]]
+    } else { [[(-1.6, -2.9), (2.9, -2.9), (2.9, 1.6)], [(-2.9, 2.9), (0.0, 0.0), (2.7, -2.7)]] }
+    let path: Vec<pixel.Seg> = []
+    for l in lines { for k in 0..3u64 {
+        let q = pixel.pt(at.x + l[k].0, at.y + l[k].1)
+        path.push(if k == 0 { .Move(q) } else { .Line(q) })
+    } }
+    if i.link.starts_with("canvas:") {
+        path.push(.Line(pixel.pt(at.x - 3.8, at.y + 3.8)))
+        path.push(.Close)
+    }
+    out.push(.Stroke { path: move path, width: 1.4, dash: .Solid, color: p.muted, alpha: 1.0 })
+}
