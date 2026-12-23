@@ -258,6 +258,13 @@ answered. What it shows is `truth` with `pending` applied, plus the gesture unde
 go into `truth` and `pending` is applied again on top. The page never waits for the server to show
 a change, and every page ends up the same as the log.
 
+A page that closes before it has every answer leaves its queue as text (`Desk.unsent`), and the next one
+goes on with it (`Desk.resume`) as if the page had never closed: what is shown, what undo and redo do, and
+the undos that wait. So the text has more than the entries: the turns to undo and redo that they are part
+of, which entry each waiting undo undoes, which one the server was last asked for and may have, and what
+an entry did where that can't be worked out again. An entry that can't be done any more is told to the
+person and costs none of the others.
+
 ## Look
 
 What makes it Vampire's: cards with a coloured dot and a soft shadow; arrows that leave and enter

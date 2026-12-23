@@ -260,10 +260,20 @@ pub fn Desk.heard(mut d: Desk, e: board.Entry) { d.follow(d.sync.heard(e.clone()
 /// The entry to ask the log for the ones after, when some are missing.
 pub fn Desk.wants(d: Desk) -> Option<u64> { if d.sync.early.len() > 0 { .Some(d.sync.n) } else { .None } }
 
-/// The entries the server hasn't answered, to keep in case the page closes, and to give `resume`.
+/// What the server hasn't answered, with what it takes to undo it, to keep in case the page closes and
+/// to give `resume`. It is empty when there is nothing to keep.
 pub fn Desk.unsent(d: Desk) -> str { d.sync.unsent() }
 
-pub fn Desk.resume(mut d: Desk, text: str) fails { board.Bad } { d.follow(d.sync.resume(text)?) }
+/// Go on with what another page of the same person left `unsent`, as that page would have. Only for a
+/// desk that waits for no answer itself. What can't be done any more is told with `Ask.Refused`.
+pub fn Desk.resume(mut d: Desk, text: str) fails { board.Bad }
+    requires d.sync.pending.len() == 0
+{
+    let why_lost: Vec<str> = []
+    let ids = d.sync.resume(text, mut why_lost)?
+    d.follow(move ids)
+    for why in why_lost { d.asks.push(.Refused { why: why.clone() }) }
+}
 
 /// The ids to draw anew since the last time this was asked.
 pub fn Desk.take_changed(mut d: Desk) -> Vec<str> {

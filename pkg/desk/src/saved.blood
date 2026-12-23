@@ -1,0 +1,80 @@
+namespace desk
+
+@derive(std.Json)
+priv struct FirstLine {
+    asked: str
+    undos: Vec<Turn>
+    redos: Vec<Turn>
+    undoes: Map<str, str>
+    undoing: Map<str, Undoing>
+    entry_lines: u64
+    deed_lines: Vec<str>
+}
+
+priv fn FirstLine.undoable(w: FirstLine) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for turns in [w.undos.view_of(), w.redos.view_of()] { for t in turns { for k in t.keys { let _ = out.insert(k.clone()) } } }
+    for u in w.undoing.values_view() { for k in u.turn.keys { let _ = out.insert(k.clone()) } }
+    move out
+}
+
+priv fn Sync.from_first_waiting(s: Sync, turns: Vec<Turn>) -> Vec<Turn> {
+    let from = turns.find_index({ t => t.keys.any({ k => s.place_of(k) is .Some(_) }) }) ?? turns.len()
+    turns.slice(from, turns.len())
+}
+
+fn Sync.unsent(s: Sync) -> str {
+    if s.pending.len() == 0 { return "" }
+    let w = FirstLine { asked: s.asked.clone(), undos: s.from_first_waiting(s.undos), redos: s.from_first_waiting(s.redos), undoes: s.undoes.clone(), undoing: s.undoing.clone(), entry_lines: s.pending.len(), deed_lines: [] }
+    for k in w.undoable().items_view() { if s.deeds.contains(k) && (k == s.asked || s.place_of(k) is .None) { w.deed_lines.push(k.clone()) } }
+    let out = std.bytes.Bytes.new()
+    out.push_str(std.json.encode(w))
+    for c in s.pending {
+        let e = c.entry()
+        out.push_byte('\n')
+        if e.key != s.asked && s.undoes.contains(e.key) { board.Entry { ops: [], ..e.to_owned() }.write(mut out) } else { e.write(mut out) }
+    }
+    for k in w.deed_lines {
+        out.push_byte('\n')
+        if s.deeds.index_of_opt(k) is .Some(i) { s.deeds.values_view()[i].write(mut out) }
+    }
+    out.to_str() ?? ""
+}
+
+fn Sync.resume(mut s: Sync, text: str, mut why_lost: Vec<str>) -> Vec<str> fails { board.Bad }
+    requires s.pending.len() == 0
+{
+    if text.is_empty() { return [] }
+    let lines = text.split("\n")
+    let w = std.json.decode<FirstLine>(lines[0]) catch { std.json.Bad { at, expected, found, field } => fail board.Bad { why: std.json.Bad { at, expected, found, field }.format() } }
+    let undoable = w.undoable()
+    for i in 0..w.deed_lines.len() {
+        let line: str = lines.get(1 + w.entry_lines + i) ?? ""
+        try { s.deeds.insert(w.deed_lines[i].clone(), board.Deed.read(line)?) } catch { board.Bad { why: _ } => {} }
+    }
+    s.asked = w.asked.clone()
+    s.asked_before = s.deeds.lookup(s.asked)
+    s.undos.append_cloned(w.undos)
+    s.redos.append_cloned(w.redos)
+    s.undoes = w.undoes.clone()
+    s.undoing = w.undoing.clone()
+    let ids: Vec<str> = []
+    for i in 1..=w.entry_lines {
+        let line: str = lines.get(i) ?? ""
+        try {
+            let c = board.Entry.read(line)?.check(s.base)?
+            let keep = undoable.contains(c.entry().key)
+            s.queue(move c, keep, mut ids)
+        } catch { board.Bad { why } => why_lost.push(move why) }
+    }
+    s.strike_lost()
+    ids.append_move(s.rebase([]))
+    move ids
+}
+
+priv fn Sync.strike_lost(mut s: Sync) {
+    for turn in s.undoing.keys() { if !s.pending.any({ c => c.entry().turn == turn }) { s.call_off(turn) } }
+    let gone: Vec<str> = []
+    for turns in [s.undos.view_of(), s.redos.view_of()] { for t in turns { for k in t.keys { if !s.deeds.contains(k) { gone.push(k.clone()) } } } }
+    s.strike(gone)
+}

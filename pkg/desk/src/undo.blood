@@ -3,9 +3,11 @@ namespace desk
 
 priv const TURNS: u64 = 500
 
+@derive(std.Json)
 struct Turn { keys: Vec<str> }
 
 /// A turn that is on its way to being undone, or redone.
+@derive(std.Json)
 struct Undoing { turn: Turn, redo: bool }
 
 /// The ids `base` may be different by, and those of the items that came back.
