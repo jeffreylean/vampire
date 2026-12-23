@@ -93,3 +93,20 @@ priv fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {
     }
     move out
 }
+
+/// Put a maker's name on the new items that have none. The page does this before it shows its own
+/// ops and the server before it logs anyone's, so both have the same items.
+pub fn stamp(move ops: Vec<Op>, by: str) -> Vec<Op> {
+    let out: Vec<Op> = []
+    for o in move ops {
+        match move o {
+            .Put { item, top } => {
+                let i = move item
+                if i.by.is_empty() { i.by = by.clone() }
+                out.push(.Put { item: move i, top })
+            }
+            other => out.push(move other)
+        }
+    }
+    move out
+}

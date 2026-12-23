@@ -44,7 +44,7 @@ them, so an agent's typo never passes silently.
 | `x` `y` | all but `arrow` | top left |
 | `w` `h` | all but `arrow` `ink` | 0 means fitted to its text; a box is never smaller than its text needs |
 | `turn` | all but `arrow` | 0 |
-| `z` | all | layer, higher on top, ties by id. A `put` without it goes on top |
+| `z` | all | layer, higher on top, ties by id. A `put` without it goes on top if new, and keeps its layer if not |
 | `text` | all but `ink` `image` | `""`. A card's first line is its title. On an arrow it is the label |
 | `hue` | all | `ink` `grey` `red` `orange` `yellow` `green` `blue` `violet` |
 | `fill` | shapes, note | `none` `soft` `solid` `hatch`; a note's default is `soft` |
@@ -58,7 +58,7 @@ them, so an agent's typo never passes silently.
 | `group` | all | `""`. Nested groups are a path, outermost first: `"g1/g2"` |
 | `link` | all | `""`, a web address, or `canvas:<name>` |
 | `lock` | all | false |
-| `by` | all | who made it; set by the server |
+| `by` | all | who made it; `board.stamp` fills in the entry's `by` when it is left out |
 | `from` `to` | arrow | an end, below |
 | `route` | arrow | `curve` `straight` `elbow` |
 | `bend` | arrow | 0; how far the middle is pushed aside |
@@ -71,7 +71,8 @@ them, so an agent's typo never passes silently.
 holds a spot on its box, as a share of its width and height. `{"x": 10, "y": 20}` is loose. An end
 also remembers the point it was last at (`"x"`, `"y"` beside `"id"`), and falls back to it if its item
 is gone, so an arrow with a missing end still draws. Nothing breaks when items and arrows arrive in
-any order.
+any order. An arrow can't hold on to an arrow. Take items away with `Board.drop`, which leaves the
+arrows that held them where they were.
 
 **Frames** hold what lies wholly inside them. That is worked out from geometry when it is needed, never
 stored.
@@ -87,7 +88,7 @@ stored.
 
 `put` makes or wholly replaces. `set` changes only the fields it names; `null` puts one back to its
 default. `set` and `del` of an item that isn't there do nothing. Every op can be applied twice with
-the same result.
+the same result. A `put` with a field its kind doesn't have is refused; a `set` ignores one.
 
 A `Patch` in `board` is an `Item` and a set of fields. One codec and one table of fields serve reading,
 writing, `set`, defaults and undo; there is no second list of fields anywhere.
@@ -109,7 +110,11 @@ One gesture is one entry. A drag sends its result when it ends, not every step.
 
 **Undo** is an entry too: the inverse of the ops being undone, worked out from the board they were
 applied to. An inverse `set` gives a field back only if it still holds the value being undone, so
-undoing never takes back what someone else did since.
+undoing never takes back what someone else did since. To undo a turn, take its entries latest first,
+and apply each inverse before working out the next.
+
+Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
+too, so a page and the server never differ by a rounding.
 
 ## The API
 
@@ -130,6 +135,7 @@ The server listens on loopback only, port 1897. It refuses a request whose `Host
 | `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP |
 | `GET /api/canvases/:name/assets/:src` | the file |
 | `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture |
+| `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures |
 
 A page opens `live` first, then reads the canvas, then applies events with a higher `n`. When an event's
 `n` isn't the next one, it asks for `log?after=`.
