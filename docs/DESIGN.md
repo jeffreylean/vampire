@@ -170,6 +170,7 @@ histories, and they ask for different things:
 
 The server listens on loopback only, port 1897. It refuses a request whose `Host` isn't
 `localhost`, `127.0.0.1` or `[::1]` with its port, or whose `Origin`, when there is one, isn't its own.
+What a browser marks as asked by another site (`Sec-Fetch-Site`) is refused too, but for a link to `/`.
 
 | Request | Answer |
 |---|---|

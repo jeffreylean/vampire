@@ -193,12 +193,13 @@ const parts = {
     const at = `/api/canvases/${name}`
     const own = `localhost:${s.port}`
     for (const path of ["/", "/api/canvases", at, `${at}/log`, `${at}/live`, `${at}/assets/x`, "/nothing"])
-      for (const headers of [{ Host: "evil.com" }, { Host: `evil.com:${s.port}` }, { Host: "localhost" }, { Host: `localhost:${s.port ^ 1}` }, { Origin: "http://evil.com" }, { Origin: "null" }, { Host: own, Origin: `https://${own}` }, { Host: own, Origin: `http://${own}.evil.com` }]) {
+      for (const headers of [{ Host: "evil.com" }, { Host: `evil.com:${s.port}` }, { Host: "localhost" }, { Host: `localhost:${s.port ^ 1}` }, { Origin: "http://evil.com" }, { Origin: "null" }, { Host: own, Origin: `https://${own}` }, { Host: own, Origin: `http://${own}.evil.com` }, { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "image" }, { "Sec-Fetch-Site": "same-site" }]) {
         const a = await ask(s, "GET", path, undefined, headers)
         assert.equal(a.status, 403, `${path} ${JSON.stringify(headers)}`)
         assert(a.json.error)
       }
-    for (const path of ["/api/canvases", `${at}/ops`, `${at}/trash`, `${at}/copy`, `${at}/assets`]) assert.equal((await ask(s, "POST", path, { ops: [] }, { Origin: "http://evil.com" })).status, 403)
+    for (const path of ["/api/canvases", `${at}/ops`, `${at}/trash`, `${at}/copy`, `${at}/assets`]) for (const headers of [{ Origin: "http://evil.com" }, { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "document" }]) assert.equal((await ask(s, "POST", path, { ops: [] }, headers)).status, 403)
+    for (const headers of [{ "Sec-Fetch-Site": "same-origin" }, { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "document" }]) assert.equal((await ask(s, "GET", "/", undefined, headers)).status, 200)
     for (const host of [own, `127.0.0.1:${s.port}`, `[::1]:${s.port}`]) assert.equal((await ask(s, "GET", "/", undefined, { Host: host, Origin: `http://${host}` })).status, 200)
 
     for (const path of ["/../outside.txt", "/sub/../../outside.txt", "/%2e%2e/outside.txt", "/..%2foutside.txt", "/..\\outside.txt", "//outside.txt", "/.secret", "/sub/", "/sub", "/sub//a.wasm", `/${join(root, "outside.txt")}`, `${at}/assets/../log.jsonl`, `${at}/assets/..%2flog.jsonl`, `${at}/assets/log.jsonl`, "/api/canvases/..", "/api/canvases/%2e%2e/log", `/api/canvases/..%2fcanvases%2f${name}`, `/api/canvases/${name.toUpperCase()}`, "/index.html\0.png"]) {

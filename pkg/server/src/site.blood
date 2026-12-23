@@ -83,11 +83,15 @@ layer Site(room: std.sync.Shared<std.sync.Mutex<Room>>, port: u16, web: str): ht
 }
 
 /// Only this machine's own page and programs: a page from elsewhere can reach a loopback address
-/// too, by a name of its own that points at it, but not without these two headers saying so.
+/// too, by a name of its own that points at it, or by a picture or a form, but not without one of
+/// these headers saying so. A link from elsewhere may lead to the page.
 priv fn admit(req: http.Request, port: u16) fails { Refusal } {
     let host = req.header("Host") ?? ""
     if host != "localhost:$port" && host != "127.0.0.1:$port" && host != "[::1]:$port" { fail Refusal { status: 403, why: "this server answers to localhost:$port only" } }
     if req.header("Origin") is .Some(from) && from != "http://$host" { fail Refusal { status: 403, why: "a page from $from can't use this server" } }
+    let from = req.header("Sec-Fetch-Site") ?? "none"
+    let is_link = req.path().eq(b"/") && (req.header("Sec-Fetch-Dest") ?? "") == "document"
+    if from != "same-origin" && from != "none" && !is_link { fail Refusal { status: 403, why: "a page from elsewhere can't use this server" } }
 }
 
 priv fn refused(status: u16, why: str) -> http.Response {
