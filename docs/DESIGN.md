@@ -16,9 +16,27 @@ the contract between its packages. Change it in the same commit as the code that
 | `pkg/server` | The `vampire` program: keeps canvases on disk, serves the page and its API | `look`, `http` |
 | `web/` | The page's HTML, fonts and the little JavaScript that forwards events | |
 
-`pixel`, `board`, `look`, `scene` and `desk` are pure: no clock, disk or network. Time and random
-seeds come in as arguments. The page and the server run the same `board` and `look`, so an agent
-that asks for a picture sees what the person sees.
+The page and the server run the same `board` and `look`, so an agent that asks for a picture sees
+what the person sees.
+
+## Effects
+
+Anything outside the program is a service named in `needs`. Nothing passes a time, a seed or a
+callback along by hand.
+
+| Outside | Service | In the browser | In `vampire` | In tests |
+|---|---|---|---|---|
+| time | `std.sys.Clock` | a layer in `pkg/page` over `performance.now` and `Date.now` | `Clock.Live` | `Clock.Test`, moved by hand |
+| chance | `std.sys.Random` | a layer in `pkg/page` over `crypto.getRandomValues` | `Random.Live` | `Random.Fixed` |
+| disk | `std.sys.Fs` | none | `Fs.Live` | a temporary folder, or `MemFs` |
+| the browser: requests, clipboard, links, storage | `page.Browser` | `Browser.Live`, over an `extern service` | none | `Browser.Memory`, which keeps what it was asked |
+
+- `pixel`, `board`, `look` and `scene` need nothing: values in, values out. `desk` and `bars` need
+  time, and `desk` needs chance for its ids.
+- Name the narrowest service a function uses, not `Host`. Only an entry (`main`, an export, a test)
+  has a `provide`.
+- What can go wrong is in `fails`, as a type that says what happened. What a caller must make sure of
+  is a `requires`, checked when the function is entered.
 
 ## The plane
 
