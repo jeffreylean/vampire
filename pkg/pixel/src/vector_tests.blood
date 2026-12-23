@@ -31,7 +31,7 @@ test "an SVG holds what was drawn, its links, and no scripts" {
     assert !s.contains("javascript")
 }
 
-priv fn streams(d: [u8]) -> str fails { std.NotFound, std.compress.deflate.Error } {
+priv fn streams(d: [u8]) -> str fails { std.compress.deflate.Error } {
     let out = ""
     let at: u64 = 0
     loop {

@@ -292,23 +292,23 @@ fn Trail.lay(mut t: Trail, path: [Seg], at: Place, slack: f32) {
     t.ends.clear()
     let begun: u64 = 0
     let offset = at.to
-    let at = Place { to: pt(0.0, 0.0), ..at }
-    let start = at.to
+    let local = Place { to: pt(0.0, 0.0), ..at }
+    let start = local.to
     let here = start
     for seg in path {
         match seg {
             .Move(p) => {
                 t.end(mut begun)
-                start = at.at(p)
+                start = local.at(p)
                 here = start
             }
             .Line(p) => {
-                let q = at.at(p)
+                let q = local.at(p)
                 t.go(begun, here, q, slack)
                 here = q
             }
             .Cubic { b, c, p } => {
-                let (b, c, q) = (at.at(b), at.at(c), at.at(p))
+                let (b, c, q) = (local.at(b), local.at(c), local.at(p))
                 let bend = (here.x - b.x * 2.0 + c.x).abs().max((b.x - c.x * 2.0 + q.x).abs()) + (here.y - b.y * 2.0 + c.y).abs().max((b.y - c.y * 2.0 + q.y).abs())
                 let n = least((std.f32.sqrt(bend * 7.5)).to_u64() + 1, 500)
                 let from = here

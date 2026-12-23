@@ -72,6 +72,7 @@ priv fn put_box(mut b: std.bytes.Bytes, box: Box) {
     put_attr(mut b, "height", box.h)
 }
 
+@derive(Copy)
 priv enum Ink { Fill, Stroke }
 
 priv fn put_ink(mut b: std.bytes.Bytes, ink: Ink, color: u32, alpha: f32) {

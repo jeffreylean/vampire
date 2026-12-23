@@ -90,7 +90,7 @@ fn Surface.art(mut s: Surface, a: Art, box: Box, at: Place, alpha: f32, tint: Op
     let shrunk = (1u64 << l).to_f32()
     let (scale_x, scale_y) = (a.w.to_f32() / shrunk / w, a.h.to_f32() / shrunk / h)
     let upright = sin == 0.0
-    let look = Look { half, scale_x, scale_y, cos, sin, origin, w, h, full: alpha.min(1.0) * 256.0, tint }
+    let look = Look { scale_x, scale_y, cos, sin, origin, w, h, full: alpha.min(1.0) * 256.0, tint }
     for y in y0..y1 {
         let (f, t) = chord(y.to_f32() + 0.5, mid, w * 0.5 + 0.5, h * 0.5 + 0.5, cos, sin)
         let (x0, x1) = cells(f, t, s.clip.x0, s.clip.x1)
@@ -100,22 +100,22 @@ fn Surface.art(mut s: Surface, a: Art, box: Box, at: Place, alpha: f32, tint: Op
         if upright {
             let (from, to) = cells((x0.to_f32() - origin.x) * scale_x - 1.0, (x1.to_f32() - origin.x) * scale_x + 2.0, 0, half.w)
             half.across(a.px.view_of(), (y.to_f32() + 0.5 - origin.y) * scale_y, from, to, mut s.across)
-            let row = Look { half: Half { at: 0, w: half.w, h: 1 }, ..look }
+            let row = Half { at: 0, w: half.w, h: 1 }
             while x < x1 {
-                row.lay4(s.across.view_of(), mut line, x, y)
+                look.lay4(row, s.across.view_of(), mut line, x, y)
                 x += 4
             }
             continue
         }
         while x < x1 {
-            look.lay4(a.px.view_of(), mut line, x, y)
+            look.lay4(half, a.px.view_of(), mut line, x, y)
             x += 4
         }
     }
 }
 
 @derive(Copy)
-struct Look { half: Half, scale_x: f32, scale_y: f32, cos: f32, sin: f32, origin: Pt, w: f32, h: f32, full: f32, tint: Option<u32> }
+struct Look { scale_x: f32, scale_y: f32, cos: f32, sin: f32, origin: Pt, w: f32, h: f32, full: f32, tint: Option<u32> }
 
 /// The pixels `from..to` of a row at height `y`, which may fall between two, put at the same places
 /// in `out`.
@@ -143,22 +143,22 @@ priv fn Half.across(l: Half, px: [u32], y: f32, from: u64, to: u64, mut out: Vec
 
 @inline(always)
 @overflow(wrap)
-priv fn Look.lay4(l: Look, px: [u32], mut line: [u32], x: u64, y: u64) {
+priv fn Look.lay4(l: Look, half: Half, px: [u32], mut line: [u32], x: u64, y: u64) {
     let dx = std.simd.f32x4.splat(x.to_f32() + 0.5 - l.origin.x) + std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
     let dy = y.to_f32() + 0.5 - l.origin.y
     let u = dx * std.simd.f32x4.splat(l.cos) + std.simd.f32x4.splat(dy * l.sin)
     let v = std.simd.f32x4.splat(dy * l.cos) - dx * std.simd.f32x4.splat(l.sin)
     let near = std.simd.f32x4.min(std.simd.f32x4.min(u, std.simd.f32x4.splat(l.w) - u), std.simd.f32x4.min(v, std.simd.f32x4.splat(l.h) - v))
     let k = whole4(std.simd.f32x4.clamp(near + std.simd.f32x4.splat(0.5), 0.0, 1.0) * std.simd.f32x4.splat(l.full))
-    let (ix, fx) = samples(u * std.simd.f32x4.splat(l.scale_x), l.half.w)
-    let (iy, fy) = samples(v * std.simd.f32x4.splat(l.scale_y), l.half.h)
-    let from = std.simd.u32x4.to_array(iy * std.simd.u32x4.splat(l.half.w.to_u32()) + ix)
-    let right = least(l.half.w - 1, 1)
-    let of = px[l.half.at..l.half.at + l.half.w * l.half.h]
+    let (ix, fx) = samples(u * std.simd.f32x4.splat(l.scale_x), half.w)
+    let (iy, fy) = samples(v * std.simd.f32x4.splat(l.scale_y), half.h)
+    let from = std.simd.u32x4.to_array(iy * std.simd.u32x4.splat(half.w.to_u32()) + ix)
+    let right = least(half.w - 1, 1)
+    let of = px[half.at..half.at + half.w * half.h]
     let (i0, i1, i2, i3) = (from[0].to_u64(), from[1].to_u64(), from[2].to_u64(), from[3].to_u64())
     let got = between4(four(of, i0, i1, i2, i3, 0), four(of, i0, i1, i2, i3, right), fx)
-    if l.half.h > 1 {
-        let down = l.half.w
+    if half.h > 1 {
+        let down = half.w
         got = between4(got, between4(four(of, i0, i1, i2, i3, down), four(of, i0, i1, i2, i3, down + right), fx), fy)
     }
     let odd = std.simd.u32x4.splat(0xff00ff)
@@ -199,6 +199,7 @@ priv fn samples(v: simd<f32, 4>, n: u64) -> (simd<u32, 4>, simd<u32, 4>) {
 }
 
 @inline(always)
+@overflow(wrap)
 priv fn four(px: [u32], a: u64, b: u64, c: u64, d: u64, by: u64) -> simd<u32, 4> {
     std.simd.u32x4.from_array([px[a + by], px[b + by], px[c + by], px[d + by]])
 }

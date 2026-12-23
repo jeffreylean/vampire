@@ -74,6 +74,7 @@ pub fn Measure.longest(m: Measure, face: u64, size: f32, text: [u8]) -> f32 {
     best * size
 }
 
+@derive(Copy)
 priv struct Break { stop: u64, next: u64, width: f32 }
 
 /// Break only at newlines when `width` is 0. Otherwise only a letter on its own may exceed `width`, and
