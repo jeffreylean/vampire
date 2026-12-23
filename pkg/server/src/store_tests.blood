@@ -193,8 +193,12 @@ test "the list says what is in each canvas, the last changed first, without read
         assert s.list()?[1].title == "2"
         let _ = s.add("two", put("a", "1"), 40)?
         assert s.list()?[0] == Row { name: "two", title: "Two", changed: 40, items: 1 }
-        std.sys.Fs.write("${s.folder("one")?}/about.json", b"{")?
-        assert s.list()?[1] == want[0]
+        let one = s.folder("one")?
+        std.sys.Fs.write("$one/about.json", b"{")?
+        chmod("500", one)?
+        let listed = s.list()?
+        chmod("700", one)?
+        assert listed[1] == want[0] && s.list()?[1] == want[0]
     }
 }
 

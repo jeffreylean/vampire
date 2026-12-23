@@ -112,7 +112,7 @@ priv fn Store.row(s: Store, name: str) -> Row needs { std.sys.Fs, std.sys.Stdio 
     let l = Log.open(dir, s.measure)?
     let row = Row { name: name.clone(), title: l.board.title.clone(), changed: l.t, items: l.board.len() }
     let now = std.sys.Fs.stat(log_path(dir))?
-    std.sys.Fs.write_atomic(path, std.json.encode(About { size: now.len, written: now.modified.ns, title: row.title.clone(), changed: row.changed, items: row.items }))?
+    std.sys.Fs.write_atomic(path, std.json.encode(About { size: now.len, written: now.modified.ns, title: row.title.clone(), changed: row.changed, items: row.items })) catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("$path: $kind") }
     move row
 }
 
