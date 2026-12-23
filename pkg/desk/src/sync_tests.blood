@@ -1,0 +1,262 @@
+namespace desk
+
+fn other(n: u64, ops: str) -> board.Entry fails { board.Bad } { board.Entry.read("{\"n\":$n,\"t\":$n,\"by\":\"you\",\"turn\":\"y$n\",\"key\":\"y$n\",\"ops\":[$ops]}")? }
+
+fn Hands.serve(mut h: Hands) -> board.Entry {
+    let e = h.d.next(h.t) ?? board.Entry { n: 0, t: 0, by: "", turn: "", key: "nothing", ops: [] }
+    e.n = h.d.sync.n + 1
+    h.d.taken(e.key, e.n, 1)
+    e
+}
+
+test "requests go out one at a time, and again after a while when no answer comes" {
+    let h = sit(PAIR, 1.0)?
+    h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+    h.drag(60.0, 30.0, 70.0, 30.0, NONE)
+    let one = h.d.next(h.t)
+    assert one is .Some(e) && e.by == "me" && e.key == h.d.sync.pending[0].key && h.d.next(h.t) is .None
+    h.d.failed(h.t)
+    assert h.d.next(h.t) is .None && h.d.next(h.t + 501.0) == one
+    h.d.failed(h.t + 501.0)
+    assert h.d.next(h.t + 1002.0) is .None && h.d.next(h.t + 1502.0) == one
+    let key = h.d.sync.pending[0].key.clone()
+    h.d.taken(key, 1, 5)
+    assert h.sent() == 1 && h.d.next(h.t) is .Some(e) && e.key == h.d.sync.pending[0].key
+    key = h.d.sync.pending[0].key.clone()
+    h.d.taken(key, 2, 6)
+    assert h.sent() == 0 && h.d.sync.truth == h.d.shown && h.d.next(h.t) is .None && h.box("a").x == 20.0
+}
+
+test "the same news twice or out of order changes nothing" {
+    let h = sit(PAIR, 1.0)?
+    let (one, two, three) = (other(1, r#"{"op":"set","id":"a","to":{"x":10}}"#)?, other(2, r#"{"op":"set","id":"a","to":{"x":20}}"#)?, other(3, r#"{"op":"set","id":"b","to":{"y":30}}"#)?)
+    h.d.heard(three)
+    h.d.heard(two)
+    assert h.d.wants() == Option.Some(0) && h.box("a").x == 0.0
+    h.d.heard(one)
+    h.d.heard(one)
+    h.d.heard(three)
+    assert h.d.wants() is .None && h.d.sync.n == 3 && h.box("a").x == 20.0 && h.box("b").y == 30.0
+    let ids = h.d.take_changed()
+    ids.sort()
+    assert ids == ["a", "b"] && h.d.take_changed().len() == 0
+}
+
+test "what is refused is taken back, and can't be undone or redone" {
+    let h = sit(PAIR, 1.0)?
+    h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+    h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+    let e = h.d.next(h.t) ?? other(0, "")?
+    h.d.refused(e.key, "no such field")
+    assert h.box("a").x == 0.0 && h.box("b").x == 310.0 && h.d.take_asks() == [Ask.Refused { why: "no such field" }]
+    let _ = h.serve()
+    h.undo()
+    assert h.box("b").x == 300.0
+    h.undo()
+    assert h.sent() == 1 && h.box("a").x == 0.0
+}
+
+test "a page that closes before the answer loses nothing, whether the server had it or not" {
+    let h = sit(PAIR, 1.0)?
+    h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+    let _ = h.key("2", NONE)
+    h.drag(500.0, 500.0, 600.0, 600.0, NONE)
+    let kept = h.d.unsent()
+    let shown = h.d.shown.clone()
+    let truth = h.d.sync.truth.clone()
+    let _ = truth.apply(h.d.sync.pending[0].ops)
+    let next = Desk.new(move truth, 1, "me", 8)
+    next.resume(kept)?
+    assert next.shown == shown && next.sync.pending.len() == 2
+    let e = next.next(1.0) ?? other(0, "")?
+    next.taken(e.key, 1, 1)
+    assert next.sync.n == 1 && next.sync.pending.len() == 1 && next.shown == shown
+    let f = next.next(1.0) ?? other(0, "")?
+    next.taken(f.key, 2, 2)
+    assert next.shown == shown && next.sync.truth == shown
+}
+
+test "undo goes back over many steps, and redo comes forward" {
+    let h = sit(PAIR, 1.0)?
+    let was: Vec<board.Board> = [h.d.shown.clone()]
+    h.drag(50.0, 30.0, 60.0, 90.0, NONE)
+    was.push(h.d.shown.clone())
+    let _ = h.key("d", CMD)
+    was.push(h.d.shown.clone())
+    let _ = h.key("Delete", NONE)
+    was.push(h.d.shown.clone())
+    let _ = h.key("2", NONE)
+    h.drag(500.0, 500.0, 600.0, 600.0, NONE)
+    was.push(h.d.shown.clone())
+    for _ in 0..3u64 {
+        for i in 1..=4u64 {
+            if i == 2 { let _ = h.serve() }
+            assert h.key("z", CMD)
+            assert h.d.shown == was[4 - i] && h.calm()
+        }
+        assert !h.d.can(.Undo) && h.d.can(.Redo)
+        for i in 1..=4u64 {
+            assert h.key("Z", Mods { shift: true, alt: false, cmd: true })
+            assert h.d.shown == was[i]
+        }
+        assert !h.d.can(.Redo)
+    }
+    let _ = h.key("z", CMD)
+    h.drag(350.0, 30.0, 380.0, 30.0, NONE)
+    assert !h.d.can(.Redo)
+}
+
+test "an undo leaves what others changed since, and gives back what they had made of it before" {
+    let h = sit(PAIR, 1.0)?
+    h.drag(50.0, 30.0, 60.0, 40.0, NONE)
+    h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":77,"hue":"red"}}"#)?)
+    assert h.box("a").x == 10.0
+    let _ = h.serve()
+    h.d.heard(other(3, r#"{"op":"set","id":"a","to":{"y":55}}"#)?)
+    h.undo()
+    assert h.box("a").x == 77.0 && h.box("a").y == 55.0 && h.item("a").hue is .Red
+    let g = sit(PAIR, 1.0)?
+    g.drag(350.0, 30.0, 360.0, 30.0, NONE)
+    g.drag(50.0, 30.0, 60.0, 30.0, NONE)
+    let _ = g.serve()
+    let _ = g.serve()
+    g.d.heard(other(3, r#"{"op":"set","id":"a","to":{"x":77}}"#)?)
+    g.undo()
+    assert g.box("a").x == 77.0 && g.box("b").x == 300.0
+}
+
+test "an undo that hasn't been sent goes by the news that comes before it is" {
+    for sent in [false, true] {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        let e: Option<board.Entry> = if sent { h.d.next(h.t) } else { Option.None }
+        h.undo()
+        assert h.sent() == 2
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":77}}"#)?)
+        assert h.box("a").x == 77.0
+        let _ = h.key("y", CMD)
+        assert h.box("a").x == 10.0 && h.sent() == 3
+        h.undo()
+        if e is .Some(e) { h.d.refused(e.key, "no") }
+        while h.sent() > 0 { let _ = h.serve() }
+        assert h.box("a").x == 77.0 && h.d.shown == h.d.sync.truth
+    }
+}
+
+test "an undo that waits comes to nothing while the item is gone, and to something when it is back" {
+    let h = sit(PAIR, 1.0)?
+    h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+    h.undo()
+    h.d.heard(other(1, r#"{"op":"del","id":"a"}"#)?)
+    h.d.heard(other(2, r#"{"op":"put","item":{"id":"a","x":5,"y":0,"w":100,"h":60}}"#)?)
+    assert h.box("a").x == 5.0
+    let _ = h.serve()
+    let _ = h.serve()
+    assert h.box("a").x == 5.0 && h.d.sync.n == 4 && h.d.shown == h.d.sync.truth
+}
+
+test "somebody deletes what is being dragged, and moves the rest" {
+    for k in ZOOMS {
+        let h = sit(PAIR, k)?
+        let _ = h.key("a", CMD)
+        h.press(50.0, 30.0, NONE)
+        h.go(150.0, 30.0, NONE)
+        h.d.heard(other(1, r#"{"op":"del","id":"a"},{"op":"set","id":"b","to":{"y":500}}"#)?)
+        assert h.d.shown.find("a") is .None && h.d.shown.box_of("b") is .Some(b) && is_box(b, 400.0, 500.0, 100.0, 60.0)
+        h.go(170.0, 30.0, NONE)
+        h.lift(NONE)
+        assert h.box("b").x == 420.0 && h.picked() == "b" && h.sent() == 1 && h.calm()
+        h.undo()
+        assert h.d.sync.base.len() == 1 && h.box("b").x == 300.0 && h.box("b").y == 500.0
+        h.press(350.0, 530.0, NONE)
+        h.go(380.0, 530.0, NONE)
+        h.d.heard(other(2, r#"{"op":"del","id":"b"}"#)?)
+        h.go(400.0, 530.0, NONE)
+        h.lift(NONE)
+        assert h.d.shown.len() == 0 && h.calm() && h.picked() == ""
+    }
+}
+
+test "somebody deletes what is being typed into: the words bring it back, and with none it stays gone" {
+    for typed in [true, false] {
+        let h = sit(PAIR, 1.0)?
+        h.double(50.0, 30.0)
+        if typed { h.words("Keep me") }
+        h.d.heard(other(1, r#"{"op":"del","id":"a"}"#)?)
+        if typed { h.words("Keep me!") }
+        assert h.d.editing() is .Some(_) == typed
+        let _ = h.key("Escape", NONE)
+        assert h.d.sync.base.find("a") is .Some(_) == typed && h.sent() == (if typed { 1 } else { 0 }) && h.d.doing is .Nothing
+        if typed {
+            assert h.item("a").text == "Keep me!" && h.item("a").fill is .Solid
+            h.undo()
+            assert h.d.sync.base.find("a") is .None
+        }
+    }
+}
+
+test "somebody changes an item while it is typed into" {
+    let h = sit(PAIR, 1.0)?
+    h.double(50.0, 30.0)
+    h.words("Mine")
+    h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":40,"hue":"blue"}}"#)?)
+    assert h.d.shown.copy_of("a") is .Some(i) && i.text == "Mine" && i.x == 40.0
+    let _ = h.key("Escape", NONE)
+    assert h.item("a").x == 40.0 && h.item("a").hue is .Blue && h.item("a").text == "Mine"
+    h.undo()
+    assert h.item("a").x == 40.0 && h.item("a").text == ""
+}
+
+test "somebody deletes what an arrow's end is being dragged onto" {
+    for k in ZOOMS {
+        let h = sit(joined("$TIED,{\"id\":\"c\",\"x\":100,\"y\":300,\"w\":100,\"h\":60,\"fill\":\"solid\"}"), k)?
+        h.click(200.0, 30.0, NONE)
+        h.press(300.0, 30.0, NONE)
+        h.go(150.0, 330.0, NONE)
+        assert h.d.overlay().aim == Option.Some("c")
+        h.d.heard(other(1, r#"{"op":"del","id":"c"}"#)?)
+        assert h.d.overlay().aim is .None && h.d.shown.copy_of("w") is .Some(i) && i.line.to == board.End { last: .Some(pixel.pt(150.0, 330.0)) }
+        h.lift(NONE)
+        assert h.item("w").line.to.id == ""
+        h.undo()
+        assert h.item("w").line.to == board.End { id: "b" }
+        h.drag(300.0, 30.0, 50.0, 30.0, NONE)
+    }
+}
+
+test "somebody deletes what an arrow is pulled from" {
+    let h = sit(PAIR, 1.0)?
+    h.point(50.0, 30.0)
+    h.press(116.0, 30.0, NONE)
+    h.go(350.0, 30.0, NONE)
+    h.d.heard(other(1, r#"{"op":"del","id":"a"}"#)?)
+    h.lift(NONE)
+    assert h.one().kind is .Arrow && h.one().line.to.id == "b" && h.box(h.one().id).w > 50.0
+}
+
+test "more than the server takes at once goes in parts, and is undone as one" {
+    let b = board.Board.new(pixel.Measure.even())
+    let many: Vec<board.Op> = []
+    for i in 0..6000u64 {
+        let it = board.Item.new("i$i", .Rect)
+        it.x = i.to_f32() * 10.0
+        many.push(.Put { item: move it, top: false })
+    }
+    let _ = b.apply(many)
+    let d = Desk.new(b.clone(), 0, "me", 1)
+    d.act(.SelectAll)
+    d.act(.Delete)
+    assert d.shown.len() == 0 && d.sync.pending.len() == 2 && d.sync.pending[0].turn == d.sync.pending[1].turn && d.sync.pending[0].ops.len() == 5000
+    d.act(.Undo)
+    assert d.shown == b && d.sync.pending.len() == 4
+}
+
+test "the title is undone too" {
+    let h = sit("", 1.0)?
+    h.d.rename("Plans")
+    assert h.d.shown.title == "Plans" && h.sent() == 1
+    h.d.rename("Plans")
+    assert h.sent() == 1
+    h.undo()
+    assert h.d.shown.title == ""
+}
