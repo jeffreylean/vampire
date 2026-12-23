@@ -193,10 +193,8 @@ fn Store.keep(s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs } fa
     }
     let src = "${std.enc.hex_str(std.hash.blake3(bytes))[..HASH_LEN]}.$ends"
     let path = "$dir/assets/$src"
-    if !std.sys.Fs.exists(path)? {
-        std.sys.Fs.make_dir_all("$dir/assets")?
-        std.sys.Fs.write_durable(path, bytes, .Stable)?
-    }
+    std.sys.Fs.make_dir_all("$dir/assets")?
+    std.sys.Fs.write_durable(path, bytes, .Stable)?
     if way_up(bytes) >= 5 { Asset { src: move src, w: h.h, h: h.w } } else { Asset { src: move src, w: h.w, h: h.h } }
 }
 

@@ -240,6 +240,23 @@ test "only pictures are kept, and only names it gave get to the disk" {
     }
 }
 
+test "a picture sent again is whole, whatever has become of its file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vampire")?
+        defer tmp.close()?
+        let s = Store.new(tmp.path())?
+        let _ = s.make("c", 1)?
+        let png = image.png_encode(image.Image { w: 2, h: 1, pixels: Vec.filled(8, 200) })?
+        let pic = s.keep("c", png)?
+        let path = "${s.folder("c")?}/assets/${pic.src}"
+        for left in [png[..20].to_vec(), Vec.filled(png.len(), 0)] {
+            std.sys.Fs.write(path, left)?
+            assert s.keep("c", png)? == pic
+            assert s.asset("c", pic.src)?.0 == png
+        }
+    }
+}
+
 test "a title makes a name that is safe and free" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
