@@ -1,0 +1,92 @@
+/// How wide text is and where its lines break, without the fonts: plain numbers copied out of them,
+/// so the board, the page and the server all agree on how big a thing is.
+namespace pixel
+
+/// Advances in ems for each code point below `REACH`: `light` for face 0, `heavy` for face 1.
+pub struct Measure { light: Vec<f32>, heavy: Vec<f32>, ascent: f32, descent: f32, cap: f32 }
+
+/// One line of a text: its bytes, without the space or newline it broke at, and its width.
+@derive(Copy, Eq, Show)
+pub struct Row { from: u64, to: u64, w: f32 }
+
+pub const REACH: u32 = 768
+
+/// A line's height, in ems.
+pub const LEADING: f32 = 1.4
+
+/// Every glyph 0.6 ems wide: for tests, and until the fonts have loaded.
+pub fn Measure.even() -> Measure {
+    Measure { light: Vec.filled(REACH.to_u64(), 0.6), heavy: Vec.filled(REACH.to_u64(), 0.6), ascent: 0.95, descent: 0.25, cap: 0.7 }
+}
+
+pub fn Type.measure(t: Type) -> Measure {
+    if t.fonts.len() == 0 { return Measure.even() }
+    let f = t.fonts[0]
+    let h = t.fonts[t.fonts.len() - 1]
+    let m = Measure { light: [], heavy: [], ascent: f.ascent / f.em, descent: f.descent / f.em, cap: f.cap / f.em }
+    for c in 0..REACH {
+        m.light.push(f.advance(f.glyph(c)))
+        m.heavy.push(h.advance(h.glyph(c)))
+    }
+    move m
+}
+
+/// One code point's advance in ems. Those past the table are drawn by the browser or not at all;
+/// the wide scripts and emoji take a full em, so a text is as wide with their glyphs as without.
+@inline
+pub fn Measure.advance(m: Measure, face: u64, c: u32) -> f32 {
+    if c < REACH { return if face == 0 { m.light[c.to_u64()] } else { m.heavy[c.to_u64()] } }
+    if c >= 0x1100 && c < 0x1160 || c >= 0x2e80 && c < 0xd7a4 || c >= 0xf900 && c < 0xfb00 || c >= 0xff00 && c < 0xff61 || c >= 0x1f000 { 1.0 } else { 0.6 }
+}
+
+pub fn Measure.width(m: Measure, face: u64, size: f32, text: [u8]) -> f32 {
+    let w: f32 = 0.0
+    let i: u64 = 0
+    while i < text.len() { w += m.advance(face, scalar(text, mut i)) }
+    w * size
+}
+
+/// Break a text into lines no wider than `width`, or only at its newlines when `width` is 0. Words
+/// stay whole while they fit on a line by themselves. There is always at least one row, and a text
+/// that ends in a newline has an empty one after it, for the caret.
+pub fn Measure.rows(m: Measure, face: u64, size: f32, width: f32, text: [u8]) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let from: u64 = 0
+    let (stop, next): (u64, u64) = (0, 0)
+    let (w, at_stop): (f32, f32) = (0.0, 0.0)
+    let i: u64 = 0
+    while i < text.len() {
+        let here = i
+        let c = scalar(text, mut i)
+        if c == 10 {
+            out.push(Row { from, to: here, w })
+            from = i
+            next = i
+            w = 0.0
+            continue
+        }
+        let step = m.advance(face, c) * size
+        if c == 32 {
+            stop = here
+            at_stop = w
+            next = i
+            w += step
+            continue
+        }
+        if width > 0.0 && w + step > width && here > from {
+            if next > from {
+                out.push(Row { from, to: stop, w: at_stop })
+                from = next
+                w = m.width(face, size, text[from..here])
+            } else {
+                out.push(Row { from, to: here, w })
+                from = here
+                w = 0.0
+            }
+            next = from
+        }
+        w += step
+    }
+    out.push(Row { from, to: text.len(), w })
+    move out
+}

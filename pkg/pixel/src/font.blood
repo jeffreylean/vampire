@@ -1,7 +1,7 @@
 /// TrueType text: reads a font file, turns glyph outlines into coverage with the rasterizer's own
-/// polygon code, and caches them. The same metrics lay out `ui`'s boxes, so what `ui` measures is
-/// what gets drawn.
-namespace vampire
+/// polygon code, and caches them. `Measure` holds the same advances, so what is measured is what
+/// gets drawn.
+namespace pixel
 
 /// Outlines and metrics, in font units until scaled.
 pub struct Font {
@@ -240,7 +240,6 @@ priv fn coords(d: [u8], mut i: u64, flags: Vec<u8>, n: u64, short: u8, same: u8)
     move out
 }
 
-/// A glyph built from others, such as an accented letter.
 priv fn Font.compound(f: Font, from: u64, p: Pen, mut acc: Vec<f32>, depth: u64) {
     let d = f.data.view_of()
     let i = from
@@ -279,12 +278,6 @@ priv fn Font.compound(f: Font, from: u64, p: Pen, mut acc: Vec<f32>, depth: u64)
 }
 
 pub fn Type.new() -> Type { Type { fonts: [], atlas: [], cache: Map.new(), acc: [] } }
-
-/// `ui`'s faces onto the two weights loaded: medium and heavier are the second.
-@inline
-pub fn Type.pick(t: Type, face: u8) -> u64 {
-    if t.fonts.len() > 1 && face >= ui.FACE_MEDIUM && face <= ui.FACE_BOLD { 1 } else { 0 }
-}
 
 /// The width of a line of text, in the unit of `size`.
 pub fn Type.width(t: Type, face: u64, size: f32, text: [u8]) -> f32 {
@@ -390,55 +383,6 @@ pub fn Type.draw(mut t: Type, mut s: Surface, face: u64, size: f32, x: f32, y: f
         }
     }
     pen
-}
-
-/// `ui`'s view of the fonts: advances copied out, because a text system is passed by value.
-pub struct Metrics { light: Vec<f32>, heavy: Vec<f32>, ascent: f32, descent: f32, cap: f32 }
-
-pub fn Type.metrics(t: Type) -> Metrics {
-    let m = Metrics { light: [], heavy: [], ascent: 0.95, descent: 0.25, cap: 0.7 }
-    if t.fonts.len() == 0 { return move m }
-    let f = t.fonts[0]
-    m.ascent = f.ascent / f.em
-    m.descent = f.descent / f.em
-    m.cap = f.cap / f.em
-    for c in 0..768u32 {
-        m.light.push(f.advance(f.glyph(c)))
-        let h = t.fonts[t.pick(ui.FACE_MEDIUM)]
-        m.heavy.push(h.advance(h.glyph(c)))
-    }
-    move m
-}
-
-priv fn Metrics.size(font: ui.Font) -> f32 { font.effective_scale() * 13.0 }
-
-@inline
-priv fn Metrics.step(m: Metrics, face: u8, c: u32) -> f32 {
-    let i = c.to_u64()
-    if i >= m.light.len() { return 0.6 }
-    if face >= ui.FACE_MEDIUM && face <= ui.FACE_BOLD { m.heavy[i] } else { m.light[i] }
-}
-
-priv fn Metrics.set(m: Metrics, font: ui.Font, w: f32, lines: f32) -> ui.engine.GlyphMetrics {
-    let s = Metrics.size(font)
-    ui.engine.GlyphMetrics { w, h: (m.ascent + m.descent) * s * lines, base: m.ascent * s, cap: m.cap * s }
-}
-
-impl ui.engine.TextSystem for Metrics {
-    fn line(m: Metrics, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
-        let d = bytes.view_of()
-        let to = least(at.to_u64() + len.to_u64(), d.len())
-        let i = least(at.to_u64(), to)
-        let w: f32 = 0.0
-        while i < to { w += m.step(font.face, scalar(d, mut i)) }
-        m.set(font, w * Metrics.size(font), 1.0)
-    }
-    fn wrap(m: Metrics, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
-        let one = ui.engine.TextSystem.line(m, font, bytes, at, len)
-        if one.w <= width + 0.5 || width <= 1.0 { return one }
-        m.set(font, width, (one.w / width).ceil())
-    }
-    fn empty(m: Metrics, font: ui.Font) -> ui.engine.GlyphMetrics { m.set(font, 0.0, 1.0) }
 }
 
 pub fn Type.add(mut t: Type, move f: Font) {

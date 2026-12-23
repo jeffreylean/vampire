@@ -1,5 +1,5 @@
 /// The bars and the inspector, declared with Blood's `ui` package and its kit.
-namespace vampire
+namespace page
 
 @derive(Copy)
 pub enum Msg {

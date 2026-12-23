@@ -1,6 +1,6 @@
 /// The 3D half: meshes lit and drawn into their own small picture with a depth buffer, four
 /// pixels at a time, then laid onto the canvas.
-namespace vampire
+namespace page
 
 @derive(Copy)
 struct Corner { p: math.Vec3, n: math.Vec3, tint: f32 }

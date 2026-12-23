@@ -1,0 +1,4 @@
+/// Vampire: an agent-native canvas for the browser, in Blood.
+Workspace {
+    members: ["pkg/*"]
+}

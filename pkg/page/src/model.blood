@@ -1,6 +1,6 @@
 /// What's on the canvas. The diagram is a signal graph: sources make a signal, arrows carry it,
 /// and scopes and 3D objects show what arrives, all recomputed every frame.
-namespace vampire
+namespace page
 
 @derive(Copy, Eq, Show)
 pub enum Kind { Wave, Gain, Sum, Scope, Solid, Note }

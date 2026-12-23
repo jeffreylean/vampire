@@ -1,0 +1,33 @@
+/// What a drawing is made of. A `Plate` is one thing's drawing in the plane's own units, the same
+/// for every zoom; pixels, SVG and PDF are three ways to put plates somewhere.
+namespace pixel
+
+@derive(Copy, Eq, Show)
+pub struct Box { x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy, Eq, Show)
+pub enum Seg { Move { p: Pt }, Line { p: Pt }, Cubic { b: Pt, c: Pt, p: Pt }, Close }
+
+@derive(Copy, Eq, Show)
+pub enum Dash { Solid, Dashed, Dotted }
+
+/// Colours are 0xRRGGBB.
+pub enum Mark {
+    /// Nonzero winding.
+    Fill { path: Vec<Seg>, color: u32, alpha: f32 }
+    /// Round joins and ends.
+    Stroke { path: Vec<Seg>, width: f32, dash: Dash, color: u32, alpha: f32 }
+    /// A soft shadow of a rounded box, `blur` wide, only where `hid` won't cover it.
+    Shade { box: RRect, hid: RRect, blur: f32, color: u32, alpha: f32 }
+    /// One line of text with its baseline starting at `at`.
+    Words { face: u64, size: f32, at: Pt, text: Vec<u8>, color: u32, alpha: f32 }
+    /// The picture kept under `src`, stretched over `box`.
+    Picture { src: str, box: Box, alpha: f32 }
+}
+
+/// Marks turned together by `turn` radians, clockwise on screen, about `about`, then faded.
+pub struct Plate { marks: Vec<Mark>, turn: f32, about: Pt, alpha: f32 }
+
+/// Where the plane sits on a picture: the plane point at its top left, and pixels to the unit.
+@derive(Copy)
+pub struct View { cam: Pt, k: f32 }

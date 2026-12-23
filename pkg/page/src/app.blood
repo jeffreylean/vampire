@@ -1,5 +1,5 @@
 /// The canvas: what each press, drag and key does, and what a frame looks like.
-namespace vampire
+namespace page
 
 @derive(Copy, Eq, Show)
 pub enum Tool { Select, Hand, Pen, Arrow, Eraser }

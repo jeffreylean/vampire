@@ -1,6 +1,6 @@
 /// Draws what `ui` lays out. `ui` answers with lists of boxes, strokes and lines of text; these
 /// go through the same rasterizer as the canvas.
-namespace vampire
+namespace page
 
 @inline
 priv fn four(v: simd<f16, 4>) -> [f32; 4] { std.simd.f32x4.to_array(std.simd.f16x4.to_f32(v)) }

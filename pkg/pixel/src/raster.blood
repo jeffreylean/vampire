@@ -1,12 +1,11 @@
 /// The 2D rasterizer: spans, rounded rectangles, strokes, shadows and polygons, all with
 /// analytic anti-aliasing. Colours are `0xAABBGGRR`, the byte order a browser's `ImageData` reads.
-namespace vampire
+namespace pixel
 
 /// A rectangle of whole pixels, `x1` and `y1` excluded.
 @derive(Copy, Eq, Show)
 pub struct Clip { x0: u64, y0: u64, x1: u64, y1: u64 }
 
-/// The frame being drawn.
 pub struct Surface {
     w: u64
     h: u64

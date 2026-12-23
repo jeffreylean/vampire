@@ -1,5 +1,5 @@
 /// What the page calls. The page only forwards events and shows the finished picture.
-namespace vampire
+namespace page
 
 pub fn root() -> u64 { 1 }
 
