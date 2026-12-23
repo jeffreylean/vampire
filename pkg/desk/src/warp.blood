@@ -1,0 +1,181 @@
+namespace desk
+
+/// A box and how far it is turned about its middle.
+@derive(Copy, Eq, Show)
+pub struct Frame { box: pixel.Box, turn: f32 }
+
+/// The point at a share of the box's width and height, once turned.
+pub fn Frame.point(f: Frame, x: f32, y: f32) -> pixel.Pt {
+    board.spin(pixel.pt(f.box.x + f.box.w * x, f.box.y + f.box.h * y), board.center(f.box), f.turn)
+}
+
+/// A point as the box sees it, before the turn.
+fn Frame.flat(f: Frame, p: pixel.Pt) -> pixel.Pt { board.spin(p, board.center(f.box), -f.turn) }
+
+/// The frame around some items: an item's own when it is alone, and turned along with several that
+/// are all turned alike. Arrows that follow what they hold count only when there is nothing else.
+fn frame_of(b: board.Board, ids: [str]) -> Option<Frame> {
+    let some: Vec<u64> = []
+    let arrows: Vec<u64> = []
+    for id in ids { if b.find(id) is .Some(s) { if follows(b, s) { arrows.push(s) } else { some.push(s) } } }
+    if some.len() == 0 { some = move arrows }
+    if some.len() == 0 { return .None }
+    let turns = [b.slots[s].item.turn for s in some if !(b.slots[s].item.kind is .Arrow)]
+    let turn: f32 = if turns.len() > 0 { turns[0] } else { 0.0 }
+    for t in turns { if (t - turn).abs() > 0.0001 { turn = 0.0 } }
+    if some.len() == 1 { return .Some(Frame { box: b.slots[some[0]].box, turn }) }
+    if turn == 0.0 {
+        let out = b.bounds(some[0])
+        for s in some { out = board.both(out, b.bounds(s)) }
+        return .Some(Frame { box: out, turn })
+    }
+    let o = pixel.pt(0.0, 0.0)
+    let pts: Vec<pixel.Pt> = []
+    for s in some { for p in b.rim(s) { pts.push(board.spin(p, o, -turn)) } }
+    let box = board.span(pts)
+    let c = board.spin(board.center(box), o, turn)
+    .Some(Frame { box: pixel.Box { x: c.x - box.w * 0.5, y: c.y - box.h * 0.5, ..box }, turn })
+}
+
+fn holds(b: board.Board, e: board.End) -> bool { !e.id.is_empty() && b.find(e.id) is .Some(_) }
+
+fn follows(b: board.Board, s: u64) -> bool {
+    let i = b.slots[s].item
+    i.kind is .Arrow && (holds(b, i.line.from) || holds(b, i.line.to))
+}
+
+/// Stretch by `sx` and `sy` about `about`, along axes turned by `axis`; then turn by `spin`; then
+/// move by `to`. A stretch below zero comes out mirrored.
+@derive(Copy)
+struct Warp { about: pixel.Pt, axis: f32, sx: f32, sy: f32, spin: f32, to: pixel.Pt }
+
+fn Warp.move_by(to: pixel.Pt) -> Warp { Warp { about: pixel.pt(0.0, 0.0), axis: 0.0, sx: 1.0, sy: 1.0, spin: 0.0, to } }
+
+fn Warp.turn_by(about: pixel.Pt, spin: f32) -> Warp { Warp { about, spin, ..Warp.move_by(pixel.pt(0.0, 0.0)) } }
+
+fn Warp.stretch(about: pixel.Pt, axis: f32, sx: f32, sy: f32) -> Warp { Warp { about, axis, sx, sy, ..Warp.move_by(pixel.pt(0.0, 0.0)) } }
+
+fn Warp.at(w: Warp, p: pixel.Pt) -> pixel.Pt {
+    let d = board.from_to(w.about, board.spin(p, w.about, -w.axis))
+    let q = pixel.pt(w.about.x + d.x * w.sx, w.about.y + d.y * w.sy)
+    board.plus(board.spin(q, w.about, w.axis + w.spin), w.to, 1.0)
+}
+
+priv fn Warp.only_moves(w: Warp) -> bool { w.sx == 1.0 && w.sy == 1.0 && w.spin == 0.0 }
+
+priv fn Warp.mirrors(w: Warp) -> bool { (w.sx < 0.0) != (w.sy < 0.0) }
+
+/// An angle as `turn` keeps it: from -π to π.
+fn tidy_turn(a: f32) -> f32 {
+    let r = std.f32.rem_euclid(a + std.f32.PI, std.f32.TAU) - std.f32.PI
+    if r.abs() < 0.00005 { 0.0 } else { r }
+}
+
+/// Put an item where the point at a share of its box, once turned, is at `to`.
+fn pin(mut i: board.Item, x: f32, y: f32, to: pixel.Pt, m: pixel.Measure) {
+    let b = i.fit(m)
+    let c = board.center(b)
+    let off = board.spin(pixel.pt((0.5 - x) * b.w, (0.5 - y) * b.h), pixel.pt(0.0, 0.0), i.turn)
+    i.x += to.x + off.x - c.x
+    i.y += to.y + off.y - c.y
+}
+
+/// How a stretch goes about it: the point of each item that stays where the map takes it, as a share
+/// of its box, and whether the size of words changes too.
+@derive(Copy)
+struct Hold { x: f32, y: f32, words: bool }
+
+const WHOLE: Hold = Hold { x: 0.5, y: 0.5, words: false }
+
+/// The op that takes an item where the map does; `.None` when it follows by itself.
+fn Warp.op(w: Warp, b: board.Board, s: u64, with: Set<str>, h: Hold) -> Option<board.Op> {
+    let i = b.slots[s].item.clone()
+    let has = board.Fields.none()
+    if i.kind is .Arrow {
+        let ends = b.wire_of(i)
+        if w.end(b, mut i.line.from, ends.tail.at, with) { has.add(.From) }
+        if w.end(b, mut i.line.to, ends.head.at, with) { has.add(.To) }
+        let k = std.f32.sqrt((w.sx * w.sy).abs())
+        if i.line.bend != 0.0 && (k != 1.0 || w.mirrors()) {
+            i.line.bend *= if w.mirrors() && !(i.line.route is .Elbow) { -k } else { k }
+            has.add(.Bend)
+        }
+        return if has.is_empty() { .None } else { .Some(.Set { to: board.Patch { item: move i, has, clear: board.Fields.none() } }) }
+    }
+    has.add(.X)
+    has.add(.Y)
+    if w.only_moves() {
+        i.x += w.to.x
+        i.y += w.to.y
+        return .Some(.Set { to: board.Patch { item: move i, has, clear: board.Fields.none() } })
+    }
+    let box = b.slots[s].box
+    let was = Frame { box, turn: i.turn }
+    let aside = std.f32.sin(i.turn - w.axis).abs() > 0.7
+    let (kx, ky) = if aside { (w.sy.abs(), w.sx.abs()) } else { (w.sx.abs(), w.sy.abs()) }
+    let (fx, fy) = (w.sx < 0.0, w.sy < 0.0)
+    let turn = tidy_turn(if w.mirrors() { w.axis * 2.0 - i.turn + w.spin } else { i.turn + w.spin })
+    if turn != i.turn {
+        i.turn = turn
+        has.add(.Turn)
+    }
+    if h.words && kx != 1.0 && i.kind.fields().has(.Size) {
+        let size = (i.size * kx).max(4.0).min(400.0)
+        if i.kind is .Text && i.w > 0.0 {
+            i.w *= size / i.size
+            has.add(.W)
+        }
+        i.size = size
+        has.add(.Size)
+    }
+    if i.kind is .Ink {
+        if kx != 1.0 || ky != 1.0 || fx || fy {
+            stretch_ink(mut i, box, if fx { -kx } else { kx }, if fy { -ky } else { ky })
+            has.add(.Pts)
+        }
+    } else if !(i.kind is .Text && h.words) {
+        if kx != 1.0 {
+            i.w = (box.w * kx).max(1.0)
+            has.add(.W)
+        }
+        if ky != 1.0 && !(i.kind is .Text) {
+            i.h = (box.h * ky).max(1.0)
+            has.add(.H)
+        }
+    }
+    pin(mut i, if fx { 1.0 - h.x } else { h.x }, if fy { 1.0 - h.y } else { h.y }, w.at(was.point(h.x, h.y)), b.measure)
+    .Some(.Set { to: board.Patch { item: move i, has, clear: board.Fields.none() } })
+}
+
+/// Take a loose end along; `at` is where it is now. An end on something that is mirrored too keeps
+/// its spot on the other side of it. Answers whether the end is any different.
+priv fn Warp.end(w: Warp, b: board.Board, mut e: board.End, at: pixel.Pt, with: Set<str>) -> bool {
+    if holds(b, e) {
+        let .Some(s) = e.spot else { return false }
+        if !(w.sx < 0.0 || w.sy < 0.0) || !with.contains(e.id) { return false }
+        e.spot = .Some(pixel.pt(if w.sx < 0.0 { 1.0 - s.x } else { s.x }, if w.sy < 0.0 { 1.0 - s.y } else { s.y }))
+        return true
+    }
+    e.last = .Some(w.at(at))
+    true
+}
+
+priv fn stretch_ink(mut i: board.Item, box: pixel.Box, kx: f32, ky: f32) {
+    let (x, y) = (ink_scale(box.w, i.width, kx), ink_scale(box.h, i.width, ky))
+    for k in 0..i.ink.pts.len() { if k % 3 == 0 { i.ink.pts[k] *= x } else if k % 3 == 1 { i.ink.pts[k] *= y } }
+}
+
+priv fn ink_scale(whole: f32, width: f32, k: f32) -> f32 {
+    let own = whole - width
+    if own < 0.01 { return if k < 0.0 { -1.0 } else { 1.0 } }
+    let to = (whole * k.abs() - width).max(0.02) / own
+    if k < 0.0 { -to } else { to }
+}
+
+fn Warp.ops(w: Warp, b: board.Board, ids: Vec<str>, h: Hold) -> Vec<board.Op> {
+    let with: Set<str> = Set.new()
+    if w.sx < 0.0 || w.sy < 0.0 { for id in ids { with.insert(id.clone()) } }
+    let out: Vec<board.Op> = []
+    for id in ids { if b.find(id) is .Some(s) && w.op(b, s, with, h) is .Some(o) { out.push(move o) } }
+    move out
+}

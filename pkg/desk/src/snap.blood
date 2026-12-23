@@ -1,0 +1,127 @@
+namespace desk
+
+/// What shows why something stopped where it did: a line things are in line on, or one of several
+/// gaps that are as wide as each other.
+@derive(Copy, Eq, Show)
+pub enum Guide { Line { a: pixel.Pt, b: pixel.Pt }, Gap { a: pixel.Pt, b: pixel.Pt } }
+
+pub const GRID: f32 = 20.0
+
+priv const SAME: f32 = 0.02
+
+priv fn laid(b: pixel.Box, up: bool) -> pixel.Box { if up { pixel.Box { x: b.y, y: b.x, w: b.h, h: b.w } } else { b } }
+
+priv fn stood(x: f32, y: f32, up: bool) -> pixel.Pt { if up { pixel.pt(y, x) } else { pixel.pt(x, y) } }
+
+@derive(Copy)
+priv struct Pull { best: f32, by: f32 }
+
+priv fn Pull.offer(mut p: Pull, by: f32) {
+    if by.abs() < p.best {
+        p.best = by.abs()
+        p.by = by
+    }
+}
+
+@derive(Copy)
+priv struct Beside { left: Option<pixel.Box>, left2: Option<pixel.Box>, right: Option<pixel.Box>, right2: Option<pixel.Box> }
+
+priv fn row_of(walls: Vec<pixel.Box>, m: pixel.Box, up: bool, seen: pixel.Box, slack: f32) -> Beside {
+    let r = Beside { left: .None, left2: .None, right: .None, right2: .None }
+    for far in [false, true] {
+        for w in walls {
+            if !board.meets(seen, w) { continue }
+            let v = laid(w, up)
+            if v.y >= m.y + m.h || m.y >= v.y + v.h { continue }
+            let end = v.x + v.w
+            if !far {
+                if end <= m.x + slack && (r.left is .None || r.left is .Some(l) && end > l.x + l.w) { r.left = .Some(v) }
+                if v.x >= m.x + m.w - slack && (r.right is .None || r.right is .Some(q) && v.x < q.x) { r.right = .Some(v) }
+            } else {
+                if r.left is .Some(l) && end <= l.x && (r.left2 is .None || r.left2 is .Some(k) && end > k.x + k.w) { r.left2 = .Some(v) }
+                if r.right is .Some(q) && v.x >= q.x + q.w && (r.right2 is .None || r.right2 is .Some(k) && v.x < k.x) { r.right2 = .Some(v) }
+            }
+        }
+    }
+    r
+}
+
+/// How far to move a box along x, or along y with `up`, to be in line with something it is within
+/// `reach` of: edge to edge, middle to middle, or as far from its neighbours as they are apart.
+fn pull_box(walls: Vec<pixel.Box>, box: pixel.Box, up: bool, seen: pixel.Box, reach: f32) -> f32 {
+    let m = laid(box, up)
+    let p = Pull { best: reach, by: 0.0 }
+    for w in walls {
+        if !board.meets(seen, w) { continue }
+        let v = laid(w, up)
+        for to in [v.x, v.x + v.w] {
+            p.offer(to - m.x)
+            p.offer(to - m.x - m.w)
+        }
+        p.offer(v.x + v.w * 0.5 - m.x - m.w * 0.5)
+    }
+    let r = row_of(walls, m, up, seen, reach)
+    if r.left is .Some(l) && r.right is .Some(q) { p.offer((l.x + l.w + q.x - m.w) * 0.5 - m.x) }
+    if r.left is .Some(l) && r.left2 is .Some(k) { p.offer(l.x + l.w + (l.x - k.x - k.w) - m.x) }
+    if r.right is .Some(q) && r.right2 is .Some(k) { p.offer(q.x - (k.x - q.x - q.w) - m.w - m.x) }
+    p.by
+}
+
+fn pull_edge(walls: Vec<pixel.Box>, x: f32, up: bool, seen: pixel.Box, reach: f32) -> f32 {
+    let p = Pull { best: reach, by: 0.0 }
+    for w in walls {
+        if !board.meets(seen, w) { continue }
+        let v = laid(w, up)
+        for to in [v.x, v.x + v.w, v.x + v.w * 0.5] { p.offer(to - x) }
+    }
+    p.by
+}
+
+fn pull_grid(x: f32) -> f32 { (x / GRID).round() * GRID - x }
+
+/// Every line and gap a box is in line with where it is now. `edges` says which of its left, middle
+/// and right count, and which of its top, middle and bottom.
+fn guides_of(walls: Vec<pixel.Box>, box: pixel.Box, seen: pixel.Box, edges: [[bool; 3]; 2], gaps: bool) -> Vec<Guide> {
+    let out: Vec<Guide> = []
+    for up in [false, true] {
+        let m = laid(box, up)
+        let counts = edges[if up { 1 } else { 0 }]
+        let mine: [f32; 3] = [m.x, m.x + m.w * 0.5, m.x + m.w]
+        for e in 0..3u64 {
+            if !counts[e] { continue }
+            let (lo, hi) = (m.y, m.y + m.h)
+            let any = false
+            for w in walls {
+                if !board.meets(seen, w) { continue }
+                let v = laid(w, up)
+                let hit = if e == 1 { (v.x + v.w * 0.5 - mine[1]).abs() < SAME } else { (v.x - mine[e]).abs() < SAME || (v.x + v.w - mine[e]).abs() < SAME }
+                if hit {
+                    any = true
+                    lo = lo.min(v.y)
+                    hi = hi.max(v.y + v.h)
+                }
+            }
+            if any { out.push(.Line { a: stood(mine[e], lo, up), b: stood(mine[e], hi, up) }) }
+        }
+        if !gaps { continue }
+        let r = row_of(walls, m, up, seen, SAME)
+        let g: Vec<(f32, f32, f32)> = []
+        if r.left2 is .Some(k) && r.left is .Some(l) { g.push((k.x + k.w, l.x, amid(k, l))) }
+        if r.left is .Some(l) { g.push((l.x + l.w, m.x, amid(l, m))) }
+        if r.right is .Some(q) { g.push((m.x + m.w, q.x, amid(m, q))) }
+        if r.right is .Some(q) && r.right2 is .Some(k) { g.push((q.x + q.w, k.x, amid(q, k))) }
+        let shown = Vec.filled(g.len(), false)
+        for i in 1..g.len() {
+            let (a, b) = (g[i - 1].1 - g[i - 1].0, g[i].1 - g[i].0)
+            let own = g[i].0 == m.x + m.w || g[i].1 == m.x || g[i - 1].1 == m.x || g[i - 1].0 == m.x + m.w
+            if own && a > 0.5 && (a - b).abs() < SAME * 2.0 {
+                shown[i - 1] = true
+                shown[i] = true
+            }
+        }
+        for i in 0..g.len() { if shown[i] { out.push(.Gap { a: stood(g[i].0, g[i].2, up), b: stood(g[i].1, g[i].2, up) }) } }
+    }
+    move out
+}
+
+priv fn amid(a: pixel.Box, b: pixel.Box) -> f32 { (a.y.max(b.y) + (a.y + a.h).min(b.y + b.h)) * 0.5 }
