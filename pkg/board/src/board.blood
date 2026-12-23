@@ -96,9 +96,12 @@ fn Item.differs(i: Item, from: Item) -> Fields {
     out
 }
 
+/// The kind an item of kind `was` has once it is patched.
+fn Patch.kind_after(p: Patch, was: Kind) -> Kind { if p.has.has(.Kind) { p.item.kind } else if p.clear.has(.Kind) { .Rect } else { was } }
+
 /// Answers whether anything changed.
 fn Item.patch(mut i: Item, p: Patch) -> bool {
-    let kind: Kind = if p.has.has(.Kind) { p.item.kind } else if p.clear.has(.Kind) { .Rect } else { i.kind }
+    let kind = p.kind_after(i.kind)
     let turned = kind != i.kind
     if turned {
         let next = Item.new(i.id, kind)
@@ -260,6 +263,7 @@ pub fn Board.inverse(b: Board, d: Deed) -> Vec<Op> {
                 .Some(after) => if now is .Some(n) {
                     let has = Fields { bits: before.differs(after).bits & ~n.differs(after).bits }
                     if has.has(.Kind) { has.bits |= before.kind.fields().bits & ~after.kind.fields().bits }
+                    has.bits &= (if has.has(.Kind) { before.kind } else { n.kind }).fields().bits
                     if !has.is_empty() { out.push(.Set { to: Patch { item: before.clone(), has, clear: Fields.none() } }) }
                 }
             }

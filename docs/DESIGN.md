@@ -88,7 +88,9 @@ stored.
 
 `put` makes or wholly replaces. `set` changes only the fields it names; `null` puts one back to its
 default. `set` and `del` of an item that isn't there do nothing. Every op can be applied twice with
-the same result. A `put` with a field its kind doesn't have is refused; a `set` ignores one.
+the same result. A `put` with a field its kind doesn't have is refused; a `set` ignores one. An `ink`
+always has a point, so a `set` that would leave it none is refused too. `Entry.check` has all such rules,
+for an entry read from JSON and for one made in memory.
 
 A `Patch` in `board` is an `Item` and a set of fields. One codec and one table of fields serve reading,
 writing, `set`, defaults and undo; there is no second list of fields anywhere.

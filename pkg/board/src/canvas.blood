@@ -12,10 +12,14 @@ pub fn Canvas.read(text: [u8]) -> Canvas fails { Bad } {
         let it = v.elems()
         while it.next(v) is .Some(i) {
             let Patch { item, .. } = read_item(i)?
+            item.keeps_rules(item.kind.fields())?
             items.push(move item)
         }
     }
-    Canvas { name: small(n, "name", 64)?, title: small(n, "title", 200)?, n: count(n, "n")?, items: move items }
+    let c = Canvas { name: small(n, "name", NAME_MAX)?, title: small(n, "title", TITLE_MAX)?, n: count(n, "n")?, items: move items }
+    check_length("name", c.name, NAME_MAX)?
+    check_length("title", c.title, TITLE_MAX)?
+    c
 }
 
 pub fn Board.of(move c: Canvas, move measure: pixel.Measure) -> Board {

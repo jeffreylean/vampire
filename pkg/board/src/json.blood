@@ -2,12 +2,6 @@
 /// error in words, and nothing here traps.
 namespace board
 
-pub const OPS_MAX: u64 = 5000
-
-/// What is wrong with some JSON, for whoever wrote it. Ops are counted from 1.
-@derive(Eq, Show)
-pub struct Bad { why: str }
-
 priv fn parse(text: [u8]) -> std.json.Doc fails { Bad } {
     try { std.json.Doc.parse_bytes(text)? } catch { std.json.Bad { at, expected, found, field } => fail Bad { why: std.json.Bad { at, expected, found, field }.format_in(text) } }
 }
@@ -23,11 +17,8 @@ priv fn only(n: std.json.DocNode, what: str, keys: [str]) fails { Bad } {
 }
 
 priv fn id_in(n: std.json.DocNode) -> str fails { Bad } {
-    let can = "it must be 1 to 64 of a-z A-Z 0-9 _ - ."
-    let .Some(v) = n.get("id") else { fail Bad { why: "\"id\" is missing; $can" } }
-    let s = v.as_str() ?? ""
-    if !is_id(s) { fail Bad { why: "\"id\" is ${shown(v)}; $can" } }
-    move s
+    let .Some(v) = n.get("id") else { fail Bad { why: "\"id\" is missing; $ID" } }
+    v.as_str() ?? fail Bad { why: "\"id\" is ${shown(v)}; $ID" }
 }
 
 /// The fields named in `n`, into `i`; those that are null are in `clear`.
@@ -102,7 +93,7 @@ priv fn read_op(n: std.json.DocNode) -> Op fails { Bad } {
     }
     if name == "title" {
         only(n, "a \"title\"", ["op", "to"])?
-        return .Title { to: small(n, "to", 200)? }
+        return .Title { to: small(n, "to", TITLE_MAX)? }
     }
     if !n.is_object() { fail Bad { why: "it is ${shown(n)}; it must be an object" } }
     if n.get("op") is .Some(v) { fail Bad { why: "\"op\" is ${shown(v)}; it can be put, set, del, title" } }
@@ -111,8 +102,7 @@ priv fn read_op(n: std.json.DocNode) -> Op fails { Bad } {
 
 priv fn small(n: std.json.DocNode, key: str, most: u64) -> str fails { Bad } {
     let .Some(v) = n.get(key) else { return "" }
-    if v.as_str() is .Some(s) && s.len() <= most { return move s }
-    fail Bad { why: "\"$key\" is ${shown(v)}; it can be a text of at most $most bytes" }
+    v.as_str() ?? fail too_long(key, shown(v), most)
 }
 
 priv fn count(n: std.json.DocNode, key: str) -> u64 fails { Bad } {
@@ -126,11 +116,12 @@ priv fn read_entry(n: std.json.DocNode) -> Entry fails { Bad } {
     let list = n.get("ops")
     let .Some(v) = list else { fail Bad { why: "\"ops\" is missing" } }
     if !v.is_array() { fail Bad { why: "\"ops\" is ${shown(v)}; it must be a list" } }
-    if v.len() > OPS_MAX { fail Bad { why: "there are ${v.len()} ops; an entry has at most $OPS_MAX" } }
     let ops: Vec<Op> = []
     let it = v.elems()
     while it.next(v) is .Some(o) { ops.push(try { read_op(o)? } catch { Bad { why } => fail Bad { why: "op ${ops.len() + 1}: $why" } }) }
-    Entry { n: count(n, "n")?, t: count(n, "t")?, by: small(n, "by", 64)?, turn: small(n, "turn", 64)?, key: small(n, "key", 64)?, ops: move ops }
+    let e = Entry { n: count(n, "n")?, t: count(n, "t")?, by: small(n, "by", NAME_MAX)?, turn: small(n, "turn", NAME_MAX)?, key: small(n, "key", NAME_MAX)?, ops: move ops }
+    e.keeps_rules()?
+    e
 }
 
 /// An entry of the log, or a request to make one, which has no `n` or `t` yet.

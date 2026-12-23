@@ -126,6 +126,8 @@ enum Task {
     Take
     /// Nothing but say if they differ.
     Same
+    /// Nothing but say why `b` couldn't be read back.
+    Check
 }
 
 struct Pass { task: Task, node: std.json.DocNode, out: std.bytes.Bytes, why: str, differs: bool }

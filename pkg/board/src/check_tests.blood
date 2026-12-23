@@ -1,0 +1,101 @@
+namespace board
+
+fn asked(ops: Vec<Op>) -> Entry { Entry { n: 0, t: 0, by: "me", turn: "t", key: "k", ops: ops.clone() } }
+
+fn why_not(e: Entry, on: Board) -> str {
+    try {
+        let _ = e.clone().check(on)?
+        ""
+    } catch { Bad { why } => move why }
+}
+
+fn read_again(e: Entry) -> str {
+    let out = std.bytes.Bytes.new()
+    e.write(mut out)
+    refused(out)
+}
+
+fn comes_back(b: Board) -> bool {
+    let out = std.bytes.Bytes.new()
+    b.write("c", 1, mut out)
+    try { Board.of(Canvas.read(out)?, pixel.Measure.even()) == b } catch { Bad { why: _ } => false }
+}
+
+test "ink always has a point, whichever way it is changed" {
+    let b = made(r#"{"id":"pen","kind":"ink","pts":[0,0,1]},{"id":"box","x":5}"#)?
+    for q in [
+        (r#"{"op":"set","id":"pen","to":{"pts":null}}"#, r#"op 1: item "pen": "pts" is null; an "ink" needs at least one point"#)
+        (r#"{"op":"set","id":"box","to":{"kind":"ink"}}"#, r#"op 1: item "box": "pts" is missing; an "ink" needs at least one point"#)
+        (r#"{"op":"set","id":"box","to":{"kind":"ink","pts":null}}"#, r#"op 1: item "box": "pts" is null; an "ink" needs at least one point"#)
+        (r#"{"op":"set","id":"pen","to":{"kind":"rect"}},{"op":"set","id":"pen","to":{"kind":"ink"}}"#, r#"op 2: item "pen": "pts" is missing; an "ink" needs at least one point"#)
+        (r#"{"op":"put","item":{"id":"new"}},{"op":"set","id":"new","to":{"kind":"ink"}}"#, r#"op 2: item "new": "pts" is missing; an "ink" needs at least one point"#)
+        (r#"{"op":"set","id":"box","to":{"kind":"ink","pts":[1,2,1]}}"#, "")
+        (r#"{"op":"set","id":"pen","to":{"kind":null,"pts":null}}"#, "")
+        (r#"{"op":"set","id":"box","to":{"pts":null}}"#, "")
+        (r#"{"op":"del","id":"pen"},{"op":"set","id":"pen","to":{"pts":null}}"#, "")
+        (r#"{"op":"set","id":"gone","to":{"kind":"ink"}}"#, "")
+    ] { assert why_not(asked(ops(q.0)?), b) == q.1 }
+}
+
+test "an entry made here is refused for the same reasons as one that is read" {
+    let (b, long) = (blank(), "a".repeat(2001))
+    let all: Vec<(Entry, str)> = []
+    for id in ["", "a b", "x".repeat(65)] {
+        all.push((asked([.Put { item: Item.new(id, .Rect), top: true }]), "\"id\" is"))
+        all.push((asked([.Del { id: id.clone() }]), "\"id\" is"))
+    }
+    for q in [(Field.Text, "a".repeat(100_001)), (.Link, "javascript:x"), (.Link, "https://$long"), (.Group, "a//b"), (.Group, "g".repeat(257)), (.By, "b".repeat(65)), (.Src, "../x")] {
+        let i = Item.new("i", .Image)
+        match q.0 {
+            .Text => {
+                i.kind = .Rect
+                i.text = q.1.clone()
+            }
+            .Link => i.link = q.1.clone()
+            .Group => i.group = q.1.clone()
+            .By => i.by = q.1.clone()
+            _ => i.src = q.1.clone()
+        }
+        let name = FIELDS[std.EnumTag.tag(q.0)].name.clone()
+        all.push((asked([.Put { item: i.clone(), top: true }]), "item \"i\": \"$name\" is"))
+        all.push((asked([.Set { to: Patch.of(move i, [q.0]) }]), "item \"i\": \"$name\" is"))
+    }
+    for n in [0u64, 2, 30_003] {
+        let i = Item.new("i", .Ink)
+        i.ink.pts = Vec.filled(n, 1.0)
+        all.push((asked([.Set { to: Patch.of(move i, [.Pts]) }]), "item \"i\": \"pts\" is"))
+    }
+    let tied = Item.new("i", .Arrow)
+    tied.line.to.id = "a b"
+    all.push((asked([.Put { item: move tied, top: true }]), "item \"i\": \"to\" is"))
+    all.push((asked([.Title { to: "t".repeat(201) }]), "\"to\" is"))
+    all.push((asked(Vec.filled(5001, Op.Del { id: "a" })), "there are 5001 ops"))
+    all.push((Entry { turn: "t".repeat(65), ..asked([]) }, "\"turn\" is"))
+    all.push((Entry { key: "k".repeat(65), ..asked([]) }, "\"key\" is"))
+    all.push((Entry { by: "b".repeat(65), ..asked([]) }, "\"by\" is"))
+    for q in all {
+        let why = why_not(q.0, b)
+        assert why.contains(q.1) && why == read_again(q.0)
+    }
+}
+
+test "what the check lets through can be read back, and so can the canvas it leaves and the undo of it" (seed: u64) {
+    let d = Dice { at: seed * 6007 + 11 }
+    let b = blank()
+    let through: u64 = 0
+    for _ in 0..60u64 {
+        let e = asked(d.ops(4))
+        if !why_not(e, b).is_empty() { continue }
+        through += 1
+        assert read_again(e) == "taken"
+        let deed = b.perform(e.ops)
+        assert comes_back(b)
+        let undo = asked(b.inverse(deed))
+        assert why_not(undo, b) == "" && read_again(undo) == "taken"
+        if d.roll(2) == 0 {
+            let _ = b.apply(undo.ops)
+            assert comes_back(b)
+        }
+    }
+    assert through > 30
+}
