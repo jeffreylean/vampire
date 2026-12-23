@@ -53,11 +53,24 @@ pub fn Surface.set_clip(mut s: Surface, x: f32, y: f32, w: f32, h: f32) {
     s.clip = Clip { x0: least(x.round().to_u64(), x1), y0: least(y.round().to_u64(), y1), x1, y1 }
 }
 
-/// Narrow drawing to every pixel that a box on the plane touches.
+/// Narrow drawing to the pixels a mark with this reach can touch, including its smooth edge.
 pub fn Surface.clip_to(mut s: Surface, b: Box, v: View) {
-    let (x0, x1) = cells((b.x - v.cam.x) * v.k, (b.x + b.w - v.cam.x) * v.k, 0, s.w)
-    let (y0, y1) = cells((b.y - v.cam.y) * v.k, (b.y + b.h - v.cam.y) * v.k, 0, s.h)
-    s.clip = Clip { x0, y0, x1, y1 }
+    s.reset_clip()
+    s.clip = s.clip.over(b, Place.of(v, 0.0, v.cam)) ?? Clip { x0: 0, y0: 0, x1: 0, y1: 0 }
+}
+
+/// Whether a plate with this reach can touch the current clip.
+pub fn Surface.sees(s: Surface, b: Box, v: View) -> bool {
+    s.clip.over(b, Place.of(v, 0.0, v.cam)) is .Some(_)
+}
+
+const EDGE_PIXELS: f32 = 1.0
+
+fn Clip.over(c: Clip, reach: Box, at: Place) -> Option<Clip> {
+    let b = at.around(reach).grow(EDGE_PIXELS)
+    let (x0, x1) = cells(b.x, b.x + b.w, c.x0, c.x1)
+    let (y0, y1) = cells(b.y, b.y + b.h, c.y0, c.y1)
+    if x1 > x0 && y1 > y0 { .Some(Clip { x0, y0, x1, y1 }) } else { .None }
 }
 
 @inline

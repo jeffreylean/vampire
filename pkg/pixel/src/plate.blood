@@ -10,7 +10,7 @@ pub fn Surface.plate(mut s: Surface, p: Plate, v: View, mut t: Type, pics: Pictu
     }
     let c = Clip { x0: s.w, y0: s.h, x1: 0, y1: 0 }
     for m in p.marks {
-        if s.room(m, at, t.measure) is .Some(b) {
+        if s.clip.over(m.reach(t.measure), at) is .Some(b) {
             c = Clip { x0: least(c.x0, b.x0), y0: least(c.y0, b.y0), x1: most(c.x1, b.x1), y1: most(c.y1, b.y1) }
         }
     }
@@ -31,14 +31,6 @@ pub fn Surface.plate(mut s: Surface, p: Plate, v: View, mut t: Type, pics: Pictu
             x += 1
         }
     }
-}
-
-/// The pixels inside the clip that a mark may touch, its smooth edge among them, if any.
-priv fn Surface.room(s: Surface, m: Mark, at: Place, with: Measure) -> Option<Clip> {
-    let b = at.around(m.reach(with)).grow(1.0)
-    let (x0, x1) = cells(b.x, b.x + b.w, s.clip.x0, s.clip.x1)
-    let (y0, y1) = cells(b.y, b.y + b.h, s.clip.y0, s.clip.y1)
-    if x1 > x0 && y1 > y0 { .Some(Clip { x0, y0, x1, y1 }) } else { .None }
 }
 
 /// The smallest box around a path's points, those its curves lean on too.
@@ -96,19 +88,22 @@ fn blank(b: Box, alpha: f32) -> Mark {
 }
 
 priv fn Surface.mark(mut s: Surface, m: Mark, at: Place, fade: f32, mut t: Type, pics: Pictures) {
-    let .Some(c) = s.room(m, at, t.measure) else { return }
+    let .Some(c) = s.clip.over(m.reach(t.measure), at) else { return }
+    let previous = s.clip
+    s.clip = c
+    defer { s.clip = previous }
     match m {
-        .Fill { path, color, alpha } => s.fill(path, at, c, rgb(color), alpha * fade)
+        .Fill { path, color, alpha } => s.fill(path, at, rgb(color), alpha * fade)
         .Stroke { path, width, dash, color, alpha } => {
             let wide = width * at.k
             let beat = dash.beat(width)
             s.trail.lay(path, at, 0.1)
-            s.mask.open(c)
+            s.mask.open(s.clip)
             s.mask.stroke(s.trail, wide.max(1.0) * 0.5, (beat.0 * at.k, beat.1 * at.k))
             s.paint(rgb(color), alpha * fade * wide.min(1.0))
         }
         .Shade { box, hid, blur, color, alpha } => s.shade(box, hid, blur, at, rgb(color), alpha * fade)
-        .Words { face, size, at: from, text, color, alpha } => s.words(face, size, from, text, at, c, rgb(color), alpha * fade, mut t)
+        .Words { face, size, at: from, text, color, alpha } => s.words(face, size, from, text, at, rgb(color), alpha * fade, mut t)
         .Picture { src, box, alpha } => match pics.kept.get_view(src) {
             .Some(a) => s.art(a, box, at, alpha * fade, .None)
             .None => s.mark(blank(box, alpha), at, fade, mut t, pics)
@@ -116,22 +111,22 @@ priv fn Surface.mark(mut s: Surface, m: Mark, at: Place, fade: f32, mut t: Type,
     }
 }
 
-priv fn Surface.fill(mut s: Surface, path: [Seg], at: Place, c: Clip, color: u32, alpha: f32) {
+priv fn Surface.fill(mut s: Surface, path: [Seg], at: Place, color: u32, alpha: f32) {
     s.trail.lay(path, at, 0.1)
-    s.mask.open(c)
+    s.mask.open(s.clip)
     s.mask.fill(s.trail)
     s.paint(color, alpha)
 }
 
 const KEPT: f32 = 96.0
 
-priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8], at: Place, c: Clip, color: u32, alpha: f32, mut t: Type) {
+priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8], at: Place, color: u32, alpha: f32, mut t: Type) {
     let tall = size * at.k
     if tall < 1.5 { return }
     if at.s != 0.0 || tall > KEPT {
         let line = t.line(face, size, from, text)
-        s.fill(line.path, at, c, color, alpha)
-        for g in line.gaps { s.gap(face, g.c, text[g.from..g.to], size, g.at, at, c, color, alpha, mut t) }
+        s.fill(line.path, at, color, alpha)
+        for g in line.gaps { s.gap(face, g.c, text[g.from..g.to], size, g.at, at, color, alpha, mut t) }
         return
     }
     let start = at.at(from)
@@ -154,17 +149,17 @@ priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8]
             s.glyph(q, (left + q.dx).to_i64(), (base + q.dy).to_i64(), t.atlas, color, strength)
         } else if step > 0.0 && shows(code) {
             let on = pt(from.x + (x - start.x) / at.k, from.y + (base - start.y) / at.k)
-            s.gap(face, code, text[begun..i], size, on, at, c, color, alpha, mut t)
+            s.gap(face, code, text[begun..i], size, on, at, color, alpha, mut t)
         }
     }
 }
 
 /// A glyph the fonts lack: the one from outside, or a box until there is one.
-priv fn Surface.gap(mut s: Surface, face: u64, code: u32, text: [u8], size: f32, from: Pt, at: Place, c: Clip, color: u32, alpha: f32, mut t: Type) {
+priv fn Surface.gap(mut s: Surface, face: u64, code: u32, text: [u8], size: f32, from: Pt, at: Place, color: u32, alpha: f32, mut t: Type) {
     let tall = size * at.k
     t.want(face, code, text, tall)
     let .Some(g) = t.stamp(face, code, step_of(tall)) else {
-        s.fill(t.hole(face, code, size, from), at, c, color, alpha * HOLE)
+        s.fill(t.hole(face, code, size, from), at, color, alpha * HOLE)
         return
     }
     let tint: Option<u32> = if g.tint { .Some(color) } else { .None }

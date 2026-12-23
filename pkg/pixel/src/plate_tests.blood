@@ -229,3 +229,27 @@ test "text is as wide as it measures, in every script the font has" {
         }
     }
 }
+
+test "clearing a stroke's reach removes its whole edge even below one pixel" {
+    let line: Mark = .Stroke { path: [.Move(pt(1.0, 161.0)), .Line(pt(400.0, 161.0))], width: 2.0, dash: .Solid, color: 0, alpha: 1.0 }
+    let reach = line.reach(Measure.even())
+    let s = frame([plate([move line])], 0.25)
+    assert red(s, 40, 39) < 255
+    s.clip_to(reach, View { cam: pt(0.0, 0.0), k: 0.25 })
+    s.clear(rgb(GROUND))
+    assert s.px.all({ v => v == rgb(GROUND) })
+}
+
+test "clearing text also clears an overhanging browser glyph" {
+    let t = Type.new()
+    t.give(Lack { c: 0x6f22, face: 0, size: 32 }, 48, 32, -4.0, -28.0, Vec.filled(48 * 32 * 4, 255u8))
+    let mark: Mark = .Words { face: 0, size: 32.0, at: pt(20.0, 40.0), text: std.bytes.of_str("漢"), color: 0, alpha: 1.0 }
+    let reach = mark.reach(t.measure)
+    let s = Surface.new(100, 60)
+    let v = View { cam: pt(0.0, 0.0), k: 1.0 }
+    s.plate(plate([move mark]), v, mut t, Pictures.new())
+    assert red(s, 30, 30) == 255
+    s.clip_to(reach, v)
+    s.clear(rgb(0))
+    assert s.px.all({ px => px == rgb(0) })
+}
