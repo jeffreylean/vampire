@@ -41,7 +41,7 @@ pub fn Plates.of(b: board.Board, dark: bool) -> Plates {
 /// The parts of the plane to draw again for the updates since the last call. They may overlap.
 pub fn Plates.changed(mut p: Plates) -> Vec<pixel.Box> { std.mem.take(mut p.stale) }
 
-/// All that is drawn for an item is inside this.
+/// Plane bounds for an item. Use Surface.clip_to to include its smooth edge at the current zoom.
 pub fn Plates.reach(p: Plates, id: str) -> Option<pixel.Box> {
     let l = p.looks[p.at.lookup(id)?]
     let out = l.whole.reach
@@ -156,8 +156,8 @@ priv fn Plates.lift(mut p: Plates, b: board.Board, rank: u64, marker: u64) {
 
 priv const FAINT: f32 = 0.25
 
-priv fn Kept.draw(mut k: Kept, mut s: pixel.Surface, v: pixel.View, seen: pixel.Box, fade: f32, mut t: pixel.Type, pics: pixel.Pictures) {
-    if !board.meets(k.reach, seen) { return }
+priv fn Kept.draw(mut k: Kept, mut s: pixel.Surface, v: pixel.View, fade: f32, mut t: pixel.Type, pics: pixel.Pictures) {
+    if !s.sees(k.reach, v) { return }
     let was = k.plate.alpha
     k.plate.alpha = was * fade
     s.plate(k.plate, v, mut t, pics)
@@ -169,18 +169,16 @@ priv fn Kept.draw(mut k: Kept, mut s: pixel.Surface, v: pixel.View, seen: pixel.
 pub fn Plates.frame(mut p: Plates, mut s: pixel.Surface, b: board.Board, it: Scene, mut t: pixel.Type, pics: pixel.Pictures) {
     s.clear(pixel.rgb(p.palette.ground))
     if it.grid > 0.0 { lines(mut s, it, p.palette) } else { dots(mut s, it.view, it.dpr, p.palette.dot) }
-    let c = s.clip
-    let seen = pixel.Box { x: it.view.cam.x + c.x0.to_f32() / it.view.k, y: it.view.cam.y + c.y0.to_f32() / it.view.k, w: (c.x1 - c.x0).to_f32() / it.view.k, h: (c.y1 - c.y0).to_f32() / it.view.k }
     for l in p.layers {
         let fade = if it.faint.len() > 0 && it.faint.contains(p.looks[l.at].id) { FAINT } else { 1.0 }
         let edited = !it.bare.is_empty() && p.looks[l.at].id == it.bare
         match l.what {
             .Whole => if edited && b.find(it.bare) is .Some(slot) {
                 let bare = keep(plate_of(b, slot, p.palette, .Bare), b.measure)
-                bare.draw(mut s, it.view, seen, fade, mut t, pics)
-            } else { p.looks[l.at].whole.draw(mut s, it.view, seen, fade, mut t, pics) }
-            .Port { n } => p.looks[l.at].ports[n].ring.draw(mut s, it.view, seen, fade, mut t, pics)
-            .Words { n } => if !edited { p.lifted[n].draw(mut s, it.view, seen, fade, mut t, pics) }
+                bare.draw(mut s, it.view, fade, mut t, pics)
+            } else { p.looks[l.at].whole.draw(mut s, it.view, fade, mut t, pics) }
+            .Port { n } => p.looks[l.at].ports[n].ring.draw(mut s, it.view, fade, mut t, pics)
+            .Words { n } => if !edited { p.lifted[n].draw(mut s, it.view, fade, mut t, pics) }
         }
     }
 }
