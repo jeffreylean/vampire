@@ -1,0 +1,36 @@
+namespace pixel
+
+test "fonts need complete tables and usable glyph and width counts" {
+    provide { std.sys.Host } {
+        let data = std.sys.Fs.read("web/Inter-400.ttf")?
+        assert Font.open(data.clone()) is .Some(_)
+        for (tag, field, byte) in [
+            ("hhea", 34u64, 0u8), ("hhea", 34, 255), ("maxp", 4, 0), ("maxp", 4, 255)
+            ("head", 18, 0), ("head", 50, 255), ("cmap", 2, 255), ("loca", 4, 255), ("loca", 10, 0)
+        ] {
+            let copy = data.clone()
+            let record = std.bytes.find(data, 0, data.len(), tag)
+            let at = be32(data, record + 8) + field
+            copy[at] = byte
+            copy[at + 1] = byte
+            assert Font.open(move copy) is .None
+        }
+        let cmap = be32(data, std.bytes.find(data, 0, data.len(), b"cmap") + 8)
+        let sub = cmap + be32(data, cmap + 8)
+        assert be16(data, sub) == 4
+        for at in [cmap + 8, sub + 2, sub + 6, sub + 16 + 3 * be16(data, sub + 6)] {
+            let copy = data.clone()
+            copy[at] = 255
+            assert Font.open(move copy) is .None
+        }
+        for tag in ["head", "hhea", "maxp", "hmtx", "loca", "glyf", "cmap"] {
+            let record = std.bytes.find(data, 0, data.len(), tag)
+            let outside = data.clone()
+            outside[record + 8] = 255
+            assert Font.open(move outside) is .None
+            let short = data.clone()
+            for i in 12..16u64 { short[record + i] = 0 }
+            assert Font.open(move short) is .None
+        }
+    }
+}

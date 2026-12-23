@@ -2,19 +2,18 @@ namespace pixel
 
 /// Outlines and metrics, in font units until scaled.
 pub struct Font {
-    data: Vec<u8>
-    em: f32
-    ascent: f32
-    descent: f32
-    cap: f32
-    long_loca: bool
-    loca: u64
-    glyf: u64
-    glyf_len: u64
-    hmtx: u64
-    hmetrics: u64
-    glyphs: u64
-    cmap: u64
+    priv data: Vec<u8>
+    priv em: f32
+    priv ascent: f32
+    priv descent: f32
+    priv cap: f32
+    priv long_loca: bool
+    priv loca: u64
+    priv glyf: u64
+    priv hmtx: u64
+    priv hmetrics: std.NonZeroU64
+    priv glyphs: u64
+    priv cmap: u64
 }
 
 @inline
@@ -32,46 +31,89 @@ priv fn sbe16(d: [u8], at: u64) -> f32 {
     if v >= 32768 { v.to_f32() - 65536.0 } else { v.to_f32() }
 }
 
-priv fn table(d: [u8], tag: [u8]) -> u64 {
-    for i in 0..be16(d, 4) {
-        let at = 12 + i * 16
-        if at + 16 <= d.len() && d[at..at + 4].eq(tag) { return be32(d, at + 8) }
+@derive(Copy)
+priv struct Table { at: u64, len: u64 }
+
+priv fn table(d: [u8], tag: [u8], minimum: u64) -> Option<Table> {
+    let count = be16(d, 4)
+    let directory = 12 + count * 16
+    if directory > d.len() { return .None }
+    for i in 0..count {
+        let record = 12 + i * 16
+        if !d[record..record + 4].eq(tag) { continue }
+        let at = be32(d, record + 8)
+        let len = be32(d, record + 12)
+        if at < directory || len < minimum || at + len > d.len() { return .None }
+        return .Some(Table { at, len })
     }
-    0
+    .None
 }
 
-/// Read a TrueType file; `.None` when it isn't one this can draw.
+/// The format 4 subtable covers the Basic Multilingual Plane.
+priv fn format4(d: [u8], cmap: Table) -> Option<u64> {
+    let count = be16(d, cmap.at + 2)
+    let records = 4 + count * 8
+    if records > cmap.len { return .None }
+    let at: u64 = 0
+    for i in 0..count {
+        let offset = be32(d, cmap.at + 8 + i * 8)
+        if offset < records || offset + 2 > cmap.len { return .None }
+        if be16(d, cmap.at + offset) == 4 { at = cmap.at + offset }
+    }
+    if at == 0 { return .None }
+    let len = be16(d, at + 2)
+    let segs = be16(d, at + 6)
+    if at + len > cmap.at + cmap.len || segs == 0 || segs % 2 != 0 || 16 + 4 * segs > len { return .None }
+    let next: u64 = 0
+    for j in 0..segs / 2 {
+        let i = j * 2
+        let start = be16(d, at + 16 + segs + i)
+        let end = be16(d, at + 14 + i)
+        if start < next || end < start { return .None }
+        next = end + 1
+        let pos = 16 + 3 * segs + i
+        let offset = be16(d, at + pos)
+        if offset == 0 { continue }
+        let first = pos + offset
+        if offset % 2 != 0 || first < 16 + 4 * segs || first + 2 * (next - start) > len { return .None }
+    }
+    .Some(at)
+}
+
+/// Read a TrueType file. Return `.None` if its tables cannot supply widths and outlines.
 pub fn Font.open(move data: Vec<u8>) -> Option<Font> {
     let d = data.view_of()
-    let head = table(d, b"head")
-    let hhea = table(d, b"hhea")
-    let maxp = table(d, b"maxp")
-    let hmtx = table(d, b"hmtx")
-    let loca = table(d, b"loca")
-    let glyf = table(d, b"glyf")
-    let cmap = table(d, b"cmap")
-    let os2 = table(d, b"OS/2")
-    if head == 0 || hhea == 0 || maxp == 0 || hmtx == 0 || loca == 0 || glyf == 0 || cmap == 0 { return .None }
-    // The format 4 subtable covers the Basic Multilingual Plane.
-    let sub: u64 = 0
-    for i in 0..be16(d, cmap + 2) {
-        let at = cmap + be32(d, cmap + 8 + i * 8)
-        if be16(d, at) == 4 { sub = at }
-    }
-    let em = be16(d, head + 18).to_f32()
-    if sub == 0 || em <= 0.0 { return .None }
-    let cap = if os2 > 0 && be16(d, os2) >= 2 { sbe16(d, os2 + 88) } else { em * 0.7 }
+    let .Some(head) = table(d, b"head", 54) else { return .None }
+    let .Some(hhea) = table(d, b"hhea", 36) else { return .None }
+    let .Some(maxp) = table(d, b"maxp", 6) else { return .None }
+    let em = be16(d, head.at + 18).to_f32()
+    let format = be16(d, head.at + 50)
+    let glyphs = be16(d, maxp.at + 4)
+    let .Some(hmetrics) = std.NonZeroU64.check(be16(d, hhea.at + 34)) else { return .None }
+    if em == 0.0 || format > 1 || hmetrics > glyphs { return .None }
+    // Every glyph has a two-byte bearing. Only the first hmetrics also store a width.
+    let .Some(hmtx) = table(d, b"hmtx", 2 * (glyphs + hmetrics)) else { return .None }
+    let .Some(loca) = table(d, b"loca", (glyphs + 1) * (2 + 2 * format)) else { return .None }
+    let .Some(glyf) = table(d, b"glyf", 0) else { return .None }
+    let .Some(cmap) = table(d, b"cmap", 4) else { return .None }
+    let .Some(sub) = format4(d, cmap) else { return .None }
+    let cap = em * 0.7
+    if table(d, b"OS/2", 90) is .Some(os2) && be16(d, os2.at) >= 2 { cap = sbe16(d, os2.at + 88) }
     let f = Font {
         em, cap
-        ascent: sbe16(d, hhea + 4), descent: 0.0 - sbe16(d, hhea + 6)
-        long_loca: be16(d, head + 50) == 1
-        loca, glyf, hmtx
-        glyf_len: d.len() - least(glyf, d.len())
-        hmetrics: be16(d, hhea + 34), glyphs: be16(d, maxp + 4)
+        ascent: sbe16(d, hhea.at + 4), descent: 0.0 - sbe16(d, hhea.at + 6)
+        long_loca: format == 1
+        loca: loca.at, glyf: glyf.at, hmtx: hmtx.at, hmetrics, glyphs
         cmap: sub
         data: []
     }
     f.data = move data
+    let from = f.offset(0)
+    for g in 1..=glyphs {
+        let to = f.offset(g)
+        if to > glyf.len || to < from || to != from && to - from < 10 { return .None }
+        from = to
+    }
     .Some(f)
 }
 
@@ -131,17 +173,16 @@ priv fn Font.trace(f: Font, g: u64, p: Pen, mut out: Vec<Seg>, depth: u64) {
     if g >= f.glyphs || depth > 4 { return }
     let from = f.offset(g)
     let to = f.offset(g + 1)
-    if to <= from || to > f.glyf_len { return }
-    let d = f.data.view_of()
-    let at = f.glyf + from
-    let contours = be16(d, at)
+    if to == from { return }
+    let d = f.data[f.glyf + from..f.glyf + to]
+    let contours = be16(d, 0)
     if contours >= 32768 {
-        f.compound(at + 10, p, mut out, depth)
+        f.compound(d, p, mut out, depth)
         return
     }
     if contours == 0 { return }
-    let points = be16(d, at + 8 + contours * 2) + 1
-    let i = at + 10 + contours * 2
+    let points = be16(d, 8 + contours * 2) + 1
+    let i = 10 + contours * 2
     i += 2 + be16(d, i)
     let flags: Vec<u8> = []
     while flags.len() < points {
@@ -160,7 +201,7 @@ priv fn Font.trace(f: Font, g: u64, p: Pen, mut out: Vec<Seg>, depth: u64) {
     if xs.len() < points || ys.len() < points { return }
     let first: u64 = 0
     for k in 0..contours {
-        let last = be16(d, at + 10 + k * 2)
+        let last = be16(d, 10 + k * 2)
         if last < first || last >= points { return }
         let n = last - first + 1
         // Start on a real point: where the outline is off the curve, halfway to its neighbour.
@@ -215,9 +256,8 @@ priv fn coords(d: [u8], mut i: u64, flags: Vec<u8>, n: u64, short: u8, same: u8)
     move out
 }
 
-priv fn Font.compound(f: Font, from: u64, p: Pen, mut out: Vec<Seg>, depth: u64) {
-    let d = f.data.view_of()
-    let i = from
+priv fn Font.compound(f: Font, d: [u8], p: Pen, mut out: Vec<Seg>, depth: u64) {
+    let i: u64 = 10
     loop {
         let fl = be16(d, i)
         let g = be16(d, i + 2)
