@@ -42,7 +42,10 @@ struct Lit { x: f32, y: f32, z: f32, r: f32, g: f32, b: f32 }
 
 struct Samples { w: u64, h: u64, px: Vec<u32>, z: Vec<f32> }
 
-priv fn angle(a: f32) -> f32 {
+priv const SAMPLES_PER_PIXEL: u64 = 2
+priv const HALF_FOV_RADIANS: f32 = 0.34
+
+priv fn wrapped_and_rounded(a: f32) -> f32 {
     let turn = a - (a / std.f32.TAU).floor() * std.f32.TAU
     (turn * 100000.0).round() / 100000.0
 }
@@ -52,16 +55,17 @@ pub fn render(meshes: [Mesh], camera: Camera, lights: Lights, w: u64, h: u64) ->
     let out = pixel.Surface.new(w, h)
     if w == 0 || h == 0 { return out }
     let stride = (w + 3) / 4 * 4
-    let count = stride * h * 2
-    let s = Samples { w: stride, h: h * 2, px: Vec.filled(count, 0), z: Vec.filled(count, 0.0) }
-    let yaw = angle(camera.yaw)
-    let pitch = angle(camera.pitch)
+    let rows = h * SAMPLES_PER_PIXEL
+    let count = stride * rows
+    let s = Samples { w: stride, h: rows, px: Vec.filled(count, 0), z: Vec.filled(count, 0.0) }
+    let yaw = wrapped_and_rounded(camera.yaw)
+    let pitch = wrapped_and_rounded(camera.pitch)
     let right = math.Vec3.new(std.f32.cos(yaw), std.f32.sin(yaw), 0.0)
     let back = right.cross(math.Vec3.Z).scale(std.f32.cos(pitch)).add(math.Vec3.Z.scale(std.f32.sin(pitch)))
     let up = back.cross(right)
     let sun = lights.sun.normalize_or_zero()
     let half = sun.add(back).normalize_or_zero()
-    let focal = pixel.least(w, h).to_f32() / std.f32.tan(0.34)
+    let focal = pixel.least(w, h).to_f32() / std.f32.tan(HALF_FOV_RADIANS)
     let lit: Vec<Lit> = []
     for mesh in meshes {
         lit.clear()
@@ -107,7 +111,7 @@ priv fn resolve(s: Samples, mut out: pixel.Surface) {
     for y in 0..h {
         let x: u64 = 0
         while x < w {
-            let at = 2 * y * stride + x
+            let at = SAMPLES_PER_PIXEL * y * stride + x
             let a = std.simd.u32x4.load_slice(s.px, at)
             let b = std.simd.u32x4.load_slice(s.px, at + stride)
             let both = (a & b) + (((a ^ b) >> 1) & mask)
@@ -163,7 +167,7 @@ priv fn tri(mut s: Samples, a: Lit, b: Lit, c: Lit, closed: bool) {
     let blue = std.simd.u32x4.splat(0xff0000)
     let solid = std.simd.u32x4.splat(0xff00_0000)
     for y in y0..y1 {
-        let ox = (if y % 2 == 0 { 0.25 } else { 0.75 }) - a.x
+        let ox = (if y % SAMPLES_PER_PIXEL == 0 { 0.25 } else { 0.75 }) - a.x
         let fy = y.to_f32() + 0.5 - a.y
         let b0 = ox * bx + fy * by
         let c0 = ox * cx + fy * cy
