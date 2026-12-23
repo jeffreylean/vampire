@@ -122,9 +122,9 @@ fn Font.outline(f: Font, g: u32, size: f32, at: Pt, mut out: Vec<Seg>) {
     f.trace(g.to_u64(), Pen { sx: size / f.em, sy: size / f.em, tx: at.x, ty: at.y }, mut out, 0)
 }
 
-priv fn curve(a: Pt, c: Pt, b: Pt) -> Seg {
-    let third: f32 = 2.0 / 3.0
-    .Cubic { b: pt(a.x + (c.x - a.x) * third, a.y + (c.y - a.y) * third), c: pt(b.x + (c.x - b.x) * third, b.y + (c.y - b.y) * third), p: b }
+pub fn quadratic_as_cubic(a: Pt, c: Pt, b: Pt) -> Seg {
+    let two_thirds: f32 = 2.0 / 3.0
+    .Cubic { b: pt(a.x + (c.x - a.x) * two_thirds, a.y + (c.y - a.y) * two_thirds), c: pt(b.x + (c.x - b.x) * two_thirds, b.y + (c.y - b.y) * two_thirds), p: b }
 }
 
 priv fn Font.trace(f: Font, g: u64, p: Pen, mut out: Vec<Seg>, depth: u64) {
@@ -176,20 +176,20 @@ priv fn Font.trace(f: Font, g: u64, p: Pen, mut out: Vec<Seg>, depth: u64) {
             let ix = first + j
             let q = p.at(xs[ix], ys[ix])
             if flags[ix] & 1 != 0 {
-                if bent { out.push(curve(here, ctrl, q)) } else { out.push(.Line(q)) }
+                if bent { out.push(quadratic_as_cubic(here, ctrl, q)) } else { out.push(.Line(q)) }
                 here = q
                 bent = false
             } else {
                 if bent {
                     let mid = pt((ctrl.x + q.x) * 0.5, (ctrl.y + q.y) * 0.5)
-                    out.push(curve(here, ctrl, mid))
+                    out.push(quadratic_as_cubic(here, ctrl, mid))
                     here = mid
                 }
                 ctrl = q
                 bent = true
             }
         }
-        if bent { out.push(curve(here, ctrl, start)) }
+        if bent { out.push(quadratic_as_cubic(here, ctrl, start)) }
         out.push(.Close)
         first = last + 1
     }

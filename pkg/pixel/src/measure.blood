@@ -74,14 +74,16 @@ pub fn Measure.longest(m: Measure, face: u64, size: f32, text: [u8]) -> f32 {
     best * size
 }
 
+priv struct Break { stop: u64, next: u64, width: f32 }
+
 /// Break a text into lines no wider than `width`, or only at its newlines when `width` is 0. Words
 /// stay whole while they fit on a line by themselves, but for the places `parts` tells. There is always at least one row, and a text
 /// that ends in a newline has an empty one after it, for the caret.
 pub fn Measure.rows(m: Measure, face: u64, size: f32, width: f32, text: [u8]) -> Vec<Row> {
     let out: Vec<Row> = []
     let from: u64 = 0
-    let (stop, next): (u64, u64) = (0, 0)
-    let (w, at_stop): (f32, f32) = (0.0, 0.0)
+    let split_at: Option<Break> = .None
+    let w: f32 = 0.0
     let was: u32 = 32
     let i: u64 = 0
     while i < text.len() {
@@ -92,34 +94,30 @@ pub fn Measure.rows(m: Measure, face: u64, size: f32, width: f32, text: [u8]) ->
         if c == 10 {
             out.push(Row { from, to: here, w })
             from = i
-            next = i
+            split_at = .None
             w = 0.0
             continue
         }
         let step = m.advance(face, c) * size
         if c == 32 {
-            stop = here
-            at_stop = w
-            next = i
+            split_at = .Some(Break { stop: here, next: i, width: w })
             w += step
             continue
         }
         if split && here > from {
-            stop = here
-            at_stop = w
-            next = here
+            split_at = .Some(Break { stop: here, next: here, width: w })
         }
         if width > 0.0 && w + step > width && here > from {
-            if next > from {
-                out.push(Row { from, to: stop, w: at_stop })
-                from = next
+            if split_at is .Some(at) {
+                out.push(Row { from, to: at.stop, w: at.width })
+                from = at.next
                 w = m.width(face, size, text[from..here])
             } else {
                 out.push(Row { from, to: here, w })
                 from = here
                 w = 0.0
             }
-            next = from
+            split_at = .None
         }
         w += step
     }

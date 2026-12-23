@@ -169,7 +169,7 @@ fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
     let full = std.simd.f32x4.splat(alpha.min(1.0) * 256.0)
     let one = std.simd.f32x4.splat(1.0)
     let zero = std.simd.f32x4.splat(0.0)
-    let summed = s.mask.summed
+    let sum_changes = s.mask.coverage is .Changes
     for y in 0..s.mask.h {
         let from = (s.mask.y + y) * s.w + s.mask.x
         let line = s.px.slice_mut(from, from + w)
@@ -186,7 +186,7 @@ fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
                 bits = bits & (bits - 1)
                 let v = std.simd.f32x4.load_slice(cells, at)
                 std.simd.f32x4.store_slice(zero, mut cells, at)
-                if summed {
+                if sum_changes {
                     if at > x && sum != 0.0 { run(mut line[x..least(at, w)], color, fill_cover(sum, full)) }
                     let c = std.simd.f32x4.to_array(v)
                     let c0 = sum + c[0]
@@ -199,9 +199,11 @@ fn Surface.paint(mut s: Surface, color: u32, alpha: f32) {
                 dab4(mut line, at, color, v * full)
             }
         }
-        if summed && x < w && sum != 0.0 { run(mut line[x..w], color, fill_cover(sum, full)) }
+        if sum_changes && x < w && sum != 0.0 { run(mut line[x..w], color, fill_cover(sum, full)) }
     }
 }
+
+priv const CORNER_INSET: f32 = 0.3
 
 /// A soft-edged rounded box, `blur` pixels from full to nothing, left out where `hid` will be
 /// drawn over it. Both boxes are in plane units; `at` puts them on the frame.
@@ -212,10 +214,10 @@ fn Surface.shade(mut s: Surface, b: RRect, hid: RRect, blur: f32, at: Place, col
     if hw <= 0.0 || hh <= 0.0 || alpha <= 0.0 { return }
     let r = (b.r * at.k).min(hw).min(hh)
     let mid = at.pixel(pt(b.x + b.w * 0.5, b.y + b.h * 0.5))
-    let (c, n) = (at.c / at.k, at.s / at.k)
+    let (c, n) = (at.scaled_cos / at.k, at.scaled_sin / at.k)
     let (ow, oh) = (hw + soft * 0.5, hh + soft * 0.5)
     let (y0, y1) = cells(mid.y - ow * n.abs() - oh * c.abs(), mid.y + ow * n.abs() + oh * c.abs(), s.clip.y0, s.clip.y1)
-    let inset = (hid.r * at.k * 0.3).max(1.0)
+    let inset = (hid.r * at.k * CORNER_INSET).max(1.0)
     let over = at.pixel(pt(hid.x + hid.w * 0.5, hid.y + hid.h * 0.5))
     let (iw, ih) = (hid.w * 0.5 * at.k - inset, hid.h * 0.5 * at.k - inset)
     let zero = std.simd.f32x4.splat(0.0)
@@ -339,9 +341,11 @@ priv fn slide(mut px: [u32], to: u64, from: u64, n: u64) {
 /// A small square of whole pixels, for things too small to have a shape.
 pub fn Surface.speck(mut s: Surface, x: f32, y: f32, side: u64, color: u32) { s.bar(x, y, side, side, color) }
 
+fn round_half_up(x: f32) -> f32 { (x + 0.5).floor() }
+
 /// A rectangle of whole pixels, its top left at the one nearest.
 pub fn Surface.bar(mut s: Surface, x: f32, y: f32, w: u64, h: u64, color: u32) {
-    let (left, top) = ((x + 0.5).floor(), (y + 0.5).floor())
+    let (left, top) = (round_half_up(x), round_half_up(y))
     let (x0, x1) = cells(left, left + w.to_f32(), s.clip.x0, s.clip.x1)
     let (y0, y1) = cells(top, top + h.to_f32(), s.clip.y0, s.clip.y1)
     for j in y0..y1 { for i in x0..x1 { s.px[j * s.w + i] = color } }

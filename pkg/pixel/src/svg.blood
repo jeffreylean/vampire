@@ -14,7 +14,7 @@ pub fn svg_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: 
     if ground is .Some(c) {
         b.push_str("<rect")
         put_box(mut b, box)
-        put_ink(mut b, "fill", c, 1.0)
+        put_ink(mut b, .Fill, c, 1.0)
         b.push_str("/>\n")
     }
     let ids: u64 = 0
@@ -75,7 +75,10 @@ priv fn put_box(mut b: std.bytes.Bytes, box: Box) {
     put_attr(mut b, "height", box.h)
 }
 
-priv fn put_ink(mut b: std.bytes.Bytes, what: str, color: u32, alpha: f32) {
+priv enum Ink { Fill, Stroke }
+
+priv fn put_ink(mut b: std.bytes.Bytes, ink: Ink, color: u32, alpha: f32) {
+    let what = match ink { .Fill => "fill", .Stroke => "stroke" }
     b.push_str(" $what=\"#")
     b.push_hex(color.to_u64(), 6, .Lower)
     b.push_byte('"')
@@ -102,13 +105,15 @@ priv fn put_path(mut b: std.bytes.Bytes, path: [Seg]) {
     }
 }
 
+priv const SIGMA_PER_BLUR: f32 = 0.2236
+
 priv fn Piece.svg(p: Piece, mut b: std.bytes.Bytes, mut ids: u64) {
     match p {
         .Fill { path, color, alpha } => {
             b.push_str("<path d=\"")
             put_path(mut b, path)
             b.push_byte('"')
-            put_ink(mut b, "fill", color, alpha)
+            put_ink(mut b, .Fill, color, alpha)
             b.push_str("/>\n")
         }
         .Stroke { path, width, dash, color, alpha } => {
@@ -116,7 +121,7 @@ priv fn Piece.svg(p: Piece, mut b: std.bytes.Bytes, mut ids: u64) {
             put_path(mut b, path)
             b.push_str("\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"")
             put_attr(mut b, "stroke-width", width)
-            put_ink(mut b, "stroke", color, alpha)
+            put_ink(mut b, .Stroke, color, alpha)
             let (on, off) = dash.beat(width)
             if off > 0.0 {
                 b.push_str(" stroke-dasharray=\"")
@@ -133,14 +138,14 @@ priv fn Piece.svg(p: Piece, mut b: std.bytes.Bytes, mut ids: u64) {
             b.push_str("<filter id=\"f$id\" filterUnits=\"userSpaceOnUse\"")
             put_box(mut b, all)
             b.push_str("><feGaussianBlur")
-            put_attr(mut b, "stdDeviation", blur * 0.2236)
+            put_attr(mut b, "stdDeviation", blur * SIGMA_PER_BLUR)
             b.push_str("/></filter><clipPath id=\"c$id\"><path clip-rule=\"evenodd\" d=\"")
             put_path(mut b, rounded(RRect { x: all.x, y: all.y, w: all.w, h: all.h, r: 0.0 }))
             put_path(mut b, under(hid))
             b.push_str("\"/></clipPath><g clip-path=\"url(#c$id)\"><path filter=\"url(#f$id)\" d=\"")
             put_path(mut b, rounded(box))
             b.push_byte('"')
-            put_ink(mut b, "fill", color, alpha)
+            put_ink(mut b, .Fill, color, alpha)
             b.push_str("/></g>\n")
         }
         .Image { box, w, h, rgba, alpha } => {

@@ -59,7 +59,7 @@ pub fn Type.give(mut t: Type, l: Lack, w: u64, h: u64, dx: f32, dy: f32, rgba: [
     let key = gap_key(l.face, l.c)
     let kept = t.given.remove(key) ?? []
     kept.retain { s => s.size != l.size }
-    if kept.len() == SIZES {
+    if kept.len() == SIZES_PER_GLYPH {
         let old = kept[0].size
         kept.retain { s => s.size != old }
         let _ = t.asked.remove(Lack { size: old, ..l })
@@ -68,7 +68,7 @@ pub fn Type.give(mut t: Type, l: Lack, w: u64, h: u64, dx: f32, dy: f32, rgba: [
     t.given.insert(key, move kept)
 }
 
-priv const SIZES: u64 = 8
+priv const SIZES_PER_GLYPH: u64 = 8
 
 priv fn gap_key(face: u64, c: u32) -> u64 { least(face, 1) << 32 | c.to_u64() }
 
@@ -89,14 +89,14 @@ fn Stamp.over(s: Stamp, at: Pt, size: f32) -> Box {
     Box { x: at.x + s.dx * k, y: at.y + s.dy * k, w: s.art.w.to_f32() * k, h: s.art.h.to_f32() * k }
 }
 
-fn step_of(size: f32) -> u32 {
+fn requested_size(size: f32) -> u32 {
     let n = size.ceil().to_u32()
     if n <= 48 { std.num.max(n, 8) } else { std.num.min((n + 15) / 16 * 16, 256) }
 }
 
 fn Type.want(mut t: Type, face: u64, c: u32, text: [u8], size: f32) {
     if t.fonts.len() == 0 { return }
-    let l = Lack { c, face: least(face, 1), size: step_of(size) }
+    let l = Lack { c, face: least(face, 1), size: requested_size(size) }
     if t.asked.insert(l) {
         t.lacks.push(l)
         t.spelled.insert(c, std.text.from_utf8_lossy(text))
@@ -138,7 +138,7 @@ fn Type.hole(t: Type, face: u64, c: u32, size: f32, at: Pt) -> Vec<Seg> {
     rounded(RRect { x: at.x + w * 0.1, y: at.y - h, w: w * 0.8, h, r: size * 0.1 })
 }
 
-const HOLE: f32 = 0.22
+const HOLE_ALPHA: f32 = 0.22
 
 priv const ATLAS_MAX: u64 = 2_000_000
 
@@ -156,7 +156,7 @@ fn Type.get(mut t: Type, font: u64, g: u32, quarters: u64, shift: u64) -> Glyph 
     if path.len() > 0 {
         let b = bounds(path)
         let (x, y) = (b.x.floor(), b.y.floor())
-        t.trail.lay(path, Place { from: pt(x, y), to: pt(0.0, 0.0), c: 1.0, s: 0.0, k: 1.0 }, 0.0)
+        t.trail.lay(path, Place { from: pt(x, y), to: pt(0.0, 0.0), scaled_cos: 1.0, scaled_sin: 0.0, k: 1.0 }, 0.0)
         let (w, h) = ((b.x + b.w - x).ceil().to_u64(), (b.y + b.h - y).ceil().to_u64())
         t.mask.open(Clip { x0: 0, y0: 0, x1: w, y1: h })
         t.mask.fill(t.trail)

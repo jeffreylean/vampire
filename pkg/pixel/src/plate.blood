@@ -57,22 +57,27 @@ fn Box.grow(b: Box, by: f32) -> Box { Box { x: b.x - by, y: b.y - by, w: b.w + b
 
 fn reach_of(b: RRect, blur: f32) -> Box { Box { x: b.x, y: b.y, w: b.w, h: b.h }.grow(blur * 0.5) }
 
+priv const LINE_HEIGHT_EM: f32 = 1.3
+priv const GLYPH_OVERHANG_EM: f32 = 0.3
+
 fn Mark.reach(m: Mark, with: Measure) -> Box {
     match m {
         .Fill { path, .. } => bounds(path)
         .Stroke { path, width, .. } => bounds(path).grow(width * 0.5)
         .Shade { box, blur, .. } => reach_of(box, blur)
-        .Words { face, size, at, text, .. } => Box { x: at.x, y: at.y - size, w: with.width(face, size, text), h: size * 1.3 }.grow(size * 0.3)
+        .Words { face, size, at, text, .. } => Box { x: at.x, y: at.y - size, w: with.width(face, size, text), h: size * LINE_HEIGHT_EM }.grow(size * GLYPH_OVERHANG_EM)
         .Picture { box, .. } => box
     }
 }
+
+priv const QUARTER_CIRCLE_INSET: f32 = 0.44771525
 
 /// A rounded box as a path, clockwise from the top left.
 pub fn rounded(b: RRect) -> Vec<Seg> {
     let r = b.r.min(b.w * 0.5).min(b.h * 0.5)
     let (x1, y1) = (b.x + b.w, b.y + b.h)
     if r <= 0.0 { return [.Move(pt(b.x, b.y)), .Line(pt(x1, b.y)), .Line(pt(x1, y1)), .Line(pt(b.x, y1)), .Close] }
-    let q = r * 0.44771525
+    let q = r * QUARTER_CIRCLE_INSET
     [
         .Move(pt(b.x + r, b.y)), .Line(pt(x1 - r, b.y)), .Cubic { b: pt(x1 - q, b.y), c: pt(x1, b.y + q), p: pt(x1, b.y + r) }
         .Line(pt(x1, y1 - r)), .Cubic { b: pt(x1, y1 - q), c: pt(x1 - q, y1), p: pt(x1 - r, y1) }
@@ -118,19 +123,20 @@ priv fn Surface.fill(mut s: Surface, path: [Seg], at: Place, color: u32, alpha: 
     s.paint(color, alpha)
 }
 
-const KEPT: f32 = 96.0
+priv const MIN_TEXT_PIXELS: f32 = 1.5
+priv const MAX_CACHED_GLYPH_PIXELS: f32 = 96.0
 
 priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8], at: Place, color: u32, alpha: f32, mut t: Type) {
     let tall = size * at.k
-    if tall < 1.5 { return }
-    if at.s != 0.0 || tall > KEPT {
+    if tall < MIN_TEXT_PIXELS { return }
+    if at.scaled_sin != 0.0 || tall > MAX_CACHED_GLYPH_PIXELS {
         let line = t.line(face, size, from, text)
         s.fill(line.path, at, color, alpha)
         for g in line.gaps { s.gap(face, g.c, text[g.from..g.to], size, g.at, at, color, alpha, mut t) }
         return
     }
     let start = at.pixel(from)
-    let (pen, base) = (start.x.to_f64(), (start.y + 0.5).floor())
+    let (pen, base) = (start.x.to_f64(), round_half_up(start.y))
     let quarters = (tall * 4.0 + 0.5).to_u64()
     let strength = cover(alpha)
     let i: u64 = 0
@@ -158,15 +164,15 @@ priv fn Surface.words(mut s: Surface, face: u64, size: f32, from: Pt, text: [u8]
 priv fn Surface.gap(mut s: Surface, face: u64, code: u32, text: [u8], size: f32, from: Pt, at: Place, color: u32, alpha: f32, mut t: Type) {
     let tall = size * at.k
     t.want(face, code, text, tall)
-    let .Some(g) = t.stamp(face, code, step_of(tall)) else {
-        s.fill(t.hole(face, code, size, from), at, color, alpha * HOLE)
+    let .Some(g) = t.stamp(face, code, requested_size(tall)) else {
+        s.fill(t.hole(face, code, size, from), at, color, alpha * HOLE_ALPHA)
         return
     }
     let tint: Option<u32> = if g.tint { .Some(color) } else { .None }
     let k = tall / g.size.to_f32()
-    if at.s == 0.0 && (k - 1.0).abs() < 0.04 {
+    if at.scaled_sin == 0.0 && (k - 1.0).abs() < 0.04 {
         let p = at.pixel(from)
-        let whole = Place { from: pt(0.0, 0.0), to: pt(0.0, 0.0), c: 1.0, s: 0.0, k: 1.0 }
+        let whole = Place { from: pt(0.0, 0.0), to: pt(0.0, 0.0), scaled_cos: 1.0, scaled_sin: 0.0, k: 1.0 }
         s.art(g.art, Box { x: (p.x + g.dx).round(), y: (p.y + g.dy).round(), w: g.art.w.to_f32(), h: g.art.h.to_f32() }, whole, alpha, tint)
         return
     }
@@ -177,7 +183,7 @@ priv fn Surface.gap(mut s: Surface, face: u64, code: u32, text: [u8], size: f32,
 @overflow(wrap)
 priv fn Surface.glyph(mut s: Surface, q: Glyph, x: i64, y: i64, atlas: [u32], color: u32, strength: u32) {
     let (cx0, cy0, cx1, cy1) = (s.clip.x0.to_i64(), s.clip.y0.to_i64(), s.clip.x1.to_i64(), s.clip.y1.to_i64())
-    let spread = std.simd.u32x4.from_array([0x100_0000, 0x1_0000, 0x100, 1])
+    let byte_to_lane = std.simd.u32x4.from_array([0x100_0000, 0x1_0000, 0x100, 1])
     let force = std.simd.u32x4.splat(strength)
     for row in 0..q.h {
         let py = y + row.to_i64()
@@ -187,7 +193,7 @@ priv fn Surface.glyph(mut s: Surface, q: Glyph, x: i64, y: i64, atlas: [u32], co
             let word = atlas[q.at + row * q.words + b]
             if word == 0 { continue }
             let px = x + (b * 4).to_i64()
-            let c = std.simd.u32x4.splat(word) * spread >> 24
+            let c = std.simd.u32x4.splat(word) * byte_to_lane >> 24
             let a = (c + (c >> 7)) * force >> 8
             if px >= cx0 && px + 4 <= cx1 {
                 let i = line + px.to_u64()

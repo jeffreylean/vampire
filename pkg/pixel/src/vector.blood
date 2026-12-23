@@ -17,6 +17,8 @@ fn Plate.pieces(p: Plate, t: Type, pics: Pictures) -> Vec<Piece> {
     move out
 }
 
+priv const IMAGE_PIXELS_PER_UNIT: f32 = 3.0
+
 priv fn Mark.pieces(m: Mark, t: Type, pics: Pictures, mut out: Vec<Piece>) {
     match m {
         .Fill { path, color, alpha } => out.push(.Fill { path: path.clone(), color, alpha })
@@ -27,7 +29,7 @@ priv fn Mark.pieces(m: Mark, t: Type, pics: Pictures, mut out: Vec<Piece>) {
             if line.path.len() > 0 { out.push(.Fill { path: std.mem.take(mut line.path), color, alpha }) }
             for g in line.gaps {
                 let .Some(s) = t.stamp(face, g.c, 256) else {
-                    out.push(.Fill { path: t.hole(face, g.c, size, g.at), color, alpha: alpha * HOLE })
+                    out.push(.Fill { path: t.hole(face, g.c, size, g.at), color, alpha: alpha * HOLE_ALPHA })
                     continue
                 }
                 let rgba = s.art.straight(0)
@@ -42,7 +44,7 @@ priv fn Mark.pieces(m: Mark, t: Type, pics: Pictures, mut out: Vec<Piece>) {
                 blank(box, alpha).pieces(t, pics, mut out)
                 return
             }
-            let l = a.level((box.w * 3.0).max(box.h * 3.0 * a.w.to_f32() / a.h.to_f32()))
+            let l = a.level((box.w * IMAGE_PIXELS_PER_UNIT).max(box.h * IMAGE_PIXELS_PER_UNIT * a.w.to_f32() / a.h.to_f32()))
             out.push(.Image { box, w: a.halves[l].w, h: a.halves[l].h, rgba: a.straight(l), alpha })
         }
     }
