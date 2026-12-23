@@ -5,7 +5,7 @@ fn outline(kind: board.Kind, b: pixel.Box, r: f32) -> Vec<pixel.Seg> {
     match kind {
         .Ellipse => {
             let (hw, hh) = (b.w * 0.5, b.h * 0.5)
-            let (x, y) = (hw * ROUND, hh * ROUND)
+            let (x, y) = (hw * QUARTER_CIRCLE_HANDLE, hh * QUARTER_CIRCLE_HANDLE)
             [
                 .Move(pixel.pt(c.x, b.y))
                 .Cubic { b: pixel.pt(c.x + x, b.y), c: pixel.pt(b.x + b.w, c.y - y), p: pixel.pt(b.x + b.w, c.y) }
@@ -23,7 +23,7 @@ fn outline(kind: board.Kind, b: pixel.Box, r: f32) -> Vec<pixel.Seg> {
                 let cut = r.min(board.far(board.from_to(p, next)) * 0.3)
                 let (from, to) = (board.plus(p, board.unit(board.from_to(p, was)), cut), board.plus(p, board.unit(board.from_to(p, next)), cut))
                 out.push(if i == 0 { .Move(from) } else { .Line(from) })
-                out.push(quad(from, p, to))
+                out.push(pixel.quadratic_as_cubic(from, p, to))
             }
             out.push(.Close)
             move out
@@ -86,9 +86,9 @@ priv fn over_corner(p: pixel.Pt, hw: f32, hh: f32, r: f32) -> f32 {
     (board.far(q) - r).max(0.0)
 }
 
-priv fn bend(b: pixel.Box) -> f32 { (b.w.min(b.h) * 0.22).min(10.0) }
+priv fn corner_radius(b: pixel.Box) -> f32 { (b.w.min(b.h) * 0.22).min(10.0) }
 
-priv fn outside(l: (pixel.Pt, pixel.Pt), boxes: Vec<pixel.Box>) -> Vec<(pixel.Pt, pixel.Pt)> {
+priv fn cut_diagonal(l: (pixel.Pt, pixel.Pt), boxes: Vec<pixel.Box>) -> Vec<(pixel.Pt, pixel.Pt)> {
     let d = board.from_to(l.0, l.1)
     let parts: Vec<(f32, f32)> = [(0.0, 1.0)]
     for b in boxes {
@@ -109,7 +109,7 @@ priv fn outside(l: (pixel.Pt, pixel.Pt), boxes: Vec<pixel.Box>) -> Vec<(pixel.Pt
 fn shape(i: board.Item, b: pixel.Box, d: Dye, words: Vec<pixel.Box>, mut out: Vec<pixel.Mark>) {
     let h = Hand.of(i)
     let by_hand = i.rough > 0.0
-    let r = bend(b)
+    let r = corner_radius(b)
     match i.fill {
         .None => {}
         .Soft | .Solid => {
@@ -129,17 +129,17 @@ fn shape(i: board.Item, b: pixel.Box, d: Dye, words: Vec<pixel.Box>, mut out: Ve
     out.push(.Stroke { path: outline(i.kind, b, r), width: i.width, dash: i.dash, color, alpha: 1.0 })
 }
 
-priv const WIRE: f32 = 1.5
+priv const HATCH_WIDTH: f32 = 1.5
 
 fn hatch(i: board.Item, all: Vec<(pixel.Pt, pixel.Pt)>, words: Vec<pixel.Box>, color: u32, mut h: Hand) -> pixel.Mark {
     let lines: Vec<(pixel.Pt, pixel.Pt)> = []
-    for l in all { lines.append_move(outside(l, words)) }
+    for l in all { lines.append_move(cut_diagonal(l, words)) }
     let path: Vec<pixel.Seg> = []
     for l in lines {
-        if i.rough > 0.0 { track(h.line(l.0, l.1, WIRE, 0.0), mut path) } else {
+        if i.rough > 0.0 { track(h.line(l.0, l.1, HATCH_WIDTH, 0.0), mut path) } else {
             path.push(.Move(l.0))
             path.push(.Line(l.1))
         }
     }
-    .Stroke { path: move path, width: WIRE, dash: .Solid, color, alpha: 1.0 }
+    .Stroke { path: move path, width: HATCH_WIDTH, dash: .Solid, color, alpha: 1.0 }
 }

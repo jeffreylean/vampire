@@ -1,44 +1,45 @@
 namespace look
 
-priv const WIDE: f32 = 12.0
+priv const MIN_MARKER_WIDTH: f32 = 12.0
 
-priv const SHEER: f32 = 0.42
+priv const MARKER_ALPHA: f32 = 0.42
+
+@derive(Copy)
+priv struct Sample { at: pixel.Pt, pressure: f32 }
 
 fn ink(i: board.Item, d: Dye, mut out: Vec<pixel.Mark>) {
     let line = i.trail()
     if line.len() == 0 { return }
     if !(i.ink.nib is .Marker) {
-        i.press(mut line)
-        out.push(drawn([move line], i.width, .Solid, d.line))
+        out.push(drawn([i.pen(line)], i.width, .Solid, d.line))
         return
     }
-    for l in mut line { l.r = 0.0 }
     let path: Vec<pixel.Seg> = []
-    track(thinned(line), mut path)
-    out.push(.Stroke { path: move path, width: i.width.max(WIDE), dash: .Solid, color: d.solid, alpha: SHEER })
+    track(thinned([Dab { at: l.at, r: 0.0 } for l in line]), mut path)
+    out.push(.Stroke { path: move path, width: i.width.max(MIN_MARKER_WIDTH), dash: .Solid, color: d.solid, alpha: MARKER_ALPHA })
 }
 
-priv fn board.Item.trail(i: board.Item) -> Vec<Dab> {
-    let raw: Vec<Dab> = []
+priv fn board.Item.trail(i: board.Item) -> Vec<Sample> {
+    let raw: Vec<Sample> = []
     let pts = i.stroke()
     for k in 0..pts.len() {
         let near = k > 0 && board.far(board.from_to(raw[raw.len() - 1].at, pts[k])) < 0.8 + i.width * 0.3
         if near && (k + 1 < pts.len() || raw.len() < 2) { continue }
         if near { raw.truncate(raw.len() - 1) }
-        raw.push(Dab { at: pts[k], r: i.ink.pts[k * 3 + 2] })
+        raw.push(Sample { at: pts[k], pressure: i.ink.pts[k * 3 + 2] })
     }
     let n = raw.len()
     if n < 3 { return move raw }
-    let soft: Vec<Dab> = [raw[0]]
+    let soft: Vec<Sample> = [raw[0]]
     for k in 1..n - 1 {
         let (a, b) = (board.from_to(raw[k - 1].at, raw[k].at), board.from_to(raw[k].at, raw[k + 1].at))
         let calm = board.far(a).max(board.far(b)) < 6.0 && board.dot(board.unit(a), board.unit(b)) > 0.3
-        soft.push(if calm { Dab { at: board.middle(raw[k].at, board.middle(raw[k - 1].at, raw[k + 1].at)), r: (raw[k - 1].r + raw[k].r * 2.0 + raw[k + 1].r) * 0.25 } } else { raw[k] })
+        soft.push(if calm { Sample { at: board.middle(raw[k].at, board.middle(raw[k - 1].at, raw[k + 1].at)), pressure: (raw[k - 1].pressure + raw[k].pressure * 2.0 + raw[k + 1].pressure) * 0.25 } } else { raw[k] })
     }
     soft.push(raw[n - 1])
     let pts = [d.at for d in soft]
     let ways = bearings(pts)
-    let out: Vec<Dab> = [soft[0]]
+    let out: Vec<Sample> = [soft[0]]
     for k in 1..n {
         let (p, q) = (soft[k - 1], soft[k])
         let step = board.from_to(p.at, q.at)
@@ -46,12 +47,12 @@ priv fn board.Item.trail(i: board.Item) -> Vec<Dab> {
         let parts = (len / 8.0).ceil().min(200.0)
         if parts > 1.0 {
             let straight = board.unit(step)
-            let (from, to) = (if k == 1 || sharp(soft, k - 1) { straight } else { ways[k - 1] }, if k + 1 == n || sharp(soft, k) { straight } else { ways[k] })
+            let (from, to) = (if k == 1 || sharp(pts[k - 2], pts[k - 1], pts[k]) { straight } else { ways[k - 1] }, if k + 1 == n || sharp(pts[k - 1], pts[k], pts[k + 1]) { straight } else { ways[k] })
             let (u, v) = (board.plus(p.at, from, len / 3.0), board.plus(q.at, to, -len / 3.0))
             let bow = board.Bow { a: p.at, b: u, c: v, d: q.at }
             for j in 1..parts.to_u64() {
                 let t = j.to_f32() / parts
-                out.push(Dab { at: bow.at(t), r: p.r + (q.r - p.r) * t })
+                out.push(Sample { at: bow.at(t), pressure: p.pressure + (q.pressure - p.pressure) * t })
             }
         }
         out.push(q)
@@ -59,9 +60,9 @@ priv fn board.Item.trail(i: board.Item) -> Vec<Dab> {
     move out
 }
 
-priv fn board.Item.press(i: board.Item, mut line: Vec<Dab>) {
-    let even = true
-    for l in line { even = even && (l.r - line[0].r).abs() < 0.004 }
+priv fn board.Item.pen(i: board.Item, line: Vec<Sample>) -> Vec<Dab> {
+    let out: Vec<Dab> = Vec.with_capacity(line.len())
+    let simulate_pressure = line.all({ l => (l.pressure - line[0].pressure).abs() < 0.004 })
     let len: f32 = 0.0
     let at: Vec<f32> = [0.0]
     for k in 1..line.len() {
@@ -71,12 +72,13 @@ priv fn board.Item.press(i: board.Item, mut line: Vec<Dab>) {
     let (first, last) = ((len * 0.25).min(i.width * 4.0).max(0.01), (len * 0.4).min(i.width * 9.0).max(0.01))
     let now: f32 = 0.5
     for k in 0..line.len() {
-        if even {
+        if simulate_pressure {
             let speed = if k > 0 { ((at[k] - at[k - 1]) / 9.0).min(1.0) } else { 0.5 }
             now += (0.78 - speed * 0.5 - now) * 0.16
-        } else { now = line[k].r }
+        } else { now = line[k].pressure }
         let (a, b) = ((at[k] / first).min(1.0), ((len - at[k]) / last).min(1.0))
         let tip: f32 = if len < i.width { 1.0 } else { (0.4 + 0.6 * a * (2.0 - a)) * (0.22 + 0.78 * b * (2.0 - b)) }
-        line[k].r = i.width * 0.5 * (0.45 + now * 1.1) * tip
+        out.push(Dab { at: line[k].at, r: i.width * 0.5 * (0.45 + now * 1.1) * tip })
     }
+    move out
 }

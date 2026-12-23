@@ -23,19 +23,28 @@ pub struct Palette {
     dyes: [Dye; 8]
 }
 
-priv const DAY: [(u32, u32, u32, bool); 8] = [
-    (0x2b2a31, 0x2b2a31, 0x2b2a31, true), (0x7d7a85, 0x7d7a85, 0x73707b, true)
-    (0xc8443f, 0xe0554f, 0xc8443f, true), (0xc8691c, 0xee8a3a, 0xee9348, false)
-    (0xa98408, 0xf2c230, 0xefc54a, false), (0x3b8a55, 0x46a86a, 0x2f7d49, true)
-    (0x2f72c4, 0x3f87e0, 0x2f72c4, true), (0x7554c9, 0x8b69e0, 0x7554c9, true)
+@derive(Copy)
+priv struct Swatch { line: u32, tint: u32, solid: u32, white_text: bool }
+
+priv const DAY: [Swatch; 8] = [
+    Swatch { line: 0x2b2a31, tint: 0x2b2a31, solid: 0x2b2a31, white_text: true }
+    Swatch { line: 0x7d7a85, tint: 0x7d7a85, solid: 0x73707b, white_text: true }
+    Swatch { line: 0xc8443f, tint: 0xe0554f, solid: 0xc8443f, white_text: true }
+    Swatch { line: 0xc8691c, tint: 0xee8a3a, solid: 0xee9348, white_text: false }
+    Swatch { line: 0xa98408, tint: 0xf2c230, solid: 0xefc54a, white_text: false }
+    Swatch { line: 0x3b8a55, tint: 0x46a86a, solid: 0x2f7d49, white_text: true }
+    Swatch { line: 0x2f72c4, tint: 0x3f87e0, solid: 0x2f72c4, white_text: true }
+    Swatch { line: 0x7554c9, tint: 0x8b69e0, solid: 0x7554c9, white_text: true }
 ]
 
 priv const NIGHT: [u32; 8] = [0xe4e2ea, 0x9a97a5, 0xf0807a, 0xf0a060, 0xe6c65a, 0x7cc795, 0x7db2f2, 0xb39cf5]
 
-priv const LAMPLIT: [u32; 8] = [0x453f38, 0x4a4852, 0x6e3b40, 0x70482b, 0x61512a, 0x325846, 0x334f70, 0x50457a]
+priv const NIGHT_PAPER: [u32; 8] = [0x453f38, 0x4a4852, 0x6e3b40, 0x70482b, 0x61512a, 0x325846, 0x334f70, 0x50457a]
 
 /// The least contrast text may have.
 pub const CLEAR: f32 = 4.5
+
+priv const INK_TINT: f32 = 0.09
 
 pub fn Palette.of(dark: bool) -> Palette {
     let none = Dye { line: 0, soft: 0, paper: 0, hatch: 0, solid: 0, rim: 0, on: 0, word: 0 }
@@ -45,16 +54,16 @@ pub fn Palette.of(dark: bool) -> Palette {
         Palette { dark, ground: 0xf6f5f2, dot: 0xd9d7d1, card: 0xffffff, edge: 0xd8d6d0, text: 0x1f1e24, muted: 0x6d6a76, accent: 0x6b57c8, shadow: 0x2a2438, shade: 0.15, dyes: [none; 8] }
     }
     for i in 0..8u64 {
-        let (line, tint, solid, white) = if dark { (NIGHT[i], NIGHT[i], NIGHT[i], false) } else { DAY[i] }
-        let some: f32 = if i == 0 { 0.09 } else if dark { 0.18 } else { 0.17 }
+        let swatch = if dark { Swatch { line: NIGHT[i], tint: NIGHT[i], solid: NIGHT[i], white_text: false } } else { DAY[i] }
+        let soft_tint: f32 = if i == 0 { INK_TINT } else if dark { 0.18 } else { 0.17 }
         p.dyes[i] = Dye {
-            line, solid
-            soft: blend(p.card, tint, some)
-            paper: if dark { LAMPLIT[i] } else if i > 0 { blend(p.card, tint, 0.34) } else { 0xfbf3dc }
-            hatch: blend(p.ground, tint, if dark { 0.35 } else { 0.5 })
-            rim: if white { solid } else { line }
-            on: if dark { p.ground } else if white { p.card } else { p.text }
-            word: p.readable(line)
+            line: swatch.line, solid: swatch.solid
+            soft: blend(p.card, swatch.tint, soft_tint)
+            paper: if dark { NIGHT_PAPER[i] } else if i > 0 { blend(p.card, swatch.tint, 0.34) } else { 0xfbf3dc }
+            hatch: blend(p.ground, swatch.tint, if dark { 0.35 } else { 0.5 })
+            rim: if swatch.white_text { swatch.solid } else { swatch.line }
+            on: if dark { p.ground } else if swatch.white_text { p.card } else { p.text }
+            word: p.readable(swatch.line)
         }
     }
     p

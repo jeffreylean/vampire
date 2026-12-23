@@ -3,9 +3,9 @@ namespace look
 priv const RING: f32 = 5.0
 priv const HALO: f32 = 1.5
 
-priv const AIR: f32 = 3.0
+priv const TARGET_GAP: f32 = 3.0
 
-priv const BREAK: pixel.Pt = pixel.Pt { x: 7.0, y: 1.0 }
+priv const LABEL_PADDING: pixel.Pt = pixel.Pt { x: 7.0, y: 1.0 }
 
 priv fn port_of(b: board.Board, e: board.End) -> Option<view board.Item> {
     let .Some(s) = b.find(e.id) else { return .None }
@@ -20,13 +20,13 @@ fn port(b: board.Board, e: board.End, at: pixel.Pt, p: Palette) -> Option<Vec<pi
 }
 
 @derive(Copy)
-struct Finish { head: board.Head, gap: f32, long: f32, under: f32 }
+struct Finish { head: board.Head, tip_gap: f32, head_length: f32, overlap_fraction: f32 }
 
 priv fn finish(b: board.Board, e: board.End, head: board.Head, width: f32) -> Finish {
-    let gap = if port_of(b, e) is .Some(_) { if head is .None { 0.0 } else { RING + HALO } } else if b.find(e.id) is .Some(s) && !(head is .None) {
-        AIR + if b.slots[s].item.kind.is_shape() { b.slots[s].item.width * 0.5 } else { 0.0 }
+    let tip_gap = if port_of(b, e) is .Some(_) { if head is .None { 0.0 } else { RING + HALO } } else if b.find(e.id) is .Some(s) && !(head is .None) {
+        TARGET_GAP + if b.slots[s].item.kind.is_shape() { b.slots[s].item.width * 0.5 } else { 0.0 }
     } else { 0.0 }
-    let (long, under): (f32, f32) = match head {
+    let (head_length, overlap_fraction): (f32, f32) = match head {
         .None => (0.0, 0.0)
         .Fang => (10.5 + width * 2.9, 0.18)
         .Open => (7.0 + width * 2.2, 1.0)
@@ -34,7 +34,7 @@ priv fn finish(b: board.Board, e: board.End, head: board.Head, width: f32) -> Fi
         .Ring => (5.0 + width * 2.6, 0.0)
         .Bar => (width, 0.5)
     }
-    Finish { head, gap, long, under }
+    Finish { head, tip_gap, head_length, overlap_fraction }
 }
 
 /// How wide the strand is along its way, 0 to 1: slim where it leaves, fullest past the middle.
@@ -49,10 +49,10 @@ fn arrow(b: board.Board, i: board.Item, p: Palette, words: Vec<board.Words>, mut
     if way.legs.len() == 0 { return }
     let d = p.dye(i.hue)
     let (tail, head) = (finish(b, i.line.from, i.line.tail, i.width), finish(b, i.line.to, i.line.head, i.width))
-    let need = tail.gap + tail.long + head.gap + head.long
+    let need = tail.tip_gap + tail.head_length + head.tip_gap + head.head_length
     let fit = (way.len * 0.8 / need.max(0.01)).min(1.0)
     let lines: Vec<Vec<Dab>> = []
-    let (from, to) = ((tail.gap + tail.long * (1.0 - tail.under)) * fit, way.len - (head.gap + head.long * (1.0 - head.under)) * fit)
+    let (from, to) = ((tail.tip_gap + tail.head_length * (1.0 - tail.overlap_fraction)) * fit, way.len - (head.tip_gap + head.head_length * (1.0 - head.overlap_fraction)) * fit)
     let flat = i.line.route is .Elbow
     for run in way.around(from, to, words) {
         let line: Vec<Dab> = []
@@ -73,7 +73,7 @@ fn arrow(b: board.Board, i: board.Item, p: Palette, words: Vec<board.Words>, mut
     for e in [(tail, false), (head, true)] {
         let (f, last) = e
         if f.head is .None { continue }
-        let (gap, long) = (f.gap * fit, f.long * fit)
+        let (gap, long) = (f.tip_gap * fit, f.head_length * fit)
         let (tip, back) = if last { (way.at(way.len - gap), way.at(way.len - gap - long)) } else { (way.at(gap), way.at(gap + long)) }
         let dir = if gap + long < 0.01 || f.head is .Bar { if last { wire.head.dir } else { wire.tail.dir } } else { board.unit(board.from_to(back, tip)) }
         f.head.draw(Aim { tip, dir, side: board.aside(dir) }, long, i.width, d.line, mut h, mut out)
@@ -83,7 +83,7 @@ fn arrow(b: board.Board, i: board.Item, p: Palette, words: Vec<board.Words>, mut
 priv fn Way.around(w: Way, from: f32, to: f32, words: Vec<board.Words>) -> Vec<(f32, f32)> {
     if words.len() == 0 { return [(from, to)] }
     let l = words[0].box
-    let box = pixel.Box { x: l.x - BREAK.x, y: l.y - BREAK.y, w: l.w + BREAK.x * 2.0, h: l.h + BREAK.y * 2.0 }
+    let box = pixel.Box { x: l.x - LABEL_PADDING.x, y: l.y - LABEL_PADDING.y, w: l.w + LABEL_PADDING.x * 2.0, h: l.h + LABEL_PADDING.y * 2.0 }
     let out: Vec<(f32, f32)> = []
     let n = std.f32.clamp((to - from) / 3.0, 8.0, 600.0).ceil()
     let step = (to - from) / n

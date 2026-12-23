@@ -31,7 +31,7 @@ pub fn plate_of(b: board.Board, slot: u64, p: Palette, part: Part) -> pixel.Plat
         }
     }
     if part != .Bare { for l in lines { marks.push(.Words { face: l.words.face, size: l.words.size, at: pixel.pt(l.box.x, l.box.y + (pixel.LEADING + b.measure.cap) * 0.5 * l.words.size), text: std.bytes.of_str(i.text[l.words.from..l.words.to]), color: l.color, alpha: 1.0 }) } }
-    if part != .Words && !i.link.is_empty() { badge(i, corner(b, i, box, words), p, mut marks) }
+    if part != .Words && !i.link.is_empty() { badge(i, badge_position(b, i, box, words), p, mut marks) }
     pixel.Plate { marks: move marks, turn: if i.kind is .Arrow { 0.0 } else { i.turn }, about: board.center(box), alpha: i.alpha }
 }
 
@@ -119,7 +119,7 @@ priv fn frame(i: board.Item, b: pixel.Box, p: Palette, mut out: Vec<pixel.Mark>)
     out.push(.Stroke { path: pixel.rounded(round_box(b, 14.0)), width: 1.5, dash: i.dash, color: if plain { blend(p.edge, p.muted, 0.3) } else { blend(p.ground, d.line, 0.55) }, alpha: 1.0 })
 }
 
-priv fn corner(b: board.Board, i: board.Item, box: pixel.Box, words: Vec<board.Words>) -> pixel.Pt {
+priv fn badge_position(b: board.Board, i: board.Item, box: pixel.Box, words: Vec<board.Words>) -> pixel.Pt {
     if i.kind is .Text { return pixel.pt(box.x + box.w + 12.0, box.y + 8.0) }
     if !(i.kind is .Arrow) { return pixel.pt(box.x + box.w - 3.0, box.y + 3.0) }
     if words.len() > 0 { return pixel.pt(words[0].box.x + words[0].box.w + 13.0, words[0].box.y + 4.0) }

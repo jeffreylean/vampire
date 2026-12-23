@@ -4,11 +4,8 @@ namespace look
 @derive(Copy)
 struct Dab { at: pixel.Pt, r: f32 }
 
-priv const ROUND: f32 = 0.5522847
-
-priv fn quad(a: pixel.Pt, c: pixel.Pt, p: pixel.Pt) -> pixel.Seg {
-    .Cubic { b: board.plus(a, board.from_to(a, c), 2.0 / 3.0), c: board.plus(p, board.from_to(p, c), 2.0 / 3.0), p }
-}
+const QUARTER_CIRCLE_HANDLE: f32 = 0.5522847
+priv const MAX_NEIGHBOR_RATIO: f32 = 2.5
 
 /// The way a line goes at each of its points, of which it has two or more: along the circle through
 /// that point and its neighbours.
@@ -29,14 +26,14 @@ fn ease(pts: [pixel.Pt], mut out: Vec<pixel.Seg>) {
     let ways = bearings(pts)
     let steps = [board.far(board.from_to(pts[i - 1], pts[i])) for i in 1..pts.len()]
     for i in 0..steps.len() {
-        let (before, after) = (steps[i].min(steps[if i > 0 { i - 1 } else { i }] * 2.5), steps[i].min(steps[pixel.least(i + 1, steps.len() - 1)] * 2.5))
+        let (before, after) = (steps[i].min(steps[if i > 0 { i - 1 } else { i }] * MAX_NEIGHBOR_RATIO), steps[i].min(steps[pixel.least(i + 1, steps.len() - 1)] * MAX_NEIGHBOR_RATIO))
         out.push(.Cubic { b: board.plus(pts[i], ways[i], before / 3.0), c: board.plus(pts[i + 1], ways[i + 1], -after / 3.0), p: pts[i + 1] })
     }
 }
 
 priv fn cap(d: Dab, side: pixel.Pt, way: pixel.Pt, mut out: Vec<pixel.Seg>) {
     let (a, top, b) = (board.plus(d.at, side, d.r), board.plus(d.at, way, d.r), board.plus(d.at, side, -d.r))
-    let k = d.r * ROUND
+    let k = d.r * QUARTER_CIRCLE_HANDLE
     out.push(.Cubic { b: board.plus(a, way, k), c: board.plus(top, side, k), p: top })
     out.push(.Cubic { b: board.plus(top, side, -k), c: board.plus(b, way, k), p: b })
 }
@@ -68,7 +65,9 @@ fn thinned(line: Vec<Dab>) -> Vec<Dab> {
     move out
 }
 
-fn sharp(line: Vec<Dab>, k: u64) -> bool { k > 0 && k + 1 < line.len() && board.dot(board.unit(board.from_to(line[k - 1].at, line[k].at)), board.unit(board.from_to(line[k].at, line[k + 1].at))) < 0.25 }
+fn sharp(a: pixel.Pt, b: pixel.Pt, c: pixel.Pt) -> bool {
+    board.dot(board.unit(board.from_to(a, b)), board.unit(board.from_to(b, c))) < 0.25
+}
 
 fn brush(line: Vec<Dab>, mut out: Vec<pixel.Seg>) {
     if line.len() == 0 { return }
@@ -79,7 +78,7 @@ fn brush(line: Vec<Dab>, mut out: Vec<pixel.Seg>) {
     let line = thinned(line)
     let from: u64 = 0
     for i in 1..line.len() {
-        if sharp(line, i) || i + 1 == line.len() {
+        if i + 1 == line.len() || sharp(line[i - 1].at, line[i].at, line[i + 1].at) {
             stretch(line[from..i + 1], mut out)
             from = i
         }
