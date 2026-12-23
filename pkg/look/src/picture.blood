@@ -9,19 +9,34 @@ priv const PIXELS: f32 = 64000000.0
 
 priv struct Taken { plates: Vec<pixel.Plate>, box: pixel.Box, ground: u32, links: Vec<pixel.Link> }
 
-priv fn Shot.take(shot: Shot, b: board.Board) -> Taken {
-    let p = if shot.ids.len() == 0 { Plates.of(b, shot.dark) } else {
-        let selected = Plates.new(shot.dark)
-        selected.update(b, shot.ids)
-        move selected
-    }
-    let out = Taken { plates: [], box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, ground: p.palette.ground, links: [] }
+/// The plates of some items, as if nothing else were on the board. No ids means everything.
+pub fn Plates.some(b: board.Board, ids: Vec<str>, dark: bool) -> Plates {
+    if ids.len() == 0 { return Plates.of(b, dark) }
+    let p = Plates.new(dark)
+    p.update(b, ids)
+    move p
+}
+
+/// Every plate, lowest first, and a box nothing of them is outside of.
+pub fn Plates.all(p: Plates) -> (Vec<pixel.Plate>, pixel.Box) {
+    let out: Vec<pixel.Plate> = []
+    let box = pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     for l in p.layers {
         let looks = p.looks[l.at]
         let k = match l.what { .Whole => looks.whole, .Port { n } => looks.ports[n].ring, .Words { n } => p.lifted[n].words }
-        out.box = if out.plates.len() > 0 { board.both(out.box, k.reach) } else { k.reach }
-        out.plates.push(k.plate.clone())
-        if l.what is .Whole && b.find(looks.id) is .Some(s) && !b.slots[s].item.link.is_empty() { out.links.push(pixel.Link { box: b.bounds(s), to: b.slots[s].item.link.clone() }) }
+        box = if out.len() > 0 { board.both(box, k.reach) } else { k.reach }
+        out.push(k.plate.clone())
+    }
+    (move out, box)
+}
+
+priv fn Shot.take(shot: Shot, b: board.Board) -> Taken {
+    let p = Plates.some(b, shot.ids, shot.dark)
+    let (plates, box) = p.all()
+    let out = Taken { plates: move plates, box, ground: p.palette.ground, links: [] }
+    for s in b.order {
+        let i = b.slots[s].item
+        if !i.link.is_empty() && p.at.contains(i.id) { out.links.push(pixel.Link { box: b.bounds(s), to: i.link.clone() }) }
     }
     let m = shot.margin.max(1.0)
     let (x, y) = ((out.box.x - m).floor(), (out.box.y - m).floor())

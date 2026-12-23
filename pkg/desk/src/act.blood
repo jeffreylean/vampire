@@ -48,6 +48,8 @@ pub enum Act {
     GridSnap
     Snap
     Search
+    /// The things that can be put on a canvas ready made.
+    Shelf
     Help
 }
 
@@ -59,7 +61,7 @@ pub enum Part { Tools, Edit, Arrange, View }
 /// is the page that does it: `Desk.asks` says when.
 pub struct Row { act: Act, name: str, part: Part, keys: str = "", page: bool = false }
 
-pub const ACTS: [Row; 67] = [
+pub const ACTS: [Row; 68] = [
     Row { act: .Use(.Select), name: "Select", part: .Tools, keys: "V 1" }
     Row { act: .Use(.Hand), name: "Hand", part: .Tools, keys: "H" }
     Row { act: .Use(.Rect), name: "Rectangle", part: .Tools, keys: "R 2" }
@@ -126,6 +128,7 @@ pub const ACTS: [Row; 67] = [
     Row { act: .Grid, name: "Grid", part: .View, keys: "⌘'" }
     Row { act: .Snap, name: "Snapping", part: .View, keys: "⌥S" }
     Row { act: .GridSnap, name: "Snap to the grid", part: .View, keys: "⇧⌥S" }
+    Row { act: .Shelf, name: "Shelf", part: .View, keys: "⇧L", page: true }
     Row { act: .Help, name: "Keys", part: .View, keys: "⇧? ?", page: true }
 ]
 
@@ -147,7 +150,7 @@ priv fn act_for(key: str, code: str, mods: Mods) -> Option<Act> {
 pub fn Desk.can(d: Desk, a: Act) -> bool {
     if d.is_dragging() { return a is .Leave | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .Snap | .GridSnap }
     match a {
-        .Use { .. } | .Keep | .Paste | .SelectAll | .Link | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .GridSnap | .Snap | .Search | .Help => true
+        .Use { .. } | .Keep | .Paste | .SelectAll | .Link | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .GridSnap | .Snap | .Search | .Shelf | .Help => true
         .Undo => d.sync.undos.len() > 0
         .Redo => d.sync.redos.len() > 0
         .Copy | .Lock | .CopyStyle | .ZoomPicked => d.picked.len() > 0
@@ -204,7 +207,7 @@ pub fn Desk.act(mut d: Desk, a: Act) {
             d.follow(u.ids.clone())
             if u.back.len() > 0 { d.pick(u.back) }
         }
-        .Cut | .Copy | .Paste | .Link | .Search | .Help => d.asks.push(.Do { act: a })
+        .Cut | .Copy | .Paste | .Link | .Search | .Shelf | .Help => d.asks.push(.Do { act: a })
         .OpenLink => if d.only_picked() is .Some(i) { d.asks.push(.Open { link: i.link.clone() }) }
         .Duplicate => d.duplicate()
         .Delete => d.commit(d.sync.base.drop(d.carried()))

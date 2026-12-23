@@ -75,6 +75,13 @@ pub fn Desk.restyle(mut d: Desk, to: board.Patch, done: bool) {
     }
 }
 
+/// Show things as they were before a restyle that wasn't `done`.
+pub fn Desk.drop_restyle(mut d: Desk) {
+    if !(d.doing is .Restyle { .. }) { return }
+    d.doing = .Nothing
+    d.rest()
+}
+
 priv fn Desk.only_marks(d: Desk) -> bool {
     for id in d.picked.items_view() { if d.shown.find(id) is .Some(s) && !(d.shown.slots[s].item.kind is .Ink && d.shown.slots[s].item.ink.nib is .Marker) { return false } }
     true

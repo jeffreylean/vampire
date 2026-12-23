@@ -2,18 +2,18 @@ namespace desk
 
 /// Some items by themselves, lowest first: arrows that hold on to something else know where they
 /// were, and the open group isn't among their groups.
-priv fn Desk.lifted(d: Desk, ids: Vec<str>) -> Vec<board.Item> {
+priv fn lifted(b: board.Board, ids: Vec<str>, inside: str) -> Vec<board.Item> {
     let with: Set<str> = Set.new()
     for id in ids { with.insert(id.clone()) }
     let out: Vec<board.Item> = []
-    for s in d.sync.base.order {
-        if !with.contains(d.sync.base.slots[s].item.id) { continue }
-        let i = d.sync.base.slots[s].item.clone()
+    for s in b.order {
+        if !with.contains(b.slots[s].item.id) { continue }
+        let i = b.slots[s].item.clone()
         i.lock = false
         i.by = ""
-        if !d.inside.is_empty() && within_group(i.group, d.inside) { i.group = i.group[pixel.least(d.inside.len() + 1, i.group.len())..].clone() }
+        if !inside.is_empty() && within_group(i.group, inside) { i.group = i.group[pixel.least(inside.len() + 1, i.group.len())..].clone() }
         if i.kind is .Arrow {
-            let w = d.sync.base.wire_of(i)
+            let w = b.wire_of(i)
             if i.line.from.last is .None || !i.line.from.id.is_empty() { i.line.from.last = .Some(w.tail.at) }
             if i.line.to.last is .None || !i.line.to.id.is_empty() { i.line.to.last = .Some(w.head.at) }
         }
@@ -60,7 +60,7 @@ priv fn Desk.new_group(mut d: Desk, was: str, within: str, mut groups: Map<str, 
 }
 
 /// Copies of items where they are, as new items not on the board yet.
-fn Desk.copies(mut d: Desk, ids: Vec<str>) -> Vec<board.Item> { d.renew(d.lifted(ids), d.inside.clone()) }
+fn Desk.copies(mut d: Desk, ids: Vec<str>) -> Vec<board.Item> { d.renew(lifted(d.sync.base, ids, d.inside), d.inside.clone()) }
 
 priv fn moved(i: board.Item, by: pixel.Pt) -> board.Item {
     let out = i.clone()
@@ -91,7 +91,7 @@ fn Desk.duplicate(mut d: Desk) { d.put_new(d.copies(d.carried()), pixel.pt(GRID,
 pub fn Desk.copy_text(d: Desk) -> str {
     let ids = d.carried()
     if ids.len() == 0 { ids = d.picked.items() }
-    let items = d.lifted(ids)
+    let items = lifted(d.sync.base, ids, d.inside)
     if items.len() == 0 { return "" }
     let out = std.bytes.Bytes.new()
     out.push_str("{\"name\":\"clipboard\",\"title\":\"\",\"n\":0,\"items\":[")
@@ -124,11 +124,8 @@ pub fn Desk.paste(mut d: Desk, text: str) {
     if text.trim().starts_with("{") {
         let c = try { board.Canvas.read(text)? } catch { board.Bad { why: _ } => board.Canvas { name: "", title: "", n: 0, items: [] } }
         if c.items.len() > 0 {
-            let items = c.items.clone()
-            let b = board.Board.of(move c, d.shown.measure.clone())
-            let box = b.bounds_of([i.id.clone() for i in items]) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-            d.inside = ""
-            d.put_new(d.renew(move items, ""), board.from_to(board.center(box), d.landing()))
+            let ids = [i.id.clone() for i in c.items]
+            d.put_from(board.Board.of(move c, d.shown.measure.clone()), ids, d.landing())
             return
         }
     }
@@ -139,6 +136,13 @@ pub fn Desk.paste(mut d: Desk, text: str) {
     if is_address(words) { i.link = move words }
     if i.fit(d.shown.measure).w > 640.0 { i.w = 640.0 }
     d.put_one(move i)
+}
+
+/// Put items of another board on this one, as new ones with their middle at a point of the plane.
+pub fn Desk.put_from(mut d: Desk, b: board.Board, ids: Vec<str>, at: pixel.Pt) {
+    let .Some(box) = b.bounds_of(ids) else { return }
+    d.inside = ""
+    d.put_new(d.renew(lifted(b, ids, ""), ""), board.from_to(board.center(box), at))
 }
 
 priv fn is_address(s: str) -> bool { (s.starts_with("https://") || s.starts_with("http://")) && s.len() <= 2000 && !s.contains(" ") && !s.contains("\n") }
@@ -183,7 +187,7 @@ pub fn Desk.find(d: Desk, text: str) -> Vec<str> {
     [d.shown.slots[s].item.id.clone() for s in at]
 }
 
-priv fn folded(s: str) -> str {
+fn folded(s: str) -> str {
     let out = ""
     for c in s.chars() { out.push_char(std.text.fold_char(std.text.Char(c))) }
     out
