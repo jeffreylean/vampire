@@ -22,18 +22,15 @@ priv fn Desk.lifted(d: Desk, ids: Vec<str>) -> Vec<board.Item> {
     move out
 }
 
-/// Make items new ones: ids and groups of their own, and on top. Arrows between them stay between
+/// Make items new ones: ids and groups of their own. Arrows between them stay between
 /// them, and an end that held on to anything else is loose where it was. `within` is a group for
 /// them all to be in.
 priv fn Desk.renew(mut d: Desk, move items: Vec<board.Item>, within: str) -> Vec<board.Item> {
     let ids: Map<str, str> = Map.new()
     for i in items { ids.insert(i.id.clone(), d.sync.fresh()) }
     let groups: Map<str, str> = Map.new()
-    let z = d.sync.base.above()
     for i in mut items {
         i.id = ids.get(i.id) ?? i.id.clone()
-        i.z = z
-        z += 1.0
         for head in [false, true] {
             let e = if head { i.line.to.clone() } else { i.line.from.clone() }
             if e.id.is_empty() { continue }
@@ -79,7 +76,7 @@ fn moved(i: board.Item, by: pixel.Pt) -> board.Item {
 
 priv fn Desk.put_new(mut d: Desk, items: Vec<board.Item>, by: pixel.Pt) {
     if items.len() == 0 { return }
-    d.commit([.Put { item: moved(i, by), top: false } for i in items])
+    d.commit([.Put { item: moved(i, by), top: true } for i in items])
     d.use_tool(.Select)
     d.pick([i.id.clone() for i in items])
 }

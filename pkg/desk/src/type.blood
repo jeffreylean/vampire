@@ -57,7 +57,7 @@ fn Desk.type_ops(d: Desk, was: board.Item, made: bool, text: str) -> Vec<board.O
     let i = was.clone()
     i.text = text.clone()
     keep_side(was, mut i, d.shown.measure)
-    if made { return [.Put { item: move i, top: false }] }
+    if made { return [.Put { item: move i, top: true }] }
     if d.sync.base.find(i.id) is .None { [.Put { item: move i, top: false }] } else { [.Set { to: board.Patch.of(move i, [.Text, .X, .Y]) }] }
 }
 

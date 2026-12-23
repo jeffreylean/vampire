@@ -304,7 +304,7 @@ fn Desk.step(mut d: Desk) {
         }
         .Wire { item, left } => {
             let gone = left || d.under(d.plane(d.hand.at), 0.0) != Option.Some(item.line.from.id.clone())
-            let out: Vec<board.Op> = if d.wired(item, gone) is .Some(i) { [.Put { item: i.clone(), top: false }] } else { [] }
+            let out: Vec<board.Op> = if d.wired(item, gone) is .Some(i) { [.Put { item: i.clone(), top: true }] } else { [] }
             d.doing = .Wire { item: move item, left: gone }
             move out
         }
@@ -339,8 +339,8 @@ priv fn Desk.ops_for(mut d: Desk, doing: Doing) -> Vec<board.Op> {
             if mods.shift { by = notched(f.turn + by) - f.turn }
             Warp.turn_by(c, by).ops(d.sync.base, ids, WHOLE)
         }
-        .Draw { item } => [.Put { item: d.drawn(item), top: false }]
-        .Stroke { items } => [.Put { item: i.clone(), top: false } for i in items]
+        .Draw { item } => [put_drawn(d.drawn(item))]
+        .Stroke { items } => [.Put { item: i.clone(), top: true } for i in items]
         .Tip { id, head } => {
             let .Some(i) = d.sync.base.copy_of(id) else { return [] }
             let end = d.loose_or_held(p, i, head)
@@ -500,7 +500,7 @@ priv fn Desk.move_ops(mut d: Desk, ids: Vec<str>, had: Vec<str>, mut twins: Vec<
     }
     if twins.len() == 0 { twins = d.copies(ids) }
     if twins.len() > 0 && !d.picked.contains(twins[0].id) { d.pick([i.id.clone() for i in twins]) }
-    [.Put { item: moved(i, by), top: false } for i in twins]
+    [.Put { item: moved(i, by), top: true } for i in twins]
 }
 
 priv fn Desk.size_ops(mut d: Desk, ids: Vec<str>, x: i32, y: i32) -> Vec<board.Op> {
@@ -550,15 +550,19 @@ priv fn Desk.keeps_shape(d: Desk, ids: Vec<str>, f: Frame, x: i32, y: i32) -> bo
     false
 }
 
-/// A new item in the style of the hand, with an id of its own, on top of everything; a frame goes
-/// under it all.
+/// A new item in the style of the hand, with an id of its own. A frame goes under everything.
 fn Desk.styled(mut d: Desk, kind: board.Kind) -> board.Item {
     let i = board.Item.new(d.sync.fresh(), kind)
     let b = d.sync.base
-    i.z = if kind is .Frame && b.order.len() > 0 { (b.slots[b.order[0]].item.z - 1.0).floor() } else { b.above() }
+    if kind is .Frame && b.order.len() > 0 { i.z = (b.slots[b.order[0]].item.z - 1.0).floor() }
     if kind is .Note { i.hue = .Yellow }
     let _ = i.patch(if d.tool is .Highlighter { d.next_mark } else { d.next })
     move i
+}
+
+priv fn put_drawn(move i: board.Item) -> board.Op {
+    let top = !(i.kind is .Frame)
+    .Put { item: move i, top }
 }
 
 priv fn Desk.drawn(mut d: Desk, item: board.Item) -> board.Item {
@@ -610,7 +614,7 @@ priv fn Desk.place(mut d: Desk, move item: board.Item, move ops: Vec<board.Op>) 
     if !d.hand.moved {
         let i = move item
         pin(mut i, 0.5, 0.5, p, d.shown.measure)
-        ops = [.Put { item: move i, top: false }]
+        ops = [put_drawn(move i)]
     }
     d.settle(move ops)
     d.pick([id.clone()])
@@ -750,7 +754,7 @@ pub fn Desk.take_offer(mut d: Desk, kind: board.Kind) {
     pin(mut new, spot.x, spot.y, o.at, d.shown.measure)
     let id = new.id.clone()
     i.line.to = board.End { id: id.clone(), last: .Some(o.at) }
-    d.commit([.Put { item: move new, top: false }, .Set { to: board.Patch.of(move i, [.To]) }])
+    d.commit([.Put { item: move new, top: true }, .Set { to: board.Patch.of(move i, [.To]) }])
     d.pick([id.clone()])
     if has_words(kind) { d.type_into(id) }
 }

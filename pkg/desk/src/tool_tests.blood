@@ -233,3 +233,21 @@ test "a stroke that is longer than one item holds goes on in the next, and is on
     h.undo()
     assert h.d.shown.len() == 0
 }
+
+fn Hands.lowest(h: Hands) -> str { h.d.shown.slots[h.d.shown.order[0]].item.id.clone() }
+
+test "what is made while something is on the highest layer goes over it" {
+    let h = sit("{\"id\":\"top\",\"w\":100,\"h\":60,\"fill\":\"solid\",\"text\":\"Top\",\"z\":1000000}", 1.0)?
+    let _ = h.key("2", NONE)
+    h.drag(20.0, 20.0, 80.0, 50.0, NONE)
+    assert h.d.shown.len() == 2 && h.lowest() == "top"
+    let _ = h.key("p", NONE)
+    h.drag(10.0, 10.0, 90.0, 20.0, NONE)
+    assert h.d.shown.len() == 3 && h.lowest() == "top"
+    h.d.paste("Words")
+    let _ = h.key("Escape", NONE)
+    assert h.d.shown.len() == 4 && h.lowest() == "top"
+    h.drag(50.0, 5.0, 60.0, 5.0, ALT)
+    let _ = h.key("d", CMD)
+    assert h.d.shown.len() == 6 && h.answers().all({ why => why.is_empty() }) && h.d.shown == h.d.sync.truth
+}
