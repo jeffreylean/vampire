@@ -116,7 +116,7 @@ priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http
             READ => {
                 let i = r.store.at(name)?
                 let out = std.bytes.Bytes.new()
-                r.store.open[i].board.write(name, r.store.open[i].n(), mut out)
+                r.store.open[i].board.write(name, r.store.open[i].n(), r.store.open[i].t, mut out)
                 json(200, out.into_vec())
             }
             LOG => {
@@ -166,7 +166,7 @@ priv fn follow(room: std.sync.Shared<std.sync.Mutex<Room>>, conn: http.ConnId, r
             r.lives.push((conn, move who))
         }
         if !http.SseHub.subscribe(conn, name) { fail Refusal { status: 503, why: "too many are following" } }
-        let _ = http.SseHub.push_to(conn, http.SseFrame { event: "at", data: "{\"n\":${r.store.open[i].n()}}" })
+        let _ = http.SseHub.push_to(conn, http.SseFrame { event: "at", data: std.json.encode(Taken { n: r.store.open[i].n(), t: r.store.open[i].t }) })
     }
 }
 

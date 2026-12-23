@@ -75,7 +75,7 @@ function follow(s, name, headers = {}) {
         if (e.startsWith(":")) l.beats++
         const kind = e.match(/^event: (.*)$/m)?.[1]
         const data = e.match(/^data: (.*)$/m)?.[1]
-        if (kind === "at") l.at = JSON.parse(data).n
+        if (kind === "at") Object.assign(l, { at: JSON.parse(data).n, t: JSON.parse(data).t })
         if (kind === "entry") l.entries.push(JSON.parse(data))
         if (kind === "gone") l.gone = true
       }
@@ -104,6 +104,8 @@ const parts = {
     const name = await make(s, "Live")
     const ears = [follow(s, name), follow(s, name)]
     await until("the listeners", () => ears.every(l => l.at === 1))
+    const begun = await ok(s, "GET", `/api/canvases/${name}`)
+    assert(begun.t > 0 && ears.every(l => l.t === begun.t))
     await Promise.all(
       Array.from({ length: 6 }, async (_, w) => {
         for (let k = 0; k < 40; k++) {
@@ -120,7 +122,7 @@ const parts = {
     assert.deepEqual(await ok(s, "GET", `/api/canvases/${name}/log?after=200`), log.slice(200))
 
     const now = await ok(s, "GET", `/api/canvases/${name}`)
-    assert.equal(now.n, 241)
+    assert.deepEqual([now.n, now.t], [241, log[240].t])
     const here = replay(log)
     assert.equal(here.size, now.items.length)
     for (const { z, x = 0, ...i } of now.items) assert.deepEqual({ x, ...i }, { x: 0, ...here.get(i.id) })

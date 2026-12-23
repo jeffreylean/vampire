@@ -178,10 +178,10 @@ The server listens on loopback only, port 1897. It refuses a request whose `Host
 | `POST /api/canvases` `{"title"?}` | makes one: `{"name", "title"}` |
 | `POST /api/canvases/:name/trash` | moves its folder to `trash/`: `{}` |
 | `POST /api/canvases/:name/copy` | makes a copy: `{"name", "title"}` |
-| `GET /api/canvases/:name` | `{"name", "title", "n", "items": [...]}` |
+| `GET /api/canvases/:name` | `{"name", "title", "n", "t", "items": [...]}`, with the `n` and `t` of the last entry |
 | `GET /api/canvases/:name/log?after=n` | the entries after `n`, a JSON array |
 | `POST /api/canvases/:name/ops` `{"by", "turn", "key", "ops"}` | `{"n", "t"}`, or 400 `{"error"}` naming the op and field |
-| `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n"}`, how far the canvas is; then an `entry` event for each entry; `gone` when it goes to the trash |
+| `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n", "t"}`, the last entry the canvas has; then an `entry` event for each entry; `gone` when it goes to the trash |
 | `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP |
 | `GET /api/canvases/:name/assets/:src` | the file |
 | `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture |
