@@ -69,9 +69,15 @@ fn Sync.steps(mut s: Sync, redo: bool) -> bool {
     s.pending.len() > had
 }
 
+fn World.looks_done_by_others(w: World, old: Desk) -> bool {
+    let .Some(i) = old.sync.deeds.index_of_opt(old.sync.asked) else { return false }
+    !w.log.any({ e => e.key == old.sync.asked }) && w.truth.inverse(old.sync.deeds.values_view()[i]).len() > 0
+}
+
 fn World.goes_on_as(w: World, old: Desk, new: Desk) -> str {
     let late = w.log.slice(old.sync.n, w.log.len())
     if late.find_index({ e => old.sync.place_of(e.key) is .Some(_) }) is .Some(n) && n > 0 { return "" }
+    if w.looks_done_by_others(old) { return "" }
     let (a, b) = (old.sync.clone(), new.sync.clone())
     for e in w.log {
         let _ = a.heard(e.clone())
