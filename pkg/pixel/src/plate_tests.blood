@@ -253,3 +253,16 @@ test "clearing text also clears an overhanging browser glyph" {
     s.clear(rgb(0))
     assert s.px.all({ px => px == rgb(0) })
 }
+
+test "the far edge of a wide picture samples the last columns" {
+    let w: u64 = 32776
+    let pixels = Vec.filled(w * 4, 255u8)
+    for i in w - 4..w { pixels[i * 4] = 0 }
+    let pics = Pictures.new()
+    assert pics.put("wide", w, 1, pixels)
+    let box = Box { x: 0.0, y: 0.0, w: w.to_f32(), h: 1.0 }
+    let s = Surface.new(8, 1)
+    let t = Type.new()
+    s.plate(plate([.Picture { src: "wide", box, alpha: 1.0 }]), View { cam: pt(32768.0, 0.0), k: 1.0 }, mut t, pics)
+    assert red(s, 0, 0) == 255 && red(s, 6, 0) == 0
+}
