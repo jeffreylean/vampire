@@ -199,3 +199,19 @@ test "option and other layouts still find their act" {
     assert h.tell(.Key { key: "é", code: "Digit2", mods: NONE }) && h.d.tool is .Rect
     assert h.tell(.Key { key: "Í", code: "KeyS", mods: Mods { shift: true, alt: true, cmd: false } }) && h.d.grid_snap
 }
+
+test "a drag too fast for a move in between ends where the pointer is lifted" {
+    let h = sit(PAIR, 1.0)?
+    h.t += 1000.0
+    h.press(50.0, 30.0, NONE)
+    let _ = h.tell(.Up { id: 1, at: h.d.on_page(pixel.pt(90.0, 80.0)), mods: NONE })
+    assert h.box("a").x == 40.0 && h.box("a").y == 50.0 && h.sent() == 1
+    let _ = h.key("p", NONE)
+    h.t += 1000.0
+    h.press(500.0, 500.0, NONE)
+    h.go(550.0, 500.0, NONE)
+    let _ = h.tell(.Up { id: 1, at: h.d.on_page(pixel.pt(600.0, 540.0)), mods: NONE })
+    let i = h.d.shown.slots[h.d.shown.order[2]].item
+    let n = i.ink.pts.len()
+    assert i.x == 500.0 && i.ink.pts[n - 3] == 100.0 && i.ink.pts[n - 2] == 40.0
+}

@@ -241,7 +241,7 @@ fn Desk.up(mut d: Desk, id: u32, at: pixel.Pt, mods: Mods) {
         return
     }
     if id != d.hand.id { return }
-    d.hand.at = at
+    if at != d.hand.at { d.motion(id, at, d.hand.press, mods) }
     if d.pan is .Drag { tap, .. } {
         d.pan = .Still
         if !d.hand.moved { d.tap(tap) }
