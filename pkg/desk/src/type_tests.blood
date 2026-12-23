@@ -127,3 +127,18 @@ test "new words are sent alone, so that where others put the item meanwhile stay
     h.d.taken(e.key, 2, 2)
     assert h.item("a").text == "New" && h.box("a").x == 40.0 && h.box("a").y == 50.0
 }
+
+test "words that are opened and left as they were send nothing, whatever others make of them meanwhile" {
+    let h = sit(PAIR, 1.0)?
+    h.double(50.0, 30.0)
+    h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"text":"Theirs"}}"#)?)
+    assert h.d.editing() is .Some(e) && e.text == "Theirs"
+    let _ = h.key("Escape", NONE)
+    assert h.sent() == 0 && h.item("a").text == "Theirs"
+    h.double(50.0, 30.0)
+    h.words("Mine")
+    h.words("Theirs")
+    h.d.heard(other(2, r#"{"op":"del","id":"a"}"#)?)
+    let _ = h.key("Escape", NONE)
+    assert h.sent() == 0 && h.d.shown.find("a") is .None && h.calm()
+}

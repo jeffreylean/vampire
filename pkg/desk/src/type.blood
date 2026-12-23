@@ -29,22 +29,22 @@ fn Desk.words_at(d: Desk, p: pixel.Pt) -> Option<str> {
 fn Desk.type_into(mut d: Desk, id: str) {
     let .Some(i) = d.shown.copy_of(id) else { return }
     d.pick([id.clone()])
-    d.doing = .Type { text: i.text.clone(), item: move i, made: false }
+    d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: false }
 }
 
 fn Desk.write_at(mut d: Desk, p: pixel.Pt) {
     d.clear_picked()
     let i = d.styled(.Text)
     pin(mut i, 0.0, 0.5, p, d.shown.measure)
-    d.doing = .Type { item: move i, made: true, text: "" }
+    d.doing = .Type { item: move i, made: true, opened: "", text: "" }
     d.step()
 }
 
 fn Desk.words(mut d: Desk, now: str) {
-    if d.doing is .Type { item, made, text: was } {
+    if d.doing is .Type { item, made, opened, text: was } {
         let text = cut_at(now, board.TEXT_MAX.to_u64())
         if text.len() < now.len() && text != was { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
-        d.doing = .Type { item: item.clone(), made, text: move text }
+        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text }
     }
     d.step()
 }
@@ -58,7 +58,6 @@ fn Desk.type_ops(d: Desk, was: board.Item, made: bool, text: str) -> Vec<board.O
     i.text = text.clone()
     keep_side(was, mut i, d.shown.measure)
     if made { return [.Put { item: move i, top: false }] }
-    if text == was.text { return [] }
     if d.sync.base.find(i.id) is .None { [.Put { item: move i, top: false }] } else { [.Set { to: board.Patch.of(move i, [.Text, .X, .Y]) }] }
 }
 
@@ -80,7 +79,7 @@ fn Desk.typed(mut d: Desk, item: board.Item, made: bool, text: str, move ops: Ve
 }
 
 pub fn Desk.editing(d: Desk) -> Option<Editing> {
-    let .Type { item, text, .. } = d.doing else { return .None }
+    let .Type { item, .. } = d.doing else { return .None }
     let .Some(s) = d.shown.find(item.id) else { return .None }
     let i = d.shown.slots[s].item
     let box = d.shown.slots[s].box
@@ -90,5 +89,5 @@ pub fn Desk.editing(d: Desk) -> Option<Editing> {
         let at = d.shown.wire_of(i).mid
         words = [i.label(at, m) ?? board.Words { box: pixel.Box { x: at.x - 4.0, y: at.y - i.size * 0.7, w: 8.0, h: i.size * pixel.LEADING }, face: if i.bold { 1 } else { 0 }, size: i.size, align: .Center, from: 0, to: 0 }]
     }
-    .Some(Editing { id: item.id.clone(), text: text.clone(), words: move words, turn: if i.kind is .Arrow { 0.0 } else { i.turn }, about: board.center(box) })
+    .Some(Editing { id: item.id.clone(), text: i.text.clone(), words: move words, turn: if i.kind is .Arrow { 0.0 } else { i.turn }, about: board.center(box) })
 }

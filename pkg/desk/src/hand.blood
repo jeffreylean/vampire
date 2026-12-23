@@ -22,8 +22,8 @@ enum Doing {
     Laser
     Nudge { ids: Vec<str>, by: pixel.Pt }
     Restyle { to: board.Patch }
-    /// `item` is as it was, and `text` what its words are now. `made` when it isn't on the board yet.
-    Type { item: board.Item, made: bool, text: str }
+    /// `opened` is what the words were when typing began. `made` when `item` isn't on the board yet.
+    Type { item: board.Item, made: bool, opened: str, text: str }
 }
 
 enum Click { Stay, Only { id: str }, Toggle { id: str }, Clear, Deeper, Open { link: str } }
@@ -308,12 +308,12 @@ fn Desk.step(mut d: Desk) {
             d.doing = .Wire { item: move item, left: gone }
             move out
         }
-        .Type { item, made, text } => {
+        .Type { item, made, opened, text } => {
             let now = d.sync.base.copy_of(item.id)
             let new = made && now is .None
             let i = now ?? item.clone()
-            let out = d.type_ops(i, new, text)
-            d.doing = .Type { item: move i, made: new, text: move text }
+            let out = if new || text != opened { d.type_ops(i, new, text) } else { [] }
+            d.doing = .Type { item: move i, made: new, opened: move opened, text: move text }
             move out
         }
         other => {
@@ -410,7 +410,7 @@ fn Desk.finish(mut d: Desk) {
             d.rest()
             d.commit(d.sync.base.drop(ids.items()))
         }
-        .Type { item, made, text } => d.typed(item, made, text, move ops)
+        .Type { item, made, text, .. } => d.typed(item, made, text, move ops)
     }
 }
 
@@ -601,7 +601,7 @@ priv fn Desk.place(mut d: Desk, move item: board.Item, move ops: Vec<board.Op>) 
         }
         d.rest()
         d.put_down()
-        d.doing = .Type { text: i.text.clone(), item: move i, made: true }
+        d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: true }
         d.picked.clear()
         d.step()
         return

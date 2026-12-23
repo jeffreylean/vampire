@@ -63,10 +63,10 @@ pub fn Desk.restyle(mut d: Desk, to: board.Patch, done: bool) {
     if d.is_dragging() { return }
     let mark = d.tool is .Highlighter || d.picked.len() > 0 && d.only_marks()
     if mark { adopt(mut d.next_mark, to) } else { adopt(mut d.next, to) }
-    if d.doing is .Type { item, made: true, text } {
+    if d.doing is .Type { item, made: true, opened, text } {
         let i = item.clone()
         let _ = i.patch(to)
-        d.doing = .Type { item: move i, made: true, text: text.clone() }
+        d.doing = .Type { item: move i, made: true, opened: opened.clone(), text: text.clone() }
         d.step()
     } else if d.doing is .Type { .. } { if done { d.commit(d.style_ops(to)) } } else {
         d.doing = .Restyle { to: to.clone() }
