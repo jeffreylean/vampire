@@ -1,0 +1,193 @@
+namespace look
+
+priv const W: u64 = 400
+priv const H: u64 = 300
+
+fn board_with(items: str) -> board.Board fails { board.Bad } { board.Board.of(board.Canvas.read(std.bytes.of_str("{\"items\":[$items]}"))?, pixel.Measure.even()) }
+
+priv fn ops_in(text: str) -> Vec<board.Op> fails { board.Bad } { board.Entry.read(std.bytes.of_str("{\"ops\":[$text]}"))?.ops.clone() }
+
+priv fn shown(mut p: Plates, b: board.Board, bare: str, faint: [str]) -> Vec<u32> {
+    let t = pixel.Type.new()
+    p.shown_in(b, bare, faint, 0.0, mut t)
+}
+
+priv fn Plates.shown_in(mut p: Plates, b: board.Board, bare: str, faint: [str], x: f32, mut t: pixel.Type) -> Vec<u32> {
+    let s = pixel.Surface.new(W, H)
+    let gone: Set<str> = Set.new()
+    for f in faint { let _ = gone.insert(f.clone()) }
+    p.frame(mut s, b, Scene { view: pixel.View { cam: pixel.pt(x, 0.0), k: 1.0 }, dpr: 1.0, bare: bare.clone(), faint: move gone }, mut t, pixel.Pictures.new())
+    s.px.clone()
+}
+
+priv fn drawn_fresh(b: board.Board, dark: bool) -> Vec<u32> {
+    let p = Plates.of(b, dark)
+    shown(mut p, b, "", [])
+}
+
+priv fn color_at(px: Vec<u32>, x: u64, y: u64) -> u32 {
+    let v = px[y * W + x]
+    (v & 0xff) << 16 | v & 0xff00 | v >> 16 & 0xff
+}
+
+priv const ALL: str = r#"{"id":"r","kind":"rect","x":40,"y":40,"w":80,"h":50,"rough":2,"fill":"hatch","text":"Hi"},{"id":"e","kind":"ellipse","x":160,"y":30,"w":90,"h":60,"rough":2,"width":6},{"id":"d","kind":"diamond","x":280,"y":30,"w":80,"h":60,"turn":0.5,"fill":"solid"},{"id":"c","kind":"card","x":40,"y":130,"w":120,"text":"Card\nbody","link":"canvas:x"},{"id":"n","kind":"note","x":200,"y":120,"w":70,"h":60,"turn":-0.3,"text":"Note"},{"id":"f","kind":"frame","x":300,"y":130,"w":70,"h":60,"text":"Frame"},{"id":"a","kind":"arrow","from":{"id":"c"},"to":{"x":330,"y":240},"head":"bar","tail":"dot","width":6,"text":"go"},{"id":"o","kind":"arrow","from":{"x":60,"y":230},"to":{"x":120,"y":270},"head":"open","rough":2,"width":5},{"id":"i","kind":"ink","x":180,"y":230,"width":8,"pts":[0,0,1,30,30,1,50,5,0.2]},{"id":"m","kind":"ink","x":60,"y":60,"nib":"marker","width":20,"pts":[0,0,0.5,60,4,0.5]},{"id":"t","kind":"text","x":250,"y":200,"text":"Words","link":"https://a.b"},{"id":"p","kind":"image","x":330,"y":220,"w":40,"h":30,"src":"none.png","turn":0.4}"#
+
+test "nothing is drawn outside the box an item's plate is kept with" {
+    let b = board_with(ALL)?
+    let ground = drawn_fresh(board_with("")?, false)
+    for s in b.slots {
+        let one = Plates.of(b, false)
+        let k = one.at.lookup(s.item.id) ?? 0
+        one.layers = [l for l in one.layers if l.at == k]
+        let px = shown(mut one, b, "", [])
+        let r = one.looks[k].whole.reach
+        for o in one.looks[k].ports { r = board.both(r, o.ring.reach) }
+        let any = false
+        for y in 0..H { for x in 0..W { if px[y * W + x] != ground[y * W + x] {
+            any = true
+            let (fx, fy) = (x.to_f32(), y.to_f32())
+            assert fx + 1.0 > r.x - 0.5 && fx < r.x + r.w + 0.5 && fy + 1.0 > r.y - 0.5 && fy < r.y + r.h + 0.5
+        } } }
+        assert any
+    }
+}
+
+test "what is partly out of sight looks as it does in full" {
+    let b = board_with(ALL)?
+    let p = Plates.of(b, false)
+    let t = pixel.Type.new()
+    let whole = p.shown_in(b, "", [], 0.0, mut t)
+    for n in 1..14u64 {
+        // By steps of the dot grid, so the dots agree as well; one cut by the frame's edge is left out.
+        let by = n * 28
+        let moved = p.shown_in(b, "", [], by.to_f32(), mut t)
+        for y in 0..H { for x in 1..W - by { assert contrast(color_at(moved, x, y), color_at(whole, x + by, y)) < 1.03 } }
+    }
+}
+
+test "an item is always drawn the same, and another of its kind is drawn otherwise" {
+    let one = r#"{"id":"a","kind":"rect","x":50,"y":50,"w":150,"h":90,"rough":1}"#
+    let px = drawn_fresh(board_with(one)?, false)
+    assert px == drawn_fresh(board_with(one)?, false)
+    assert px != drawn_fresh(board_with(one.replace("\"a\"", "\"b\""))?, false)
+    let there = drawn_fresh(board_with(one.replace("\"x\":50", "\"x\":78"))?, false)
+    let far = 0u64
+    for y in 0..H { for x in 0..W - 28 { if color_at(px, x, y) != color_at(there, x + 28, y) { far += 1 } } }
+    assert far < 100
+}
+
+test "after each change only its ids are made again, and the frame is as if made anew" {
+    let b = board_with(ALL)?
+    let p = Plates.of(b, false)
+    for step in [
+        r#"{"op":"set","id":"c","to":{"x":60,"y":150}}"#
+        r#"{"op":"set","id":"c","to":{"kind":"rect"}}"#, r#"{"op":"set","id":"c","to":{"kind":"card","z":99}}"#
+        r#"{"op":"set","id":"r","to":{"hue":"red","z":50}},{"op":"set","id":"a","to":{"text":""}}"#
+        r#"{"op":"del","id":"r"},{"op":"del","id":"c"}"#, r#"{"op":"put","item":{"id":"z","kind":"card","x":10,"y":200,"text":"New"}}"#
+        r#"{"op":"set","id":"a","to":{"from":{"id":"z"}}}"#, r#"{"op":"del","id":"z"}"#
+    ] {
+        p.update(b, b.apply(ops_in(step)?))
+        assert shown(mut p, b, "", []) == drawn_fresh(b, false)
+    }
+    let was = shown(mut p, b, "", [])
+    let _ = b.apply(ops_in(r#"{"op":"set","id":"d","to":{"x":100}}"#)?)
+    p.update(b, ["e", "nobody"])
+    assert shown(mut p, b, "", []) == was
+}
+
+test "a change of light changes everything, and back" {
+    let b = board_with(ALL)?
+    let p = Plates.of(b, false)
+    let day = shown(mut p, b, "", [])
+    p.light(b, true)
+    let night = shown(mut p, b, "", [])
+    assert night == drawn_fresh(b, true) && night != day
+    assert color_at(night, 5, 5) == Palette.of(true).ground && color_at(day, 5, 5) == Palette.of(false).ground
+    p.light(b, false)
+    assert shown(mut p, b, "", []) == day
+}
+
+test "an arrow meets a card at a ring in the card's hue, whichever of them is on top" {
+    let p = Palette.of(false)
+    for z in ["1", "9"] {
+        let px = drawn_fresh(board_with("{\"id\":\"c\",\"kind\":\"card\",\"x\":40,\"y\":100,\"w\":120,\"h\":60,\"hue\":\"red\",\"z\":$z},{\"id\":\"a\",\"kind\":\"arrow\",\"from\":{\"id\":\"c\"},\"to\":{\"x\":330,\"y\":130},\"hue\":\"blue\",\"width\":4,\"z\":5}")?, false)
+        assert color_at(px, 160, 126) == p.dye(.Red).line && color_at(px, 160, 133) == p.dye(.Red).line
+        assert color_at(px, 160, 130) == p.card && color_at(px, 200, 130) == p.dye(.Blue).line
+    }
+    let px = drawn_fresh(board_with(r#"{"id":"c","kind":"rect","x":40,"y":100,"w":120,"h":60,"hue":"red"},{"id":"a","kind":"arrow","from":{"id":"c"},"to":{"x":330,"y":130},"hue":"blue"}"#)?, false)
+    assert color_at(px, 156, 130) == p.ground
+}
+
+test "an arrow's line stops for its label and its heads fit" {
+    let with = drawn_fresh(board_with(r#"{"id":"a","kind":"arrow","from":{"x":50,"y":130},"to":{"x":330,"y":130},"width":4,"text":"reads"}"#)?, false)
+    let without = drawn_fresh(board_with(r#"{"id":"a","kind":"arrow","from":{"x":50,"y":130},"to":{"x":330,"y":130},"width":4}"#)?, false)
+    let p = Palette.of(false)
+    let half = (pixel.Measure.even().width(0, 16.0, std.bytes.of_str("reads")) * 0.5).to_u64()
+    for x in [187 - half, 192 + half] { assert color_at(with, x, 130) == p.ground && color_at(without, x, 130) == p.dye(.Ink).line }
+    assert color_at(with, 110, 130) == color_at(without, 110, 130)
+    assert color_at(without, 322, 130) == p.dye(.Ink).line
+    for y in 100..160u64 { assert color_at(without, 332, y) == p.ground || y % 28 < 2 || y % 28 == 27 }
+    let seen: Vec<Vec<u32>> = []
+    for h in ["none", "fang", "open", "dot", "ring", "bar"] {
+        let px = drawn_fresh(board_with("{\"id\":\"a\",\"kind\":\"arrow\",\"from\":{\"x\":50,\"y\":130},\"to\":{\"x\":330,\"y\":130},\"width\":4,\"head\":\"$h\"}")?, false)
+        for s in seen { assert s != px }
+        seen.push(move px)
+    }
+}
+
+test "a faint item fades and leaves the rest alone" {
+    let b = board_with(r#"{"id":"a","kind":"rect","x":50,"y":50,"w":60,"h":40,"hue":"red","fill":"solid"},{"id":"b","kind":"rect","x":150,"y":50,"w":60,"h":40,"hue":"red","fill":"solid"}"#)?
+    let p = Plates.of(b, false)
+    let red = p.palette.dye(.Red).solid
+    let px = shown(mut p, b, "", ["a"])
+    assert contrast(color_at(px, 70, 70), p.palette.ground) < 1.6 && color_at(px, 170, 70) == red
+    assert color_at(shown(mut p, b, "", []), 70, 70) == red
+}
+
+priv fn count(px: Vec<u32>, b: pixel.Box, c: u32) -> u64 {
+    let out: u64 = 0
+    for y in b.y.to_u64()..(b.y + b.h).to_u64() { for x in b.x.to_u64()..(b.x + b.w).to_u64() { if contrast(color_at(px, x, y), c) < 1.1 { out += 1 } } }
+    out
+}
+
+test "a marker leaves what it marks as dark as it was, and words being edited are left out" {
+    provide { std.sys.Host } {
+        let .Some(f) = pixel.Font.open(std.sys.Fs.read("web/Inter-400.ttf")?) else { fail std.NotFound {} }
+        let t = pixel.Type.new()
+        t.add(move f)
+        let words = r#"{"id":"a","kind":"rect","x":40,"y":40,"w":300,"h":80,"size":40,"text":"Mark this"}"#
+        let marker = r#"{"id":"m","kind":"ink","x":70,"y":80,"nib":"marker","width":50,"hue":"yellow","pts":[0,0,0.5,240,0,0.5]}"#
+        let box = pixel.Box { x: 70.0, y: 57.0, w: 240.0, h: 46.0 }
+        for dark in [false, true] {
+            let (plain, marked) = (board_with(words)?, board_with("$words,$marker")?)
+            let (p, q) = (Plates.of(plain, dark), Plates.of(marked, dark))
+            let ink = p.palette.text
+            let had = count(p.shown_in(plain, "", [], 0.0, mut t), box, ink)
+            let has = count(q.shown_in(marked, "", [], 0.0, mut t), box, ink)
+            assert had > 300 && has * 10 >= had * 9
+            assert count(q.shown_in(marked, "a", [], 0.0, mut t), box, ink) == 0
+            let hidden = board_with("$words,{\"id\":\"c\",\"kind\":\"card\",\"x\":30,\"y\":30,\"w\":330,\"h\":100},$marker")?
+            let r = Plates.of(hidden, dark)
+            assert count(r.shown_in(hidden, "", [], 0.0, mut t), box, ink) == 0
+        }
+    }
+}
+
+test "ink drawn with corners has straight sides" {
+    let b = board_with(r#"{"id":"a","kind":"ink","x":50,"y":200,"width":4,"pts":[0,0,1,60,-120,1,120,0,1]}"#)?
+    let px = drawn_fresh(b, false)
+    let ink = Palette.of(false).dye(.Ink).line
+    for q in [1u64, 2, 3] { assert color_at(px, 50 + q * 15, 200 - q * 30) == ink && color_at(px, 170 - q * 15, 200 - q * 30) == ink }
+}
+
+test "odd items draw something or nothing, never nonsense" {
+    let b = board_with(r#"{"id":"b","kind":"ink","x":50,"y":50,"width":6,"pts":[0,0,0.5]},{"id":"c","kind":"ink","x":90,"y":50,"nib":"marker","pts":[0,0,0.5]},{"id":"d","kind":"ink","x":120,"y":50,"pts":[0,0,0.5,0,0,0.5,0,0,0.5]},{"id":"e","kind":"arrow","from":{"x":50,"y":100},"to":{"x":50,"y":100},"head":"open","tail":"ring","rough":2,"text":"x"},{"id":"f","kind":"arrow","from":{"id":"g"},"to":{"id":"g"}},{"id":"g","kind":"card","x":200,"y":100},{"id":"h","kind":"rect","x":50,"y":200,"w":0.5,"h":0.5,"rough":2,"fill":"hatch"},{"id":"i","kind":"note","x":100,"y":200,"w":1,"h":1,"fill":"hatch"},{"id":"j","kind":"diamond","x":150,"y":200,"w":300,"h":1,"rough":1,"fill":"hatch","width":40},{"id":"k","kind":"arrow","from":{"x":300,"y":20},"to":{"x":303,"y":21},"width":20,"tail":"fang"},{"id":"l","kind":"arrow","from":{"id":"gone"},"to":{"id":"gone"}}"#)?
+    let _ = b.apply([.Put { item: board.Item.new("a", .Ink), top: true }])
+    let p = Plates.of(b, false)
+    for l in p.looks {
+        let r = l.whole.reach
+        assert r.w >= 0.0 && r.h >= 0.0 && r.w < 1000.0 && r.h < 1000.0 && r.x.abs() < 1000.0 && r.y.abs() < 1000.0
+    }
+    let px = shown(mut p, b, "", [])
+    assert color_at(px, 50, 50) == p.palette.dye(.Ink).line
+}

@@ -1,0 +1,180 @@
+namespace look
+
+/// A plate and a box nothing of it is outside of, on the plane.
+struct Kept { plate: pixel.Plate, reach: pixel.Box }
+
+struct Looks { id: str, whole: Kept, ports: Vec<Port> }
+
+struct Port { card: str, ring: Kept }
+
+@derive(Copy)
+struct Layer { at: u64, what: What }
+
+@derive(Copy)
+enum What { Whole, Port { n: u64 }, Words { n: u64 } }
+
+pub struct Plates {
+    palette: Palette
+    looks: Vec<Looks>
+    /// Where each id is in `looks`.
+    at: Map<str, u64>
+    layers: Vec<Layer>
+    /// The words that show again above a marker.
+    lifted: Vec<Kept>
+}
+
+/// What a frame shows. `dpr` is the pixels to a CSS pixel; `bare` is the item whose words are left out
+/// because they are being edited, and `faint` those about to be erased.
+pub struct Scene { view: pixel.View, dpr: f32, bare: str = "", faint: Set<str> = Set.new() }
+
+pub fn Plates.new(dark: bool) -> Plates { Plates { palette: Palette.of(dark), looks: [], at: Map.new(), layers: [], lifted: [] } }
+
+pub fn Plates.of(b: board.Board, dark: bool) -> Plates {
+    let p = Plates.new(dark)
+    p.update(b, [s.item.id.clone() for s in b.slots])
+    move p
+}
+
+/// Make the plates again for the ids that `Board.apply` answered.
+pub fn Plates.update(mut p: Plates, b: board.Board, ids: Vec<str>) {
+    if ids.len() == 0 { return }
+    for id in ids {
+        let had = p.at.lookup(id)
+        let .Some(slot) = b.find(id) else {
+            if had is .Some(k) {
+                let _ = p.at.remove(id)
+                let last = p.looks.len() - 1
+                if k != last { p.at.insert(p.looks[last].id.clone(), k) }
+                p.looks.swap(k, last)
+                p.looks.truncate(last)
+            }
+            continue
+        }
+        let it = Looks { id: id.clone(), whole: keep(plate_of(b, slot, p.palette, .Whole), b.measure), ports: ports_of(b, slot, p.palette) }
+        if had is .Some(k) { p.looks[k] = move it } else {
+            p.at.insert(id.clone(), p.looks.len())
+            p.looks.push(move it)
+        }
+    }
+    p.stack(b)
+}
+
+pub fn Plates.light(mut p: Plates, b: board.Board, dark: bool) { if p.palette.dark != dark { p = Plates.of(b, dark) } }
+
+fn keep(move plate: pixel.Plate, m: pixel.Measure) -> Kept {
+    let all: Option<pixel.Box> = .None
+    for k in plate.marks {
+        let r = k.reach(m)
+        all = .Some(if all is .Some(a) { board.both(a, r) } else { r })
+    }
+    let b = all.unwrap_or(pixel.Box { x: plate.about.x, y: plate.about.y, w: 0.0, h: 0.0 })
+    let reach = if plate.turn == 0.0 { b } else { board.span([board.spin(c, plate.about, plate.turn) for c in corners(.Rect, b)]) }
+    Kept { plate: move plate, reach }
+}
+
+fn ports_of(b: board.Board, slot: u64, p: Palette) -> Vec<Port> {
+    let i = b.slots[slot].item
+    let out: Vec<Port> = []
+    if !(i.kind is .Arrow) { return move out }
+    let w = b.wire_of(i)
+    for e in [(true, w.tail.at), (false, w.head.at)] {
+        let end = if e.0 { i.line.from.clone() } else { i.line.to.clone() }
+        if port(b, end, e.1, p) is .Some(marks) {
+            out.push(Port { card: end.id.clone(), ring: keep(pixel.Plate { marks: marks.clone(), turn: 0.0, about: e.1, alpha: i.alpha }, b.measure) })
+        }
+    }
+    move out
+}
+
+priv fn Plates.stack(mut p: Plates, b: board.Board) {
+    p.layers.clear()
+    p.lifted.clear()
+    let rank = Vec.filled(b.slots.len(), 0u64)
+    for r in 0..b.order.len() { rank[b.order[r]] = r }
+    for r in 0..b.order.len() {
+        let slot = b.order[r]
+        let i = b.slots[slot].item
+        let .Some(at) = p.at.lookup(i.id) else { continue }
+        p.layers.push(Layer { at, what: .Whole })
+        if i.kind is .Ink && i.ink.nib is .Marker { p.lift(b, r, at) }
+        for n in 0..p.looks[at].ports.len() { if b.find(p.looks[at].ports[n].card) is .Some(c) && rank[c] < r { p.layers.push(Layer { at, what: .Port { n } }) } }
+        if !(i.kind is .Card) { continue }
+        let .Some(arrows) = b.held.get_view(i.id) else { continue }
+        for a in arrows.view_of() {
+            let (.Some(s), .Some(k)) = (b.find(a), p.at.lookup(a)) else { continue }
+            if rank[s] > r { continue }
+            for n in 0..p.looks[k].ports.len() { if p.looks[k].ports[n].card == i.id { p.layers.push(Layer { at: k, what: .Port { n } }) } }
+        }
+    }
+}
+
+priv fn Plates.lift(mut p: Plates, b: board.Board, rank: u64, marker: u64) {
+    let box = p.looks[marker].whole.reach
+    for r in 0..rank {
+        let slot = b.order[r]
+        let i = b.slots[slot].item
+        let .Some(at) = p.at.lookup(i.id) else { continue }
+        if i.text.is_empty() || !board.meets(p.looks[at].whole.reach, box) { continue }
+        let words = keep(plate_of(b, slot, p.palette, .Words), b.measure)
+        if !board.meets(words.reach, box) { continue }
+        let hid = false
+        for o in r + 1..rank {
+            let over = b.slots[b.order[o]]
+            let solid = over.item.kind is .Card | .Note | .Image || over.item.kind.is_shape() && over.item.fill is .Soft | .Solid
+            hid = hid || solid && board.meets(b.bounds(b.order[o]), words.reach)
+        }
+        if hid { continue }
+        p.layers.push(Layer { at, what: .Words { n: p.lifted.len() } })
+        p.lifted.push(move words)
+    }
+}
+
+priv const FAINT: f32 = 0.25
+
+priv fn Kept.draw(mut k: Kept, mut s: pixel.Surface, v: pixel.View, seen: pixel.Box, fade: f32, mut t: pixel.Type, pics: pixel.Pictures) {
+    if !board.meets(k.reach, seen) { return }
+    let was = k.plate.alpha
+    k.plate.alpha = was * fade
+    s.plate(k.plate, v, mut t, pics)
+    k.plate.alpha = was
+}
+
+/// Draw a frame: the ground, the dots, and everything in sight from the lowest up.
+pub fn Plates.frame(mut p: Plates, mut s: pixel.Surface, b: board.Board, it: Scene, mut t: pixel.Type, pics: pixel.Pictures) {
+    s.reset_clip()
+    s.clear(pixel.rgb(p.palette.ground))
+    dots(mut s, it.view, it.dpr, p.palette.dot)
+    let seen = pixel.Box { x: it.view.cam.x, y: it.view.cam.y, w: s.w.to_f32() / it.view.k, h: s.h.to_f32() / it.view.k }
+    for l in p.layers {
+        let fade = if it.faint.len() > 0 && it.faint.contains(p.looks[l.at].id) { FAINT } else { 1.0 }
+        let edited = !it.bare.is_empty() && p.looks[l.at].id == it.bare
+        match l.what {
+            .Whole => if edited && b.find(it.bare) is .Some(slot) {
+                let bare = keep(plate_of(b, slot, p.palette, .Bare), b.measure)
+                bare.draw(mut s, it.view, seen, fade, mut t, pics)
+            } else { p.looks[l.at].whole.draw(mut s, it.view, seen, fade, mut t, pics) }
+            .Port { n } => p.looks[l.at].ports[n].ring.draw(mut s, it.view, seen, fade, mut t, pics)
+            .Words { n } => if !edited { p.lifted[n].draw(mut s, it.view, seen, fade, mut t, pics) }
+        }
+    }
+}
+
+priv fn dots(mut s: pixel.Surface, v: pixel.View, dpr: f32, color: u32) {
+    let step: f32 = 28.0
+    while step * v.k < 18.0 * dpr { step *= 2.0 }
+    let side = pixel.most((dpr * 1.6).round().to_u64(), 1)
+    let c = pixel.rgb(color)
+    let half = side.to_f32() * 0.5
+    let (i0, j0) = ((v.cam.x / step).floor(), (v.cam.y / step).floor())
+    let j = j0
+    while (j * step - v.cam.y) * v.k < s.h.to_f32() + half {
+        let y = (j * step - v.cam.y) * v.k - half
+        let i = i0
+        while (i * step - v.cam.x) * v.k < s.w.to_f32() + half {
+            let x = (i * step - v.cam.x) * v.k - half
+            if x >= 0.0 && y >= 0.0 { s.speck(x, y, side, c) }
+            i += 1.0
+        }
+        j += 1.0
+    }
+}
