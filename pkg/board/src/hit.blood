@@ -1,0 +1,120 @@
+namespace board
+
+/// What an item covers on the plane: its corners once turned, points around an ellipse, or the
+/// points of a line.
+pub fn Board.rim(b: Board, slot: u64) -> Vec<pixel.Pt> {
+    let s = b.slots[slot]
+    match s.item.kind {
+        .Arrow => flat(b.wire_of(s.item).path)
+        .Ink => s.stroke()
+        _ => s.body().rim()
+    }
+}
+
+/// Ink's points on the plane, turned.
+priv fn Slot.stroke(s: Slot) -> Vec<pixel.Pt> {
+    let c = center(s.box)
+    [spin(p, c, s.item.turn) for p in s.item.stroke()]
+}
+
+/// The box around what an item covers, turned and all.
+pub fn Board.bounds(b: Board, slot: u64) -> pixel.Box {
+    let s = b.slots[slot]
+    if s.item.kind is .Arrow || s.item.turn == 0.0 { s.box } else { span(s.body().rim()) }
+}
+
+/// The box around several items; `.None` when none is here.
+pub fn Board.bounds_of(b: Board, ids: Vec<str>) -> Option<pixel.Box> {
+    let out: Option<pixel.Box> = .None
+    for id in ids { if b.find(id) is .Some(s) { out = .Some(if out is .Some(o) { both(o, b.bounds(s)) } else { b.bounds(s) }) } }
+    out
+}
+
+/// Whether a point is on an item, or within `slack` of it. A shape without a fill is only its line
+/// and its words, and so is a frame.
+pub fn Board.touches(b: Board, slot: u64, p: pixel.Pt, slack: f32) -> bool {
+    let s = b.slots[slot]
+    let i = s.item
+    let near = slack + i.width * 0.5
+    let room = if i.kind is .Frame { near + OVER + i.size * pixel.LEADING * 2.0 } else { near }
+    if !holds(grown(b.bounds(slot), room), p) { return false }
+    if i.kind is .Ink { return gap_to(p, s.stroke()) <= near }
+    if i.kind is .Arrow {
+        let w = b.wire_of(i)
+        if i.label(w.mid, b.measure) is .Some(l) && holds(grown(l.box, slack), p) { return true }
+        return gap_to(p, flat(w.path)) <= near
+    }
+    let body = s.body()
+    let open = i.kind is .Frame || i.kind.is_shape() && i.fill is .None
+    if !open && body.depth(p) <= 1.0 { return true }
+    let rim = body.rim()
+    let last = rim[rim.len() - 1]
+    if gap_to(p, rim).min(gap(p, last, rim[0])) <= if open { near } else { slack } { return true }
+    if !open || i.text.is_empty() { return false }
+    let q = spin(p, center(s.box), -i.turn)
+    for w in i.words(s.box, b.measure) { if holds(grown(w.inked(i.text, b.measure), slack), q) { return true } }
+    false
+}
+
+/// The topmost item at a point.
+pub fn Board.hit(b: Board, p: pixel.Pt, slack: f32) -> Option<str> {
+    for back in 0..b.order.len() {
+        let s = b.order[b.order.len() - 1 - back]
+        if b.touches(s, p, slack) { return .Some(b.slots[s].item.id.clone()) }
+    }
+    .None
+}
+
+/// The items wholly inside a box, lowest first.
+pub fn Board.within(b: Board, box: pixel.Box) -> Vec<str> { [b.slots[s].item.id.clone() for s in b.order if holds_box(box, b.bounds(s))] }
+
+/// The items wholly inside a loop drawn around them, lowest first.
+pub fn Board.inside(b: Board, ring: Vec<pixel.Pt>) -> Vec<str> {
+    let out: Vec<str> = []
+    let around = span(ring)
+    for s in b.order {
+        if !holds_box(around, b.bounds(s)) { continue }
+        let all = true
+        for p in b.rim(s) { all = all && winds(ring, p) }
+        if all { out.push(b.slots[s].item.id.clone()) }
+    }
+    move out
+}
+
+priv fn winds(line: Vec<pixel.Pt>, p: pixel.Pt) -> bool {
+    let odd = false
+    for i in 0..line.len() {
+        let (a, b) = (line[i], line[(i + 1) % line.len()])
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) { odd = !odd }
+    }
+    odd
+}
+
+/// Some items and all that goes along with them: the whole of their outermost groups, and what lies
+/// in the frames among them. Lowest first.
+pub fn Board.family(b: Board, ids: Vec<str>) -> Vec<str> {
+    let taken = Vec.filled(b.slots.len(), false)
+    let groups: Set<str> = Set.new()
+    let todo: Vec<u64> = []
+    for id in ids { if b.find(id) is .Some(s) { todo.push(s) } }
+    while todo.try_pop() is .Some(s) {
+        if taken[s] { continue }
+        taken[s] = true
+        let i = b.slots[s].item
+        let top = outermost(i.group)
+        if !top.is_empty() && groups.insert(top.clone()) {
+            for o in 0..b.slots.len() { if outermost(b.slots[o].item.group) == top { todo.push(o) } }
+        }
+        if i.kind is .Frame { for o in 0..b.slots.len() { if !taken[o] && b.frames(s, o) { todo.push(o) } } }
+    }
+    [b.slots[s].item.id.clone() for s in b.order if taken[s]]
+}
+
+priv fn outermost(group: str) -> str { group[0..group.find("/") ?? group.len()] }
+
+priv fn Board.frames(b: Board, frame: u64, slot: u64) -> bool {
+    let f = b.slots[frame].body()
+    if !meets(b.bounds(frame), grown(b.bounds(slot), 1.0)) { return false }
+    for p in b.rim(slot) { if f.depth(p) > 1.0001 { return false } }
+    true
+}

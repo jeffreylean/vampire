@@ -1,0 +1,95 @@
+namespace board
+
+/// Take items away. Arrows that held on to them stay, with loose ends where they last were.
+pub fn Board.drop(b: Board, ids: Vec<str>) -> Vec<Op> {
+    let gone: Set<str> = Set.new()
+    for id in ids { if b.find(id) is .Some(_) { gone.insert(id.clone()) } }
+    let out: Vec<Op> = []
+    let done: Set<str> = Set.new()
+    for id in gone.items_view() {
+        let .Some(arrows) = b.held.get_view(id) else { continue }
+        for a in arrows.view_of() {
+            if gone.contains(a) || !done.insert(a.clone()) { continue }
+            let .Some(s) = b.find(a) else { continue }
+            let i = b.slots[s].item.clone()
+            let w = b.wire_of(i)
+            let has = Fields.none()
+            if gone.contains(i.line.from.id) {
+                i.line.from = End { last: .Some(w.tail.at) }
+                has.add(.From)
+            }
+            if gone.contains(i.line.to.id) {
+                i.line.to = End { last: .Some(w.head.at) }
+                has.add(.To)
+            }
+            out.push(.Set { to: Patch { item: move i, has, clear: Fields.none() } })
+        }
+    }
+    for id in gone.items_view() { out.push(.Del { id: id.clone() }) }
+    move out
+}
+
+@derive(Copy, Eq, Show)
+pub enum Shift { Front, Back, Forward, Backward }
+
+/// Move items to another layer, keeping their own order. One step forward or backward is past the
+/// next item they overlap, so that something is seen to happen.
+pub fn Board.arrange(b: Board, ids: Vec<str>, to: Shift) -> Vec<Op> {
+    let picked = Vec.filled(b.slots.len(), false)
+    for id in ids { if b.find(id) is .Some(s) { picked[s] = true } }
+    let moving = [s for s in b.order if picked[s]]
+    let rest = [s for s in b.order if !picked[s]]
+    let .Some(box) = b.bounds_of(ids) else { return [] }
+    let under: u64 = match to {
+        .Front => rest.len()
+        .Back => 0
+        .Forward => {
+            let top = b.order.index_of(moving[moving.len() - 1]) ?? 0
+            let at: u64 = 0
+            while at < rest.len() && !((b.order.index_of(rest[at]) ?? 0) > top && meets(box, b.bounds(rest[at]))) { at += 1 }
+            if at == rest.len() { return [] }
+            at + 1
+        }
+        .Backward => {
+            let low = b.order.index_of(moving[0]) ?? 0
+            let at = rest.len()
+            while at > 0 && !((b.order.index_of(rest[at - 1]) ?? 0) < low && meets(box, b.bounds(rest[at - 1]))) { at -= 1 }
+            if at == 0 { return [] }
+            at - 1
+        }
+    }
+    let z = b.between(rest, under, moving.len())
+    if z.len() > 0 { return b.layers(moving, z) }
+    let all: Vec<u64> = []
+    for i in 0..under { all.push(rest[i]) }
+    for s in moving { all.push(s) }
+    for i in under..rest.len() { all.push(rest[i]) }
+    b.layers(all, [i.to_f32() for i in 0..all.len()])
+}
+
+/// `n` layers going up between those of two neighbours in `rest`; none when they don't fit.
+priv fn Board.between(b: Board, rest: Vec<u64>, under: u64, n: u64) -> Vec<f32> {
+    let low: f64 = if under > 0 { b.slots[rest[under - 1]].item.z.to_f64() } else if rest.len() > 0 { b.slots[rest[0]].item.z.to_f64() - n.to_f64() - 1.0 } else { -1.0 }
+    let high = if under < rest.len() { b.slots[rest[under]].item.z.to_f64() } else { low + n.to_f64() + 1.0 }
+    let out: Vec<f32> = []
+    let last = if under > 0 { low.to_f32() } else { std.f32.NEG_INFINITY }
+    for i in 0..n {
+        let z = tidy((low + (high - low) * (i + 1).to_f64() / (n + 1).to_f64()).max(-FAR).min(FAR), 3)
+        if z <= last || under < rest.len() && z.to_f64() >= high { return [] }
+        out.push(z)
+        last = z
+    }
+    move out
+}
+
+priv fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {
+    let out: Vec<Op> = []
+    for i in 0..slots.len() {
+        let it = b.slots[slots[i]].item
+        if it.z == z[i] { continue }
+        let to = Item.new(it.id, it.kind)
+        to.z = z[i]
+        out.push(.Set { to: Patch.of(move to, [.Z]) })
+    }
+    move out
+}

@@ -1,0 +1,61 @@
+namespace board
+
+test "a hit follows outlines, turns, words and lines" {
+    let b = made(r##"{"id":"open","w":100,"h":100,"text":"hi"},{"id":"full","x":200,"w":100,"h":100,"fill":"soft","kind":"ellipse"},{"id":"bar","x":400,"y":45,"w":100,"h":10,"fill":"solid","turn":1.5708},{"id":"pen","kind":"ink","x":600,"pts":[0,0,1,100,100,1]},{"id":"arc","kind":"arrow","from":{"x":0,"y":300},"to":{"x":200,"y":300},"text":"label"},{"id":"zone","kind":"frame","x":800,"w":100,"h":100,"text":"Zone"}"##)?
+    for q in [
+        (50.0f32, 50.0f32, "open"), (20.0, 20.0, ""), (1.0, 50.0, "open"), (-3.0, 50.0, "open"), (-9.0, 50.0, "")
+        (250.0, 50.0, "full"), (205.0, 5.0, "")
+        (450.0, 5.0, "bar"), (405.0, 50.0, "")
+        (650.0, 52.0, "pen"), (650.0, 80.0, "")
+        (20.0, 302.0, "arc"), (100.0, 308.0, "arc"), (20.0, 312.0, "")
+        (850.0, 50.0, ""), (900.0, 50.0, "zone"), (810.0, -15.0, "zone"), (890.0, -15.0, "")
+    ] { assert (b.hit(pixel.pt(q.0, q.1), 3.0) ?? "") == q.2 }
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"over","kind":"note","x":200,"y":0}}"#)?)
+    assert b.hit(pixel.pt(250.0, 50.0), 3.0) == Option.Some("over")
+}
+
+test "a box and a lasso take what is wholly inside" {
+    let b = made(r#"{"id":"a","w":50,"h":50},{"id":"b","x":100,"w":50,"h":50},{"id":"c","x":200,"w":60,"h":20,"turn":1.5708},{"id":"w","kind":"arrow","from":"a","to":"b"}"#)?
+    assert b.within(pixel.Box { x: -1.0, y: -1.0, w: 152.0, h: 60.0 }) == ["a", "b", "w"]
+    assert b.within(pixel.Box { x: 210.0, y: -30.0, w: 40.0, h: 80.0 }) == ["c"]
+    assert b.within(pixel.Box { x: 10.0, y: 10.0, w: 500.0, h: 5.0 }).len() == 0
+    assert b.inside([pixel.pt(-5.0, -5.0), pixel.pt(60.0, -5.0), pixel.pt(60.0, 100.0), pixel.pt(90.0, 100.0), pixel.pt(120.0, -5.0), pixel.pt(160.0, -5.0), pixel.pt(160.0, 200.0), pixel.pt(-5.0, 200.0)]) == ["a"]
+}
+
+test "a family is whole groups and what frames hold" {
+    let b = made(r#"{"id":"f","kind":"frame","w":300,"h":300},{"id":"in","x":10,"y":10,"w":50,"h":50,"group":"g/x"},{"id":"mate","x":900,"w":50,"h":50,"group":"g/y"},{"id":"half","x":280,"y":10,"w":50,"h":50},{"id":"out","x":900,"y":900,"w":50,"h":50,"group":"gg"}"#)?
+    assert b.family(["f"]) == ["f", "in", "mate"]
+    assert b.family(["mate"]) == ["in", "mate"]
+    assert b.family(["out", "gone"]) == ["out"]
+}
+
+test "dropping an item leaves its arrows where they were" {
+    let b = made("$PAIR,{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"},{\"id\":\"v\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"a\"}")?
+    let (box, start) = (box_at(b, "w"), b.clone())
+    let deed = b.perform(b.drop(["a", "v", "gone"]))
+    assert stacked(b) == "b w" && item_at(b, "w").line.from == End { last: .Some(pixel.pt(120.0, 30.0)) } && item_at(b, "w").line.to.id == "b"
+    assert box_at(b, "w") == box
+    let _ = b.apply(b.inverse(deed))
+    assert b == start
+}
+
+test "items change layers together and keep their own order" {
+    let items = [ "{\"id\":\"$id\",\"z\":$z,\"w\":50,\"h\":50}" for (id, z) in [("a", 1u64), ("b", 2), ("c", 3), ("d", 4), ("e", 5)]]
+    let text = std.text.join(items, ",")
+    for q in [
+        ("b d", Shift.Front, "a c e b d"), ("b d", .Back, "b d a c e"), ("b", .Forward, "a c b d e")
+        ("a c", .Forward, "b d a c e"), ("d", .Backward, "a b d c e"), ("e", .Front, "a b c d e"), ("a", .Backward, "a b c d e")
+    ] {
+        let b = made(text)?
+        let _ = b.apply(b.arrange(q.0.split(" "), q.1))
+        assert stacked(b) == q.2 && check_books(b)
+    }
+}
+
+test "layers are numbered again when there is no room between two, and a step skips what isn't touched" {
+    let b = made(r#"{"id":"a","w":50,"h":50},{"id":"b","w":50,"h":50},{"id":"c","w":50,"h":50},{"id":"far","x":500,"w":50,"h":50,"z":-1}"#)?
+    let _ = b.apply(b.arrange(["a"], .Forward))
+    assert stacked(b) == "far b a c"
+    assert b.arrange(["b"], .Backward).len() == 0
+    assert b.arrange(["gone"], .Front).len() == 0
+}
