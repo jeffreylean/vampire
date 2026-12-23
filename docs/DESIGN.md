@@ -194,7 +194,8 @@ A browser holds at most six connections to one server over all its tabs, so it g
 and a 503 for the next. A page closes its stream while its tab is hidden, and one that is refused asks
 for `log?after=` every couple of seconds instead.
 
-An error is `{"error"}` with the status to match. Ops have at most 8 MB, pictures 30 MB. A canvas's name
+An error is `{"error"}` with the status to match. Ops have at most 8 MB, pictures 30 MB. A picture that is
+too large to draw, over 32768 pixels wide or high or 67108864 in all, is refused. A canvas's name
 comes from its title when it is made and never changes; the title does, by a `title` op.
 
 **On disk:** `~/Library/Application Support/Vampire/canvases/<name>/` holds `log.jsonl` and `assets/`.

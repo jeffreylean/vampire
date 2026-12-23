@@ -25,7 +25,10 @@ struct Asset { src: str, w: u32, h: u32 }
 
 priv const OPEN_MAX: u64 = 16
 priv const TITLE_MAX: u64 = 200
-const PICTURES: image.Caps = image.Caps { max_pixels: 100_000_000, max_chunks: 100_000 }
+priv const SIDE_MAX: u32 = 32768
+/// The fewest bytes that a chunk of a PNG or WebP file can have.
+priv const CHUNK_BYTES: u64 = 8
+const PICTURES: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: ASSET_BYTES / CHUNK_BYTES }
 
 priv const HALF_MADE: str = "canvases/.half-made"
 
@@ -185,6 +188,7 @@ fn Store.keep(s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs } fa
         image.Error.PixelLimit { w, h } => fail Refusal { status: 413, why: "the picture is $w by $h; it can have at most ${PICTURES.max_pixels} pixels" }
         _ => fail Refusal { status: 415, why: "this is not a PNG, JPEG or WebP picture" }
     }
+    if h.w > SIDE_MAX || h.h > SIDE_MAX { fail Refusal { status: 413, why: "the picture is ${h.w} by ${h.h}; it can be at most $SIDE_MAX wide and high" } }
     let ends = match h.format {
         .Png => "png"
         .Jpeg => "jpg"

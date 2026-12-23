@@ -8,6 +8,7 @@ import net from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { crc32, deflateSync } from "node:zlib"
 
 const program = resolve(process.argv[2])
 const root = mkdtempSync(join(tmpdir(), "vampire-check-"))
@@ -63,6 +64,16 @@ const ok = async (...given) => {
 const make = async (s, title) => (await ok(s, "POST", "/api/canvases", { title })).name
 const post = (s, name, ops, key = id(), by = "check") => ok(s, "POST", `/api/canvases/${name}/ops`, { by, turn: key, key, ops })
 const put = (id, more = {}) => ({ op: "put", item: { id, kind: "card", ...more } })
+
+function blackPng(w, h) {
+  const number = n => Buffer.from([n >>> 24, n >>> 16, n >>> 8, n])
+  const chunk = (kind, bytes) => {
+    const named = Buffer.concat([Buffer.from(kind), bytes])
+    return Buffer.concat([number(bytes.length), named, number(crc32(named))])
+  }
+  const bitDepth = 1
+  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", Buffer.concat([number(w), number(h), Buffer.from([bitDepth, 0, 0, 0, 0])])), chunk("IDAT", deflateSync(Buffer.alloc((1 + Math.ceil(w / 8)) * h))), chunk("IEND", Buffer.alloc(0))])
+}
 
 function follow(s, name, headers = {}) {
   const l = { entries: [], at: undefined, gone: false, beats: 0, status: undefined, over: false }
@@ -215,6 +226,12 @@ const parts = {
     const kept = await ok(s, "POST", `${at}/assets`, png)
     assert.deepEqual([kept.w, kept.h], [png.readUInt32BE(16), png.readUInt32BE(20)])
     assert.deepEqual(await ok(s, "POST", `${at}/assets`, png), kept)
+    assert.deepEqual([(await ok(s, "POST", `${at}/assets`, blackPng(8, 32768))).h, (await ok(s, "POST", `${at}/assets`, blackPng(8192, 8192))).w], [32768, 8192])
+    for (const [w, h, most] of [[8, 32769, "32768"], [32769, 8, "32768"], [8193, 8192, "67108864"]]) {
+      const a = await ask(s, "POST", `${at}/assets`, blackPng(w, h))
+      assert.equal(a.status, 413, `${w} by ${h}: ${a.raw}`)
+      assert(a.json.error.includes(`${w} by ${h}`) && a.json.error.includes(most), a.json.error)
+    }
     const back = await ask(s, "GET", `${at}/assets/${kept.src}`)
     assert(back.raw.equals(png))
     assert.deepEqual([back.headers["content-type"], back.headers["x-content-type-options"], /immutable/.test(back.headers["cache-control"])], ["image/png", "nosniff", true])
