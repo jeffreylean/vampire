@@ -278,6 +278,7 @@ const parts = {
     for (let k = 0; k < glyph.length; k += 4) glyph.set([250, 10, 10, 255], k)
     const to = more => `/api/glyphs?${new URLSearchParams({ c: 0x1f9db, face: 0, size: 24, w: 20, h: 24, dx: 1, dy: -20, ...more })}`
     for (const [path, body] of [[to({ w: 21 }), glyph], [to({ w: 0 }), ""], [to({ size: 0 }), glyph], [to({ c: -1 }), glyph], [to({ c: "../x" }), glyph], [to({ w: 9999, h: 9999 }), glyph], [to({ dx: "NaN" }), glyph], ["/api/glyphs", glyph]]) assert.equal((await ask(s, "POST", path, body)).status, 400, path)
+    writeFileSync(join(s.data, "glyphs", "0-129499"), "cut sho")
     await ok(s, "POST", to({}), glyph)
     const having = await picture("?ids=face")
     assert(!having.raw.equals(without.raw))
