@@ -60,7 +60,7 @@ test "what is partly out of sight looks as it does in full" {
     for n in 1..14u64 {
         let by = n * 28
         let moved = p.shown_in(b, "", [], by.to_f32(), mut t)
-        for y in 0..H { for x in 0..W - by { assert contrast(color_at(moved, x, y), color_at(whole, x + by, y)) < 1.03 } }
+        for y in 0..H { for x in 0..W - by { assert moved[y * W + x] == whole[y * W + x + by] } }
     }
 }
 
@@ -123,7 +123,7 @@ test "drawing only the part that changed gives the frame that drawing all of it 
             for q in parts { p.touch_up(mut s, b, v, q, mut t) }
             let whole = pixel.Surface.new(W, H)
             p.touch_up(mut whole, b, v, pixel.Box { x: 0.0, y: 0.0, w: 999.0, h: 999.0 }, mut t)
-            for y in 0..H { for x in 0..W { assert contrast(color_at(s.px, x, y), color_at(whole.px, x, y)) < 1.03 } }
+            assert s.px == whole.px
         }
         b = board_with("$ALL$marked")?
         p = Plates.of(b, false)
@@ -136,19 +136,24 @@ test "a frame slid along and filled in at its edges is the frame from there" {
     let b = board_with(ALL)?
     let p = Plates.of(b, false)
     let t = pixel.Type.new()
-    for by in [(5i64, 0i64), (-7, 0), (0, 9), (0, -31), (12, 6), (-13, 40), (1, -1), (500, 3)] {
-        let (from, to) = (pixel.pt(20.0, 10.0), pixel.pt(20.0 - by.0.to_f32(), 10.0 - by.1.to_f32()))
-        let all = pixel.Box { x: -999.0, y: -999.0, w: 2999.0, h: 2999.0 }
+    for k in [0.25f32, 0.8, 1.0, 1.25, 1.5, 2.5, 3.0] {
+        let cam = pixel.pt(7.0, 5.0)
         let s = pixel.Surface.new(W, H)
-        p.touch_up(mut s, b, pixel.View { cam: from, k: 1.0 }, all, mut t)
-        s.scroll(by.0, by.1)
-        let v = pixel.View { cam: to, k: 1.0 }
-        let (dx, dy) = (by.0.to_f32(), by.1.to_f32())
-        p.touch_up(mut s, b, v, pixel.Box { x: if dx > 0.0 { to.x } else { to.x + W.to_f32() + dx }, y: to.y, w: dx.abs(), h: H.to_f32() }, mut t)
-        p.touch_up(mut s, b, v, pixel.Box { x: to.x, y: if dy > 0.0 { to.y } else { to.y + H.to_f32() + dy }, w: W.to_f32(), h: dy.abs() }, mut t)
-        let whole = pixel.Surface.new(W, H)
-        p.touch_up(mut whole, b, v, all, mut t)
-        for y in 0..H { for x in 0..W { assert contrast(color_at(s.px, x, y), color_at(whole.px, x, y)) < 1.03 } }
+        p.frame(mut s, b, Scene { view: pixel.View { cam, k }, dpr: 1.0 }, mut t, pixel.Pictures.new())
+        let steps = Vec.filled(10, (-7i64, -3i64))
+        steps.append_move([(5, 0), (-7, 0), (0, 9), (0, -31), (12, 6), (-13, 40), (1, -1), (500, 3)])
+        for by in steps {
+            s.scroll(by.0, by.1)
+            let (dx, dy) = (by.0.to_f32() / k, by.1.to_f32() / k)
+            cam = pixel.pt(cam.x - dx, cam.y - dy)
+            let v = pixel.View { cam, k }
+            let (w, h) = (W.to_f32() / k, H.to_f32() / k)
+            p.touch_up(mut s, b, v, pixel.Box { x: if dx > 0.0 { cam.x } else { cam.x + w + dx }, y: cam.y, w: dx.abs(), h }, mut t)
+            p.touch_up(mut s, b, v, pixel.Box { x: cam.x, y: if dy > 0.0 { cam.y } else { cam.y + h + dy }, w, h: dy.abs() }, mut t)
+            let whole = pixel.Surface.new(W, H)
+            p.frame(mut whole, b, Scene { view: v, dpr: 1.0 }, mut t, pixel.Pictures.new())
+            assert s.px == whole.px
+        }
     }
 }
 

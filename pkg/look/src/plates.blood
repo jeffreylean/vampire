@@ -185,18 +185,19 @@ pub fn Plates.frame(mut p: Plates, mut s: pixel.Surface, b: board.Board, it: Sce
 }
 
 priv fn dots(mut s: pixel.Surface, v: pixel.View, dpr: f32, color: u32) {
+    let cam = v.offset()
     let step: f32 = 28.0
     while step * v.k < 18.0 * dpr { step *= 2.0 }
     let side = pixel.most((dpr * 1.6).round().to_u64(), 1)
     let c = pixel.rgb(color)
     let half = side.to_f32() * 0.5
-    let (i0, j0) = ((v.cam.x / step).floor(), (v.cam.y / step).floor())
+    let (i0, j0) = (((cam.x + s.clip.x0.to_f32() - half) / (step * v.k)).floor(), ((cam.y + s.clip.y0.to_f32() - half) / (step * v.k)).floor())
     let j = j0
-    while (j * step - v.cam.y) * v.k < s.h.to_f32() + half {
-        let y = (j * step - v.cam.y) * v.k - half
+    while j * step * v.k - cam.y < s.clip.y1.to_f32() + half {
+        let y = j * step * v.k - cam.y - half
         let i = i0
-        while (i * step - v.cam.x) * v.k < s.w.to_f32() + half {
-            s.speck((i * step - v.cam.x) * v.k - half, y, side, c)
+        while i * step * v.k - cam.x < s.clip.x1.to_f32() + half {
+            s.speck(i * step * v.k - cam.x - half, y, side, c)
             i += 1.0
         }
         j += 1.0
@@ -206,19 +207,20 @@ priv fn dots(mut s: pixel.Surface, v: pixel.View, dpr: f32, color: u32) {
 /// The grid as lines, every fifth of them stronger, and only those when they are close together.
 priv fn lines(mut s: pixel.Surface, it: Scene, p: Palette) {
     let v = it.view
+    let cam = v.offset()
     let wide = pixel.most(it.dpr.round().to_u64(), 1)
     for strong in [false, true] {
         let step = if strong { it.grid * 5.0 } else { it.grid }
         if step * v.k < 7.0 * it.dpr { continue }
         let c = pixel.rgb(if strong { p.dot } else { blend(p.ground, p.dot, 0.5) })
         let i = (v.cam.x / step).floor()
-        while (i * step - v.cam.x) * v.k < s.w.to_f32() {
-            s.bar((i * step - v.cam.x) * v.k, 0.0, wide, s.h, c)
+        while i * step * v.k - cam.x < s.w.to_f32() {
+            s.bar(i * step * v.k - cam.x, 0.0, wide, s.h, c)
             i += 1.0
         }
         let j = (v.cam.y / step).floor()
-        while (j * step - v.cam.y) * v.k < s.h.to_f32() {
-            s.bar(0.0, (j * step - v.cam.y) * v.k, s.w, wide, c)
+        while j * step * v.k - cam.y < s.h.to_f32() {
+            s.bar(0.0, j * step * v.k - cam.y, s.w, wide, c)
             j += 1.0
         }
     }
