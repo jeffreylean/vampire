@@ -9,7 +9,8 @@ pub struct Measure { light: Vec<f32>, heavy: Vec<f32>, ascent: f32, descent: f32
 @derive(Copy, Eq, Show)
 pub struct Row { from: u64, to: u64, w: f32 }
 
-pub const REACH: u32 = 768
+/// Latin, Greek, Cyrillic, and the punctuation, arrows and signs people type.
+pub const REACH: u32 = 0x2800
 
 /// A line's height, in ems.
 pub const LEADING: f32 = 1.4
@@ -19,24 +20,35 @@ pub fn Measure.even() -> Measure {
     Measure { light: Vec.filled(REACH.to_u64(), 0.6), heavy: Vec.filled(REACH.to_u64(), 0.6), ascent: 0.95, descent: 0.25, cap: 0.7 }
 }
 
-pub fn Type.measure(t: Type) -> Measure {
-    if t.fonts.len() == 0 { return Measure.even() }
-    let f = t.fonts[0]
-    let h = t.fonts[t.fonts.len() - 1]
-    let m = Measure { light: [], heavy: [], ascent: f.ascent / f.em, descent: f.descent / f.em, cap: f.cap / f.em }
-    for c in 0..REACH {
-        m.light.push(f.advance(f.glyph(c)))
-        m.heavy.push(h.advance(h.glyph(c)))
-    }
+/// Copied out of the fonts, the plain face first and the heavy one last.
+pub fn Measure.of(fonts: [Font]) -> Measure {
+    if fonts.len() == 0 { return Measure.even() }
+    let f = fonts[0]
+    let m = Measure { light: f.advances(), heavy: fonts[fonts.len() - 1].advances(), ascent: f.ascent / f.em, descent: f.descent / f.em, cap: f.cap / f.em }
     move m
 }
 
-/// One code point's advance in ems. Those past the table are drawn by the browser or not at all;
-/// the wide scripts and emoji take a full em, so a text is as wide with their glyphs as without.
+priv fn Font.advances(f: Font) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(REACH.to_u64())
+    for c in 0..REACH {
+        let g = f.glyph(c)
+        out.push(if g > 0 { f.advance(g) } else { stranger(c) })
+    }
+    move out
+}
+
+/// The advance of a code point the fonts don't have: a full em for the wide scripts and emoji, so a
+/// text is as wide with their glyphs as without, and nothing for the marks that only join others.
+priv fn stranger(c: u32) -> f32 {
+    if c >= 0x200b && c < 0x2010 || c >= 0xfe00 && c < 0xfe10 || c == 0xfeff || c >= 0xe0000 { return 0.0 }
+    if c >= 0x1100 && c < 0x1160 || c >= 0x2e80 && c < 0xd7a4 || c >= 0xf900 && c < 0xfb00 || c >= 0xff00 && c < 0xff61 || c >= 0x1f000 { 1.0 } else { 0.6 }
+}
+
+/// One code point's advance in ems.
 @inline
 pub fn Measure.advance(m: Measure, face: u64, c: u32) -> f32 {
-    if c < REACH { return if face == 0 { m.light[c.to_u64()] } else { m.heavy[c.to_u64()] } }
-    if c >= 0x1100 && c < 0x1160 || c >= 0x2e80 && c < 0xd7a4 || c >= 0xf900 && c < 0xfb00 || c >= 0xff00 && c < 0xff61 || c >= 0x1f000 { 1.0 } else { 0.6 }
+    if c >= REACH { return stranger(c) }
+    if face == 0 { m.light[c.to_u64()] } else { m.heavy[c.to_u64()] }
 }
 
 pub fn Measure.width(m: Measure, face: u64, size: f32, text: [u8]) -> f32 {
