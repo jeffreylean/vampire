@@ -1,0 +1,451 @@
+/// TrueType text: reads a font file, turns glyph outlines into coverage with the rasterizer's own
+/// polygon code, and caches them. The same metrics lay out `ui`'s boxes, so what `ui` measures is
+/// what gets drawn.
+namespace vampire
+
+/// Outlines and metrics, in font units until scaled.
+pub struct Font {
+    data: Vec<u8>
+    em: f32
+    ascent: f32
+    descent: f32
+    cap: f32
+    long_loca: bool
+    loca: u64
+    glyf: u64
+    glyf_len: u64
+    hmtx: u64
+    hmetrics: u64
+    glyphs: u64
+    /// The glyph of each code point below 0x300, and of a few symbols beyond by search.
+    cmap: u64
+    ascii: Vec<u32>
+}
+
+/// One rasterized glyph: where its coverage starts in the atlas and how it sits on the baseline.
+@derive(Copy)
+pub struct Glyph { at: u64, w: u64, h: u64, dx: f32, dy: f32 }
+
+/// The fonts (regular, then semibold) and every glyph drawn lately.
+pub struct Type {
+    fonts: Vec<Font>
+    atlas: Vec<u8>
+    cache: Map<u64, Glyph>
+    acc: Vec<f32>
+}
+
+@inline
+priv fn be16(d: [u8], at: u64) -> u64 {
+    if at + 2 > d.len() { return 0 }
+    d[at].to_u64() << 8 | d[at + 1].to_u64()
+}
+
+@inline
+priv fn be32(d: [u8], at: u64) -> u64 { be16(d, at) << 16 | be16(d, at + 2) }
+
+@inline
+priv fn sbe16(d: [u8], at: u64) -> f32 {
+    let v = be16(d, at)
+    if v >= 32768 { v.to_f32() - 65536.0 } else { v.to_f32() }
+}
+
+priv fn table(d: [u8], tag: [u8]) -> u64 {
+    for i in 0..be16(d, 4) {
+        let at = 12 + i * 16
+        if at + 16 <= d.len() && d[at..at + 4].eq(tag) { return be32(d, at + 8) }
+    }
+    0
+}
+
+/// Read a TrueType file; `.None` when it isn't one this can draw.
+pub fn Font.open(move data: Vec<u8>) -> Option<Font> {
+    let d = data.view_of()
+    let head = table(d, b"head")
+    let hhea = table(d, b"hhea")
+    let maxp = table(d, b"maxp")
+    let hmtx = table(d, b"hmtx")
+    let loca = table(d, b"loca")
+    let glyf = table(d, b"glyf")
+    let cmap = table(d, b"cmap")
+    let os2 = table(d, b"OS/2")
+    if head == 0 || hhea == 0 || maxp == 0 || hmtx == 0 || loca == 0 || glyf == 0 || cmap == 0 { return .None }
+    // The format 4 subtable covers the Basic Multilingual Plane.
+    let sub: u64 = 0
+    for i in 0..be16(d, cmap + 2) {
+        let at = cmap + be32(d, cmap + 8 + i * 8)
+        if be16(d, at) == 4 { sub = at }
+    }
+    let em = be16(d, head + 18).to_f32()
+    if sub == 0 || em <= 0.0 { return .None }
+    let cap = if os2 > 0 && be16(d, os2) >= 2 { sbe16(d, os2 + 88) } else { em * 0.7 }
+    let f = Font {
+        em, cap
+        ascent: sbe16(d, hhea + 4), descent: 0.0 - sbe16(d, hhea + 6)
+        long_loca: be16(d, head + 50) == 1
+        loca, glyf, hmtx
+        glyf_len: d.len() - least(glyf, d.len())
+        hmetrics: be16(d, hhea + 34), glyphs: be16(d, maxp + 4)
+        cmap: sub, ascii: []
+        data: []
+    }
+    f.data = move data
+    for c in 0..768u32 { f.ascii.push(f.lookup(c)) }
+    .Some(f)
+}
+
+priv fn Font.lookup(f: Font, c: u32) -> u32 {
+    let d = f.data.view_of()
+    let code = c.to_u64()
+    if code > 0xffff { return 0 }
+    let at = f.cmap
+    let segs = be16(d, at + 6)
+    let i: u64 = 0
+    while i < segs {
+        let end = be16(d, at + 14 + i)
+        if code <= end {
+            let start = be16(d, at + 16 + segs + i)
+            if code < start { return 0 }
+            let delta = be16(d, at + 16 + segs * 2 + i)
+            let ro_at = at + 16 + segs * 3 + i
+            let ro = be16(d, ro_at)
+            if ro == 0 { return ((code + delta) & 0xffff).to_u32() }
+            let g = be16(d, ro_at + ro + (code - start) * 2)
+            return if g == 0 { 0 } else { ((g + delta) & 0xffff).to_u32() }
+        }
+        i += 2
+    }
+    0
+}
+
+pub fn Font.glyph(f: Font, c: u32) -> u32 {
+    if c < 768 { f.ascii[c.to_u64()] } else { f.lookup(c) }
+}
+
+/// A glyph's advance in ems.
+@inline
+pub fn Font.advance(f: Font, g: u32) -> f32 {
+    let i = least(g.to_u64(), f.hmetrics - 1)
+    be16(f.data.view_of(), f.hmtx + i * 4).to_f32() / f.em
+}
+
+priv fn Font.offset(f: Font, g: u64) -> u64 {
+    let d = f.data.view_of()
+    if f.long_loca { be32(d, f.loca + g * 4) } else { be16(d, f.loca + g * 2) * 2 }
+}
+
+/// Where outlines go: a coverage buffer and the map from font units into it.
+@derive(Copy)
+struct Pen { w: u64, h: u64, sx: f32, sy: f32, tx: f32, ty: f32 }
+
+@inline
+priv fn Pen.at(p: Pen, x: f32, y: f32) -> Pt { pt(p.tx + x * p.sx, p.ty - y * p.sy) }
+
+/// A quadratic curve as short chords.
+priv fn curve(mut acc: Vec<f32>, p: Pen, a: Pt, c: Pt, b: Pt) {
+    let bend = (a.x - c.x * 2.0 + b.x).abs() + (a.y - c.y * 2.0 + b.y).abs()
+    let n = (std.f32.sqrt(bend) * 1.5).to_u64() + 1
+    let prev = a
+    for i in 1..=n {
+        let t = i.to_f32() / n.to_f32()
+        let u = 1.0 - t
+        let q = pt(a.x * u * u + c.x * 2.0 * u * t + b.x * t * t, a.y * u * u + c.y * 2.0 * u * t + b.y * t * t)
+        accumulate(mut acc, p.w, p.h, prev, q)
+        prev = q
+    }
+}
+
+priv fn Font.trace(f: Font, g: u64, p: Pen, mut acc: Vec<f32>, depth: u64) {
+    if g >= f.glyphs || depth > 4 { return }
+    let from = f.offset(g)
+    let to = f.offset(g + 1)
+    if to <= from || to > f.glyf_len { return }
+    let d = f.data.view_of()
+    let at = f.glyf + from
+    let contours = be16(d, at)
+    if contours >= 32768 {
+        f.compound(at + 10, p, mut acc, depth)
+        return
+    }
+    if contours == 0 { return }
+    let points = be16(d, at + 8 + contours * 2) + 1
+    let i = at + 10 + contours * 2
+    i += 2 + be16(d, i)
+    let flags: Vec<u8> = []
+    while flags.len() < points {
+        if i >= d.len() { return }
+        let fl = d[i]
+        i += 1
+        flags.push(fl)
+        if fl & 8 != 0 {
+            if i >= d.len() { return }
+            for _ in 0..d[i] { flags.push(fl) }
+            i += 1
+        }
+    }
+    let xs = coords(d, mut i, flags, points, 2, 16)
+    let ys = coords(d, mut i, flags, points, 4, 32)
+    if xs.len() < points || ys.len() < points { return }
+    let first: u64 = 0
+    for k in 0..contours {
+        let last = be16(d, at + 10 + k * 2)
+        if last < first || last >= points { return }
+        let n = last - first + 1
+        // Start on a real point: where the outline is off the curve, halfway to its neighbour.
+        let p0 = p.at(xs[first], ys[first])
+        let on0 = flags[first] & 1 != 0
+        let pl = p.at(xs[last], ys[last])
+        let start = if on0 { p0 } else if flags[last] & 1 != 0 { pl } else { pt((p0.x + pl.x) * 0.5, (p0.y + pl.y) * 0.5) }
+        let here = start
+        let ctrl = start
+        let bent = false
+        for j in 0..n {
+            let ix = first + j
+            let q = p.at(xs[ix], ys[ix])
+            if flags[ix] & 1 != 0 {
+                if bent { curve(mut acc, p, here, ctrl, q) } else { accumulate(mut acc, p.w, p.h, here, q) }
+                here = q
+                bent = false
+            } else {
+                if bent {
+                    let mid = pt((ctrl.x + q.x) * 0.5, (ctrl.y + q.y) * 0.5)
+                    curve(mut acc, p, here, ctrl, mid)
+                    here = mid
+                }
+                ctrl = q
+                bent = true
+            }
+        }
+        if bent { curve(mut acc, p, here, ctrl, start) } else { accumulate(mut acc, p.w, p.h, here, start) }
+        first = last + 1
+    }
+}
+
+/// One axis of a glyph's points: deltas, one byte or two, summed.
+priv fn coords(d: [u8], mut i: u64, flags: Vec<u8>, n: u64, short: u8, same: u8) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(n)
+    let v: f32 = 0.0
+    for k in 0..n {
+        let fl = flags[k]
+        if fl & short != 0 {
+            if i >= d.len() { return move out }
+            let step = d[i].to_f32()
+            v = if fl & same != 0 { v + step } else { v - step }
+            i += 1
+        } else if fl & same == 0 {
+            v += sbe16(d, i)
+            i += 2
+        }
+        out.push(v)
+    }
+    move out
+}
+
+/// A glyph built from others, such as an accented letter.
+priv fn Font.compound(f: Font, from: u64, p: Pen, mut acc: Vec<f32>, depth: u64) {
+    let d = f.data.view_of()
+    let i = from
+    loop {
+        let fl = be16(d, i)
+        let g = be16(d, i + 2)
+        i += 4
+        let dx: f32 = 0.0
+        let dy: f32 = 0.0
+        if fl & 1 != 0 {
+            dx = sbe16(d, i)
+            dy = sbe16(d, i + 2)
+            i += 4
+        } else {
+            if i + 2 > d.len() { return }
+            dx = d[i].to_i8().to_f32()
+            dy = d[i + 1].to_i8().to_f32()
+            i += 2
+        }
+        let kx: f32 = 1.0
+        let ky: f32 = 1.0
+        if fl & 8 != 0 {
+            kx = sbe16(d, i) / 16384.0
+            ky = kx
+            i += 2
+        } else if fl & 64 != 0 {
+            kx = sbe16(d, i) / 16384.0
+            ky = sbe16(d, i + 2) / 16384.0
+            i += 4
+        } else if fl & 128 != 0 {
+            i += 8
+        }
+        f.trace(g, Pen { sx: p.sx * kx, sy: p.sy * ky, tx: p.tx + dx * p.sx, ty: p.ty - dy * p.sy, ..p }, mut acc, depth + 1)
+        if fl & 32 == 0 || i >= d.len() { return }
+    }
+}
+
+pub fn Type.new() -> Type { Type { fonts: [], atlas: [], cache: Map.new(), acc: [] } }
+
+/// `ui`'s faces onto the two weights loaded: medium and heavier are the second.
+@inline
+pub fn Type.pick(t: Type, face: u8) -> u64 {
+    if t.fonts.len() > 1 && face >= ui.FACE_MEDIUM && face <= ui.FACE_BOLD { 1 } else { 0 }
+}
+
+/// The width of a line of text, in the unit of `size`.
+pub fn Type.width(t: Type, face: u64, size: f32, text: [u8]) -> f32 {
+    if face >= t.fonts.len() { return 0.0 }
+    let w: f32 = 0.0
+    let i: u64 = 0
+    while i < text.len() {
+        w += t.fonts[face].advance(t.fonts[face].glyph(scalar(text, mut i)))
+    }
+    w * size
+}
+
+/// The code point at `i`, moving `i` past it.
+@inline
+pub fn scalar(b: [u8], mut i: u64) -> u32 {
+    let c = b[i].to_u32()
+    i += 1
+    if c < 0x80 { return c }
+    let more: u64 = if c >= 0xf0 { 3 } else if c >= 0xe0 { 2 } else { 1 }
+    let v = if c >= 0xf0 { c & 7 } else if c >= 0xe0 { c & 15 } else { c & 31 }
+    for _ in 0..more {
+        if i < b.len() {
+            v = v << 6 | (b[i].to_u32() & 63)
+            i += 1
+        }
+    }
+    v
+}
+
+priv const ATLAS_MAX: u64 = 8_000_000
+
+/// The glyph's coverage at a size and quarter-pixel shift, drawn once and kept.
+priv fn Type.get(mut t: Type, face: u64, g: u32, quarters: u64, shift: u64) -> Glyph {
+    let key = face << 60 | g.to_u64() << 32 | quarters << 4 | shift
+    if t.cache.lookup(key) is .Some(hit) { return hit }
+    if t.atlas.len() > ATLAS_MAX {
+        t.atlas.clear()
+        t.cache = Map.new()
+    }
+    let f = t.fonts[face]
+    let size = quarters.to_f32() * 0.25
+    let k = size / f.em
+    let out = Glyph { at: t.atlas.len(), w: 0, h: 0, dx: 0.0, dy: 0.0 }
+    let d = f.data.view_of()
+    let from = f.offset(g.to_u64())
+    if g.to_u64() < f.glyphs && f.offset(g.to_u64() + 1) > from {
+        let at = f.glyf + from
+        let x0 = (sbe16(d, at + 2) * k).floor() - 1.0
+        let y1 = (sbe16(d, at + 8) * k).ceil() + 1.0
+        let w = (sbe16(d, at + 6) * k - x0).ceil().to_u64() + 3
+        let h = (y1 - sbe16(d, at + 4) * k).ceil().to_u64() + 1
+        if w < 2048 && h < 2048 {
+            zero(mut t.acc, w * h + 2)
+            f.trace(g.to_u64(), Pen { w, h, sx: k, sy: k, tx: shift.to_f32() * 0.25 - x0, ty: y1 }, mut t.acc, 0)
+            t.atlas.reserve(w * h)
+            for y in 0..h {
+                let sum: f32 = 0.0
+                for x in 0..w {
+                    sum += t.acc[y * w + x]
+                    t.atlas.push((sum.abs().min(1.0) * 255.0 + 0.5).to_u8())
+                }
+            }
+            out = Glyph { w, h, dx: x0, dy: 0.0 - y1, ..out }
+        }
+    }
+    t.cache.insert(key, out)
+    out
+}
+
+/// Draw one line with its baseline at `y`; answers where it ends.
+@overflow(wrap)
+pub fn Type.draw(mut t: Type, mut s: Surface, face: u64, size: f32, x: f32, y: f32, text: [u8], color: u32, alpha: f32) -> f32 {
+    if face >= t.fonts.len() || size < 1.5 { return x }
+    let quarters = (size * 4.0 + 0.5).to_u64()
+    let pen = x
+    let i: u64 = 0
+    let base = y.round()
+    let strength = cover(alpha)
+    let (cx0, cy0, cx1, cy1) = (s.clip.x0.to_i64(), s.clip.y0.to_i64(), s.clip.x1.to_i64(), s.clip.y1.to_i64())
+    while i < text.len() {
+        let g = t.fonts[face].glyph(scalar(text, mut i))
+        let left = pen.floor()
+        pen += t.fonts[face].advance(g) * size
+        if pen < s.clip.x0.to_f32() - size { continue }
+        if left > s.clip.x1.to_f32() + size { break }
+        let shift = ((pen - t.fonts[face].advance(g) * size - left) * 4.0).to_u64() & 3
+        let q = t.get(face, g, quarters, shift)
+        let gx = (left + q.dx).to_i64()
+        let gy = (base + q.dy).to_i64()
+        for row in 0..q.h {
+            let py = gy + row.to_i64()
+            if py < cy0 || py >= cy1 { continue }
+            let line = py.to_u64() * s.w
+            for col in 0..q.w {
+                let px = gx + col.to_i64()
+                if px < cx0 || px >= cx1 { continue }
+                let c = t.atlas[q.at + row * q.w + col].to_u32()
+                if c > 0 {
+                    let ix = line + px.to_u64()
+                    s.px[ix] = mix(s.px[ix], color, ((c + (c >> 7)) * strength) >> 8)
+                }
+            }
+        }
+    }
+    pen
+}
+
+/// `ui`'s view of the fonts: advances copied out, because a text system is passed by value.
+pub struct Metrics { light: Vec<f32>, heavy: Vec<f32>, ascent: f32, descent: f32, cap: f32 }
+
+pub fn Type.metrics(t: Type) -> Metrics {
+    let m = Metrics { light: [], heavy: [], ascent: 0.95, descent: 0.25, cap: 0.7 }
+    if t.fonts.len() == 0 { return move m }
+    let f = t.fonts[0]
+    m.ascent = f.ascent / f.em
+    m.descent = f.descent / f.em
+    m.cap = f.cap / f.em
+    for c in 0..768u32 {
+        m.light.push(f.advance(f.glyph(c)))
+        let h = t.fonts[t.pick(ui.FACE_MEDIUM)]
+        m.heavy.push(h.advance(h.glyph(c)))
+    }
+    move m
+}
+
+priv fn Metrics.size(font: ui.Font) -> f32 { font.effective_scale() * 13.0 }
+
+@inline
+priv fn Metrics.step(m: Metrics, face: u8, c: u32) -> f32 {
+    let i = c.to_u64()
+    if i >= m.light.len() { return 0.6 }
+    if face >= ui.FACE_MEDIUM && face <= ui.FACE_BOLD { m.heavy[i] } else { m.light[i] }
+}
+
+priv fn Metrics.set(m: Metrics, font: ui.Font, w: f32, lines: f32) -> ui.engine.GlyphMetrics {
+    let s = Metrics.size(font)
+    ui.engine.GlyphMetrics { w, h: (m.ascent + m.descent) * s * lines, base: m.ascent * s, cap: m.cap * s }
+}
+
+impl ui.engine.TextSystem for Metrics {
+    fn line(m: Metrics, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let d = bytes.view_of()
+        let to = least(at.to_u64() + len.to_u64(), d.len())
+        let i = least(at.to_u64(), to)
+        let w: f32 = 0.0
+        while i < to { w += m.step(font.face, scalar(d, mut i)) }
+        m.set(font, w * Metrics.size(font), 1.0)
+    }
+    fn wrap(m: Metrics, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
+        let one = ui.engine.TextSystem.line(m, font, bytes, at, len)
+        if one.w <= width + 0.5 || width <= 1.0 { return one }
+        m.set(font, width, (one.w / width).ceil())
+    }
+    fn empty(m: Metrics, font: ui.Font) -> ui.engine.GlyphMetrics { m.set(font, 0.0, 1.0) }
+}
+
+pub fn Type.add(mut t: Type, move f: Font) {
+    t.fonts.push(move f)
+    t.cache = Map.new()
+    t.atlas.clear()
+}
+
+/// How tall a capital is, in ems.
+pub fn Type.cap(t: Type, face: u64) -> f32 { if face < t.fonts.len() { t.fonts[face].cap / t.fonts[face].em } else { 0.7 } }

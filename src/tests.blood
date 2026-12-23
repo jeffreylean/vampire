@@ -1,0 +1,154 @@
+/// The canvas without a page: signals, editing, saving and drawing.
+namespace vampire
+
+priv fn press(mut a: App, x: f32, y: f32) {
+    a.now += 1000.0
+    a.down(1, pt(x, y), 0, false)
+}
+
+/// A bare canvas where a point on the page is the same point on the canvas.
+priv fn bare() -> App {
+    let a = App.new()
+    a.resize(800.0, 600.0, 1.0)
+    a.doc = Doc.new()
+    a.cam = pt(0.0, 0.0)
+    a.zoom = 1.0
+    move a
+}
+
+test "a wire carries the signal, one crossing late" {
+    let d = Doc.new()
+    let wave = d.add(.Wave, 0.0, 0.0)
+    let gain = d.add(.Gain, 300.0, 0.0)
+    assert d.link(wave, gain)
+    d.nodes[1].a = 3.0
+    let s = Signals.new()
+    for _ in 0..200u64 { s.run(d, STEP) }
+    assert (s.ago(1, 0) - s.ago(0, LAG) * 3.0).abs() < 0.001
+    assert s.ago(1, 0).abs() + s.ago(1, 10).abs() > 0.1
+}
+
+test "wires that make no sense are refused" {
+    let d = Doc.new()
+    let wave = d.add(.Wave, 0.0, 0.0)
+    let solid = d.add(.Solid, 300.0, 0.0)
+    assert !d.link(wave, wave)
+    assert !d.link(solid, wave)
+    assert d.link(wave, solid)
+    assert !d.link(wave, solid)
+    d.remove(wave)
+    assert d.edges.len() == 0 && d.nodes.len() == 1
+}
+
+test "a loop stays bounded" {
+    let d = Doc.new()
+    let wave = d.add(.Wave, 0.0, 0.0)
+    let gain = d.add(.Gain, 300.0, 0.0)
+    let _ = d.link(wave, gain)
+    let _ = d.link(gain, gain)
+    let sum = d.add(.Sum, 600.0, 0.0)
+    let _ = d.link(gain, sum)
+    let _ = d.link(sum, gain)
+    let s = Signals.new()
+    for _ in 0..4000u64 { s.run(d, STEP) }
+    assert s.ago(1, 0).abs() <= 8.0
+}
+
+test "dragging moves a card and undo puts it back" {
+    let a = bare()
+    let id = a.doc.add(.Wave, 300.0, 300.0)
+    let x = a.doc.nodes[0].x
+    press(mut a, 300.0, 270.0)
+    a.motion(1, pt(350.0, 290.0))
+    a.motion(1, pt(400.0, 330.0))
+    a.up(1)
+    assert a.doc.nodes[0].x == x + 100.0
+    assert a.has(id)
+    a.back()
+    assert a.doc.nodes[0].x == x
+    a.forward()
+    assert a.doc.nodes[0].x == x + 100.0
+}
+
+test "pulling from a port makes a wire" {
+    let a = bare()
+    let wave = a.doc.add(.Wave, 200.0, 300.0)
+    let scope = a.doc.add(.Scope, 550.0, 300.0)
+    press(mut a, 295.0, 300.0)
+    a.motion(1, pt(540.0, 310.0))
+    a.up(1)
+    assert a.doc.edges.len() == 1
+    assert a.doc.edges[0].from == wave && a.doc.edges[0].to == scope
+}
+
+test "zooming keeps the point under the pointer" {
+    let a = bare()
+    let p = pt(123.0, 456.0)
+    let was = a.world(p)
+    a.zoom_at(p, 1.7)
+    let now = a.world(p)
+    assert (was.x - now.x).abs() < 0.01 && (was.y - now.y).abs() < 0.01
+}
+
+test "typing into a note keeps whole characters" {
+    let a = bare()
+    a.place(.Note)
+    let _ = a.key(b"h", 0)
+    let _ = a.key(b"\xc3\xa9", 0)
+    let _ = a.key(b"y", 0)
+    let _ = a.key(b"ArrowLeft", 0)
+    let _ = a.key(b"Backspace", 0)
+    assert a.doc.nodes[0].title.view_of().eq(b"hy")
+}
+
+test "a saved canvas opens the same, and junk doesn't open" {
+    let a = App.new()
+    a.doc.inks.push(Ink { pts: [pt(1.0, 2.0), pt(3.0, 4.5)], hue: 2, width: 3.0 })
+    let b = a.doc.save()
+    match Doc.load(b.view_of()) {
+        .Some(d) => {
+            assert d.save().view_of().eq(b.view_of())
+            assert d.nodes.len() == a.doc.nodes.len() && d.inks[0].pts[1].y == 4.5
+        }
+        .None => assert false
+    }
+    for cut in 0..b.len() { assert Doc.load(b.view_of()[0..cut]) is .None }
+}
+
+test "shapes cover the area they should" {
+    let s = Surface.new(100, 100)
+    s.clear(rgb(0))
+    s.fill(RRect { x: 10.0, y: 10.0, w: 40.0, h: 20.0, r: 0.0 }, rgb(0xffffff))
+    s.polygon([pt(60.0, 60.0), pt(90.0, 60.0), pt(60.0, 90.0)], rgb(0xffffff), 1.0)
+    let lit: u64 = 0
+    for p in s.px { lit += (p & 255).to_u64() }
+    let area = lit.to_f32() / 255.0
+    assert (area - 1250.0).abs() < 12.0
+}
+
+test "the nearer triangle wins whatever the order" {
+    let look = Look { mesh: .Cube, yaw: 0.4, pitch: 0.3, low: 0xff0000, high: 0xff0000, now: 0.0, gain: 1.0, spin: 0.0 }
+    let s = Space.new()
+    s.begin(64, 64, pt(64.0, 64.0), pt(0.0, 0.0))
+    s.shape(look, [0.0, 0.0])
+    s.render(look)
+    let first = s.px.clone()
+    let flip: Vec<u32> = []
+    for i in 0..s.tris.len() { flip.push(s.tris[s.tris.len() - 1 - i]) }
+    s.begin(64, 64, pt(64.0, 64.0), pt(0.0, 0.0))
+    s.tris = move flip
+    s.render(look)
+    let off: u64 = 0
+    let seen: u64 = 0
+    for i in 0..first.len() {
+        if first[i] != 0 { seen += 1 }
+        if (first[i] == 0) != (s.px[i] == 0) { off += 1 }
+    }
+    assert seen > 400 && off == 0
+}
+
+test "a new card lands clear of the others" {
+    let a = bare()
+    for _ in 0..6u64 { a.place(.Scope) }
+    for i in 0..a.doc.nodes.len() { assert a.doc.free(i) }
+}

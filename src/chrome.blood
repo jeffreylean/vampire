@@ -1,0 +1,374 @@
+/// The bars and the inspector, declared with Blood's `ui` package and its kit.
+namespace vampire
+
+@derive(Copy)
+pub enum Msg {
+    Use { t: Tool }
+    Place { k: Kind }
+    Undo
+    Redo
+    Play
+    Light
+    Closer
+    Farther
+    Fit
+    KnobA { v: f32 }
+    KnobB { v: f32 }
+    Shape { i: u64 }
+    Hue { i: u64 }
+    Delete
+}
+
+@derive(Copy)
+priv enum Icon { Tool { t: Tool }, Undo, Redo, Play, Pause, Sun, Plus, Minus, Fit, Bin, Fangs }
+
+priv fn dot(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// Icons on an 18-point grid.
+priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND }
+    match icon {
+        .Tool { t } => match t {
+            .Select => path(mut c, [4.0, 3.0, 14.5, 9.0, 9.6, 10.2, 7.2, 14.8, 4.0, 3.0], st)
+            .Hand => {
+                path(mut c, [9.0, 2.5, 9.0, 15.5], st)
+                path(mut c, [2.5, 9.0, 15.5, 9.0], st)
+                path(mut c, [7.0, 4.5, 9.0, 2.5, 11.0, 4.5], st)
+                path(mut c, [7.0, 13.5, 9.0, 15.5, 11.0, 13.5], st)
+                path(mut c, [4.5, 7.0, 2.5, 9.0, 4.5, 11.0], st)
+                path(mut c, [13.5, 7.0, 15.5, 9.0, 13.5, 11.0], st)
+            }
+            .Pen => {
+                path(mut c, [3.0, 15.0, 4.0, 11.2, 12.2, 3.0, 15.0, 5.8, 6.8, 14.0, 3.0, 15.0], st)
+                path(mut c, [10.4, 4.8, 13.2, 7.6], st)
+            }
+            .Arrow => {
+                c.quad_bezier(dot(3.0, 14.0), dot(4.5, 5.5), dot(14.5, 5.5), st)
+                path(mut c, [11.0, 2.5, 14.8, 5.5, 11.0, 8.7], st)
+            }
+            .Eraser => {
+                path(mut c, [6.4, 14.8, 2.8, 11.2, 10.6, 3.4, 15.2, 8.0, 8.4, 14.8, 6.4, 14.8], st)
+                path(mut c, [6.4, 7.6, 11.0, 12.2], st)
+                path(mut c, [8.4, 14.8, 15.2, 14.8], st)
+            }
+        }
+        .Undo => {
+            path(mut c, [6.5, 3.5, 3.0, 7.0, 6.5, 10.5], st)
+            path(mut c, [3.0, 7.0, 10.5, 7.0], st)
+            c.arc(dot(10.5, 10.8), 3.8, -1.5708, 1.5708, st)
+            path(mut c, [10.5, 14.6, 7.0, 14.6], st)
+        }
+        .Redo => {
+            path(mut c, [11.5, 3.5, 15.0, 7.0, 11.5, 10.5], st)
+            path(mut c, [15.0, 7.0, 7.5, 7.0], st)
+            c.arc(dot(7.5, 10.8), 3.8, 1.5708, 4.7124, st)
+            path(mut c, [7.5, 14.6, 11.0, 14.6], st)
+        }
+        .Play => path(mut c, [5.5, 3.5, 14.0, 9.0, 5.5, 14.5, 5.5, 3.5], st)
+        .Pause => {
+            path(mut c, [6.2, 4.0, 6.2, 14.0], ui.canvas.StrokeStyle { width: 2.0, ..st })
+            path(mut c, [11.8, 4.0, 11.8, 14.0], ui.canvas.StrokeStyle { width: 2.0, ..st })
+        }
+        .Sun => {
+            c.arc(dot(9.0, 9.0), 3.2, 0.0, 6.2831, st)
+            for i in 0..8u64 {
+                let a = i.to_f32() * 0.7854
+                let (x, y) = (std.f32.cos(a), std.f32.sin(a))
+                path(mut c, [9.0 + x * 5.6, 9.0 + y * 5.6, 9.0 + x * 7.0, 9.0 + y * 7.0], st)
+            }
+        }
+        .Plus => {
+            path(mut c, [9.0, 4.0, 9.0, 14.0], st)
+            path(mut c, [4.0, 9.0, 14.0, 9.0], st)
+        }
+        .Minus => path(mut c, [4.0, 9.0, 14.0, 9.0], st)
+        .Fit => {
+            path(mut c, [3.0, 6.5, 3.0, 3.0, 6.5, 3.0], st)
+            path(mut c, [11.5, 3.0, 15.0, 3.0, 15.0, 6.5], st)
+            path(mut c, [15.0, 11.5, 15.0, 15.0, 11.5, 15.0], st)
+            path(mut c, [6.5, 15.0, 3.0, 15.0, 3.0, 11.5], st)
+        }
+        .Fangs => {
+            // Two bared fangs under a lip.
+            c.quad_bezier(dot(1.0, 3.6), dot(9.0, 6.4), dot(17.0, 3.6), st)
+            for x in [5.0f32, 13.0] {
+                for w in [2.7f32, 1.3] { path(mut c, [x - w, 5.0, x, 14.6, x + w, 5.0], st) }
+            }
+        }
+        .Bin => {
+            path(mut c, [3.0, 5.0, 15.0, 5.0], st)
+            path(mut c, [6.8, 5.0, 7.2, 2.8, 10.8, 2.8, 11.2, 5.0], st)
+            path(mut c, [4.4, 5.0, 5.2, 15.2, 12.8, 15.2, 13.6, 5.0], st)
+        }
+    }
+}
+
+/// Joined lines through `xy`, an x and a y at a time.
+priv fn path(mut c: ui.canvas.Ctx, xy: [f32], st: ui.canvas.StrokeStyle) {
+    let i: u64 = 0
+    while i + 3 < xy.len() {
+        c.line(dot(xy[i], xy[i + 1]), dot(xy[i + 2], xy[i + 3]), st)
+        i += 2
+    }
+}
+
+priv fn look_of(dark: bool) -> (ui.tokens.Theme, ui.Theme) {
+    if dark { (.Dark, ui.Theme.dark()) } else { (.Light, ui.Theme.light()) }
+}
+
+/// A floating bar.
+priv fn bar_style(mut v: ui.View<Msg>, t: ui.Theme, dark: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 11.0, pad: ui.Insets.all(4.0)
+        shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: if dark { 0.45 } else { 0.14 }
+    })
+}
+
+/// A square button that is only an icon; `label` is what a screen reader hears.
+priv fn tap(mut v: ui.View<Msg>, key: str, label: str, icon: Icon, on: bool, t: ui.Theme, msg: Msg) {
+    let side: f32 = 36.0
+    v.stack(key, ui.Box.fixed(side, side)) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0u8), radius: 8.0
+            bg: .Some(if on { t.accent } else { ui.Color.clear() })
+            hover_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.08) })
+            pressed_bg: .Some(if on { t.accent } else { t.text.with_alpha(0.14) })
+        })
+        v.button_box("action", label, .Fill, .Fill, st, msg)
+        let ink = if on { ui.Color.from_rgb(0xffffff, 1.0) } else { t.text }
+        let pass = v.style(ui.Style { pad: ui.Insets.all(9.0), blocks_input: false })
+        v.row("mark", ui.Box { style: pass, w: .Fill, h: .Fill }) { mut v =>
+            v.canvas("ink", ui.Size { w: 18.0, h: 18.0 }) { mut c, _t => paint(mut c, icon, ink) }
+        }
+    }
+}
+
+priv fn word(mut v: ui.View<Msg>, key: str, label: str, t: ui.Theme, msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), radius: 8.0, color: .Some(t.text)
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(t.text.with_alpha(0.08)), pressed_bg: .Some(t.text.with_alpha(0.14))
+        pad: ui.Insets.xy(10.0, 0.0)
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 36.0 }, st, msg)
+}
+
+priv fn gap_line(mut v: ui.View<Msg>, key: str, t: ui.Theme) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(4.0, 8.0) })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 36.0 } }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(t.border) })
+        v.row("line", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fill }) { _v => {} }
+    }
+}
+
+/// Everything around the canvas.
+pub fn view(a: App, mut v: ui.View<Msg>) {
+    let (_, t) = look_of(a.dark)
+    let edge = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    let narrow = a.w < 760.0
+    let bar = bar_style(mut v, t, a.dark)
+    v.col("page", ui.Box { style: edge, w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Start }) { mut v =>
+            v.row("time", ui.Box { style: bar, w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                let name = v.style(ui.Style { pad: ui.Insets { left: 9.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+                v.row("name", ui.Box { style: name, w: .Hug, h: .Fixed { pt: 36.0 }, gap: 7.0, align: .Center }) { mut v =>
+                    v.canvas("fangs", ui.Size { w: 18.0, h: 18.0 }) { mut c, _t => paint(mut c, .Fangs, t.accent) }
+                    if a.w > 430.0 {
+                        let st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+                        v.text("word", "Vampire", st)
+                    }
+                }
+                gap_line(mut v, "gap", t)
+                tap(mut v, "play", if a.playing { "Pause" } else { "Play" }, if a.playing { .Pause } else { .Play }, false, t, .Play)
+                tap(mut v, "undo", "Undo", .Undo, false, t, .Undo)
+                tap(mut v, "redo", "Redo", .Redo, false, t, .Redo)
+            }
+            v.spacer("middle", .Fill, .Fixed { pt: 1.0 })
+            v.row("eye", ui.Box { style: bar, w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                if !narrow {
+                    let st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.xy(10.0, 0.0) })
+                    v.text("pace", pace(a), st)
+                }
+                tap(mut v, "light", if a.dark { "Light colours" } else { "Dark colours" }, .Sun, false, t, .Light)
+            }
+        }
+        v.row("side", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if !a.left { v.spacer("room", .Fill, .Fill) }
+            inspector(a, mut v, t)
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End, justify: .Center }) { mut v =>
+            v.row("tools", ui.Box { style: bar, w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                tap(mut v, "select", "Select", .Tool { t: .Select }, a.tool is .Select, t, .Use { t: .Select })
+                tap(mut v, "hand", "Pan", .Tool { t: .Hand }, a.tool is .Hand, t, .Use { t: .Hand })
+                tap(mut v, "arrow", "Wire", .Tool { t: .Arrow }, a.tool is .Arrow, t, .Use { t: .Arrow })
+                tap(mut v, "pen", "Draw", .Tool { t: .Pen }, a.tool is .Pen, t, .Use { t: .Pen })
+                tap(mut v, "eraser", "Erase", .Tool { t: .Eraser }, a.tool is .Eraser, t, .Use { t: .Eraser })
+                if !narrow {
+                    gap_line(mut v, "gap", t)
+                    makers(mut v, t)
+                    gap_line(mut v, "gap2", t)
+                    zooms(a, mut v, t)
+                }
+            }
+        }
+        if narrow {
+            v.row("foot2", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                v.row("make", ui.Box { style: bar, w: .Hug, h: .Hug, align: .Center }) { mut v => makers(mut v, t) }
+            }
+        }
+    }
+}
+
+priv fn makers(mut v: ui.View<Msg>, t: ui.Theme) {
+    word(mut v, "wave", "Wave", t, .Place { k: .Wave })
+    word(mut v, "gain", "Gain", t, .Place { k: .Gain })
+    word(mut v, "sum", "Sum", t, .Place { k: .Sum })
+    word(mut v, "scope", "Scope", t, .Place { k: .Scope })
+    word(mut v, "solid", "3D", t, .Place { k: .Solid })
+    word(mut v, "note", "Note", t, .Place { k: .Note })
+}
+
+priv fn zooms(a: App, mut v: ui.View<Msg>, t: ui.Theme) {
+    tap(mut v, "far", "Zoom out", .Minus, false, t, .Farther)
+    let st = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(t.muted) })
+    let label = ""
+    label.push_u64((a.zoom * 100.0 + 0.5).to_u64())
+    label.push("%")
+    v.text_box("zoom", label, .Fixed { pt: 42.0 }, .Hug, st)
+    tap(mut v, "near", "Zoom in", .Plus, false, t, .Closer)
+    tap(mut v, "fit", "Show everything", .Fit, false, t, .Fit)
+}
+
+/// "4.2 ms a frame, 13 744 triangles".
+priv fn pace(a: App) -> str {
+    let s = ""
+    let tenths = (a.frame_ms * 10.0 + 0.5).to_u64()
+    s.push_u64(tenths / 10)
+    s.push(".")
+    s.push_u64(tenths % 10)
+    s.push(" ms a frame, ")
+    s.push_u64(a.triangles)
+    s.push(" triangles")
+    s
+}
+
+/// What a card's knobs are called and how far they turn: name, low, high.
+struct Knob { name: str, low: f32, high: f32, unit: str }
+
+priv fn knobs(k: Kind) -> Vec<Knob> {
+    match k {
+        .Wave => [Knob { name: "Frequency", low: 0.0, high: 4.0, unit: " Hz" }, Knob { name: "Height", low: 0.0, high: 1.5, unit: "" }]
+        .Gain => [Knob { name: "Gain", low: -3.0, high: 3.0, unit: "\u{00d7}" }]
+        .Sum | .Note => []
+        .Scope => [Knob { name: "Vertical zoom", low: 0.25, high: 4.0, unit: "\u{00d7}" }]
+        .Solid => [Knob { name: "Strength", low: 0.0, high: 3.0, unit: "\u{00d7}" }, Knob { name: "Turning speed", low: -2.0, high: 2.0, unit: "" }]
+    }
+}
+
+priv fn inspector(a: App, mut v: ui.View<Msg>, t: ui.Theme) {
+    if a.picked.len() != 1 { return }
+    let i = a.doc.find(a.picked[0])
+    if i >= a.doc.nodes.len() { return }
+    let n = a.doc.nodes[i]
+    let (kit, _) = look_of(a.dark)
+    let wide: f32 = 208.0
+    let st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 11.0, pad: ui.Insets.all(14.0)
+        shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: if a.dark { 0.45 } else { 0.14 }
+    })
+    v.col("card", ui.Box { style: st, w: .Fixed { pt: wide + 28.0 }, h: .Hug, gap: 12.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+            let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+            v.text("name", n.kind.name(), name)
+            v.spacer("s", .Fill, .Fixed { pt: 1.0 })
+            tap(mut v, "bin", "Delete", .Bin, false, t, .Delete)
+        }
+        let set = knobs(n.kind)
+        for k in 0..set.len() {
+            let knob = set[k]
+            let value = if k == 0 { n.a } else { n.b }
+            v.col_ix(k, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.row("line", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+                    let loud = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(t.text) })
+                    v.text("name", knob.name, quiet)
+                    v.spacer("s", .Fill, .Fixed { pt: 1.0 })
+                    let text = figure(value)
+                    text.push(knob.unit)
+                    v.text("value", text, loud)
+                }
+                let spec = ui.kit.SliderSpec { min: knob.low, max: knob.high, step: 0.01, width: wide }
+                if k == 0 {
+                    ui.kit.slider(mut v, "turn", knob.name, value, spec, kit) { v => Msg.KnobA { v } }
+                } else {
+                    ui.kit.slider(mut v, "turn", knob.name, value, spec, kit) { v => Msg.KnobB { v } }
+                }
+            }
+        }
+        if n.kind is .Solid {
+            let at: u64 = match n.mesh { .Ripple => 0, .Knot => 1, .Globe => 2, .Cube => 3 }
+            ui.kit.segments(mut v, "mesh", ["Ripple", "Knot", "Globe", "Cube"], at, wide, kit) { i => Msg.Shape { i } }
+        }
+        if n.kind is .Note { return }
+        v.row("hues", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            let p = Palette.of(a.dark)
+            for h in 0..HUES {
+                let c = ui.Color.from_rgb(p.hue(h), 1.0)
+                let on = n.hue == h
+                let sw = v.style(ui.Style {
+                    font: ui.Font.sized(0.0, 0u8), corners: .Circle, bg: .Some(c), hover_bg: .Some(c), pressed_bg: .Some(c)
+                    border: .Some(if on { t.text } else { ui.Color.clear() }), border_w: 2.0
+                })
+                let names: [str; 5] = ["Blood", "Ember", "Bone", "Rose", "Wine"]
+                v.button_box(names[h], names[h], .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, sw, .Hue { i: h })
+            }
+        }
+    }
+}
+
+/// Do what a button or slider asked.
+pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let mid = pt(a.w * 0.5, a.h * 0.5)
+    a.stale = true
+    a.dirty = true
+    match msg {
+        .Use { t } => a.use_tool(t)
+        .Place { k } => a.place(k)
+        .Undo => a.back()
+        .Redo => a.forward()
+        .Play => a.playing = !a.playing
+        .Light => a.dark = !a.dark
+        .Closer => a.zoom_at(mid, 1.25)
+        .Farther => a.zoom_at(mid, 0.8)
+        .Fit => a.fit()
+        .KnobA { v } => a.turn(1, v)
+        .KnobB { v } => a.turn(2, v)
+        .Shape { i } => {
+            let at = a.one()
+            if at < a.doc.nodes.len() {
+                a.keep()
+                let all: [Mesh; 4] = [.Ripple, .Knot, .Globe, .Cube]
+                a.doc.nodes[at].mesh = all[least(i, 3)]
+            }
+        }
+        .Hue { i } => {
+            let at = a.one()
+            if at < a.doc.nodes.len() {
+                a.keep()
+                a.doc.nodes[at].hue = i
+            }
+        }
+        .Delete => a.drop_picked()
+    }
+    cmds
+}
+
+/// The picked card's index, or the count when none or several are.
+priv fn App.one(a: App) -> u64 { if a.picked.len() == 1 { a.doc.find(a.picked[0]) } else { a.doc.nodes.len() } }
+
+priv fn App.turn(mut a: App, which: u32, v: f32) {
+    let at = a.one()
+    if at >= a.doc.nodes.len() { return }
+    if a.knob != which { a.keep() }
+    a.knob = which
+    if which == 1 { a.doc.nodes[at].a = v } else { a.doc.nodes[at].b = v }
+}

@@ -1,0 +1,188 @@
+/// What's on the canvas. The diagram is a signal graph: sources make a signal, arrows carry it,
+/// and scopes and 3D objects show what arrives, all recomputed every frame.
+namespace vampire
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Wave, Gain, Sum, Scope, Solid, Note }
+
+@derive(Copy, Eq, Show)
+pub enum Mesh { Ripple, Knot, Globe, Cube }
+
+/// One card, in canvas units.
+pub struct Node {
+    id: u32
+    kind: Kind
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    /// Which signal colour it wears.
+    hue: u64
+    title: Vec<u8>
+    /// The two knobs: frequency and height for a wave, factor for a gain, zoom for a scope,
+    /// strength and turning speed for a 3D object.
+    a: f32
+    b: f32
+    mesh: Mesh
+    yaw: f32
+    pitch: f32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Edge { id: u32, from: u32, to: u32 }
+
+pub struct Ink { pts: Vec<Pt>, hue: u64, width: f32 }
+
+pub struct Doc { nodes: Vec<Node>, edges: Vec<Edge>, inks: Vec<Ink>, next: u32 }
+
+/// How many past values each signal remembers.
+pub const PAST: u64 = 256
+
+/// A node's running signal, kept beside the document so undo never rewinds time.
+pub struct Live { id: u32, phase: f32, now: f32, past: Vec<f32> }
+
+/// `time` is how long they have been running, in seconds.
+pub struct Signals { live: Vec<Live>, head: u64, debt: f32, time: f32 }
+
+pub fn Signals.new() -> Signals { Signals { live: [], head: 0, debt: 0.0, time: 0.0 } }
+
+pub fn Doc.new() -> Doc { Doc { nodes: [], edges: [], inks: [], next: 1 } }
+
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Wave => "Wave"
+        .Gain => "Gain"
+        .Sum => "Sum"
+        .Scope => "Scope"
+        .Solid => "3D object"
+        .Note => "Note"
+    }
+}
+
+pub fn Kind.takes(k: Kind) -> bool { !(k is .Wave | .Note) }
+
+pub fn Kind.gives(k: Kind) -> bool { !(k is .Solid | .Note) }
+
+/// Put a new card in the middle of `x`, `y`; answers its id.
+pub fn Doc.add(mut d: Doc, kind: Kind, x: f32, y: f32) -> u32 {
+    let size: (f32, f32) = match kind {
+        .Wave => (190.0, 104.0)
+        .Gain => (150.0, 76.0)
+        .Sum => (130.0, 76.0)
+        .Scope => (270.0, 150.0)
+        .Solid => (360.0, 300.0)
+        .Note => (230.0, 72.0)
+    }
+    let knobs: (f32, f32) = match kind {
+        .Wave => (0.6, 0.7)
+        .Gain => (2.0, 0.0)
+        .Sum => (1.0, 0.0)
+        .Scope => (1.0, 0.0)
+        .Solid => (1.0, 0.3)
+        .Note => (0.0, 0.0)
+    }
+    let id = d.next
+    d.next += 1
+    let title: Vec<u8> = []
+    title.push_str(kind.name())
+    d.nodes.push(Node {
+        id, kind, w: size.0, h: size.1
+        x: x - size.0 * 0.5, y: y - size.1 * 0.5
+        hue: id.to_u64() % HUES, title: move title
+        a: knobs.0, b: knobs.1
+        mesh: .Ripple, yaw: 0.7, pitch: 0.55
+    })
+    id
+}
+
+/// The index of a card, or how many there are when it's gone.
+pub fn Doc.find(d: Doc, id: u32) -> u64 {
+    for i in 0..d.nodes.len() { if d.nodes[i].id == id { return i } }
+    d.nodes.len()
+}
+
+/// Draw an arrow, unless it would repeat one or go somewhere that takes none.
+pub fn Doc.link(mut d: Doc, from: u32, to: u32) -> bool {
+    let (i, j) = (d.find(from), d.find(to))
+    if from == to || i >= d.nodes.len() || j >= d.nodes.len() { return false }
+    if !d.nodes[i].kind.gives() || !d.nodes[j].kind.takes() { return false }
+    for e in d.edges { if e.from == from && e.to == to { return false } }
+    d.edges.push(Edge { id: d.next, from, to })
+    d.next += 1
+    true
+}
+
+/// Take a card or an arrow away, and the arrows that touched the card.
+pub fn Doc.remove(mut d: Doc, id: u32) {
+    let nodes: Vec<Node> = []
+    for n in d.nodes { if n.id != id { nodes.push(n.clone()) } }
+    let edges: Vec<Edge> = []
+    for e in d.edges { if e.id != id && e.from != id && e.to != id { edges.push(e) } }
+    d.nodes = move nodes
+    d.edges = move edges
+}
+
+pub fn Signals.find(s: Signals, id: u32) -> u64 {
+    for i in 0..s.live.len() { if s.live[i].id == id { return i } }
+    s.live.len()
+}
+
+/// The value `back` steps ago.
+@inline
+pub fn Signals.ago(s: Signals, i: u64, back: u64) -> f32 {
+    if i >= s.live.len() { return 0.0 }
+    s.live[i].past[(s.head + PAST - least(back, PAST - 1)) % PAST]
+}
+
+pub const STEP: f32 = 0.016666667
+
+/// How many steps a signal takes to cross an arrow. What the arrow shows is what is on its way,
+/// and a loop of arrows echoes.
+pub const LAG: u64 = 20
+
+/// Move time forward in even steps, so the signal looks the same at any frame rate.
+pub fn Signals.run(mut s: Signals, d: Doc, dt: f32) {
+    for n in d.nodes {
+        if s.find(n.id) >= s.live.len() {
+            s.live.push(Live { id: n.id, phase: 0.0, now: 0.0, past: Vec.filled(PAST, 0.0) })
+        }
+    }
+    s.debt = (s.debt + dt).min(0.1)
+    while s.debt >= STEP {
+        s.debt -= STEP
+        s.time += STEP
+        s.head = (s.head + 1) % PAST
+        let next: Vec<f32> = []
+        for _ in 0..s.live.len() { next.push(0.0) }
+        for n in d.nodes {
+            let at = s.find(n.id)
+            let sum: f32 = 0.0
+            for e in d.edges {
+                if e.to == n.id {
+                    let from = s.find(e.from)
+                    sum += s.ago(from, LAG)
+                }
+            }
+            next[at] = match n.kind {
+                .Wave => {
+                    s.live[at].phase += n.a * STEP
+                    if s.live[at].phase > 1024.0 { s.live[at].phase -= 1024.0 }
+                    n.b * std.f32.sin(s.live[at].phase * TAU)
+                }
+                .Gain => sum * n.a
+                .Note => 0.0
+                .Solid => {
+                    s.live[at].phase += n.b * STEP
+                    sum
+                }
+                .Sum | .Scope => sum
+            }.max(-8.0).min(8.0)
+        }
+        for i in 0..s.live.len() {
+            s.live[i].now = next[i]
+            s.live[i].past[s.head] = next[i]
+        }
+    }
+}
+
+pub const TAU: f32 = 6.2831853

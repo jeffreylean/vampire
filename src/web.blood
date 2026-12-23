@@ -1,0 +1,177 @@
+/// What the page calls. The page only forwards events and shows the finished picture.
+namespace vampire
+
+pub fn root() -> u64 { 1 }
+
+struct State {
+    app: App
+    scene: ui.Scene<Msg>
+    shell: ui.Window
+    metrics: Metrics
+    dark: bool
+}
+
+@export("canvas_open")
+pub fn canvas_open() -> u64 {
+    let app = App.new()
+    let metrics = app.fonts.metrics()
+    std.hot.box_new<State>(State {
+        app: move app, scene: ui.Scene.open<Msg>(512, 800.0, 600.0), shell: ui.Window.headless(.Dark), metrics: move metrics, dark: true
+    })
+}
+
+/// Hand `ui` one event and let it lay out again if it wants to.
+priv fn State.tell(mut s: State, kind: u32, mods: u32, a: i32, b: i32) {
+    let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: (s.app.now * 1.0e6).to_u64() }
+    if ui.engine.route_event_tick_with(ev, mut s.scene, mut s.app, view, on) {
+        if ev.input(s.scene.eph.pointer_x, s.scene.eph.pointer_y) is .Some(input) { s.scene.input_with(mut s.app, input, view, on) }
+    }
+    if s.app.stale {
+        s.app.stale = false
+        s.scene.invalidate()
+    }
+    let _ = s.scene.step_with(s.app, mut s.shell, s.metrics, view)
+}
+
+@inline
+priv fn sixteenths(v: f32) -> i32 { (v * 16.0).round().to_i32() }
+
+/// Give it a font file: the first is the plain weight, the second the bold.
+@export("canvas_font")
+pub fn canvas_font(handle: u64, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let bytes: Vec<u8> = []
+    bytes.push_bytes(data)
+    match Font.open(move bytes) {
+        .Some(f) => s.app.fonts.add(move f)
+        .None => return false
+    }
+    s.metrics = s.app.fonts.metrics()
+    s.app.stale = true
+    s.app.dirty = true
+    true
+}
+
+@export("canvas_resize")
+pub fn canvas_resize(handle: u64, w: f32, h: f32, dpr: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.app.resize(w, h, dpr)
+    s.tell(ui.engine.EV_RESIZE, 0, sixteenths(w), sixteenths(h))
+    true
+}
+
+/// `kind`: 0 move, 1 press, 2 release. `mods`: bit 0 command or control, bit 1 shift. Answers
+/// the cursor to show.
+@export("canvas_pointer")
+pub fn canvas_pointer(handle: u64, now: f64, kind: u32, id: u32, x: f32, y: f32, button: u32, mods: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let p = pt(x, y)
+    let held = s.app.drag is .Panel
+    let over = on_panel(s.shell.core.fb, p)
+    s.app.now = s.app.now.max(now)
+    if kind == 1 && over && s.app.touches.len() == 0 {
+        s.app.drag = .Panel
+        s.app.typing = 0
+        s.tell(ui.engine.EV_DOWN, 0, sixteenths(x), sixteenths(y))
+    } else if kind == 2 && held {
+        s.tell(ui.engine.EV_UP, 0, sixteenths(x), sixteenths(y))
+        s.app.up(id)
+    } else if kind == 0 && (held || s.app.drag is .Idle) {
+        s.app.at = p
+        s.tell(ui.engine.EV_MOVE, 0, sixteenths(x), sixteenths(y))
+    } else if !held {
+        if kind == 1 { s.app.down(id, p, button, mods & SHIFT != 0) }
+        else if kind == 2 { s.app.up(id) }
+        else { s.app.motion(id, p) }
+    }
+    s.app.dirty = true
+    s.app.cursor(over)
+}
+
+@export("canvas_wheel")
+pub fn canvas_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, zooming: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.app.wheel(pt(x, y), dx, dy, zooming)
+    true
+}
+
+/// A key by its browser name. Answers whether the page should keep it from the browser.
+@export("canvas_key")
+pub fn canvas_key(handle: u64, name: [u8], mods: u32, down: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if name.len() == 0 { return false }
+    if !down {
+        s.app.key_up(name)
+        return false
+    }
+    s.app.key(name, mods)
+}
+
+/// Move to `now` and draw if anything changed. `last_ms` is what the frame before cost.
+/// Answers 0 for nothing new, 1 for a new picture, and adds 2 when there is something to save.
+@export("canvas_frame")
+pub fn canvas_frame(handle: u64, now: f64, last_ms: f32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.app.frame_ms = last_ms
+    let fresh = s.app.tick(now)
+    if s.dark != s.app.dark {
+        s.dark = s.app.dark
+        s.shell.core.theme = if s.dark { .Dark } else { .Light }
+        s.scene.invalidate()
+    }
+    if s.app.stale || s.scene.wants_frame_now() {
+        s.tell(ui.engine.EV_TICK, 0, 0, 0)
+        fresh = true
+    }
+    let save: u32 = if s.app.changed && s.app.drag is .Idle { 2 } else { 0 }
+    if save != 0 { s.app.changed = false }
+    if !fresh { return save }
+    s.app.dirty = false
+    s.app.draw()
+    let text = if s.shell.core.fb.text.len() > 0 { s.shell.core.fb.text.view_of() } else { s.scene.slab.v.decl.bytes.view_of() }
+    s.app.panels(s.shell.core.fb, text)
+    save | 1
+}
+
+/// Copy the picture out, one word a pixel, bytes in red, green, blue, alpha order.
+@export("canvas_pixels")
+pub fn canvas_pixels(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = least(out.len(), s.app.s.px.len())
+    s.app.s.copy_to(mut out[0..n])
+    n.to_u32()
+}
+
+/// How many bytes the document saves to; with a big enough `out`, write them there.
+@export("canvas_save")
+pub fn canvas_save(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let b = s.app.doc.save()
+    if out.len() >= b.len() { for i in 0..b.len() { out[i] = b[i] } }
+    b.len().to_u32()
+}
+
+/// Open a saved document. Answers whether it was one.
+@export("canvas_load")
+pub fn canvas_load(handle: u64, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    match Doc.load(data) {
+        .Some(d) => {
+            s.app.doc = move d
+            s.app.sig = Signals.new()
+            s.app.warm()
+            s.app.fit()
+            true
+        }
+        .None => false
+    }
+}

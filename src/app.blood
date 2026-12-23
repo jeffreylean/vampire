@@ -1,0 +1,725 @@
+/// The canvas: what each press, drag and key does, and what a frame looks like.
+namespace vampire
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Select, Hand, Pen, Arrow, Eraser }
+
+/// What the pressed pointer is doing.
+@derive(Copy, Eq, Show)
+pub enum Drag {
+    Idle
+    /// `ui` has it.
+    Panel
+    Pan
+    Move
+    Orbit { id: u32 }
+    Wire { from: u32 }
+    Draw
+    Erase
+    Band { at: Pt }
+    Size { id: u32 }
+}
+
+@derive(Copy)
+pub struct Touch { id: u32, at: Pt }
+
+pub struct App {
+    s: Surface
+    fonts: Type
+    space: Space
+    doc: Doc
+    sig: Signals
+    tool: Tool
+    drag: Drag
+    picked: Vec<u32>
+    undo: Vec<Doc>
+    redo: Vec<Doc>
+    /// The page's size in points, and pixels per point.
+    w: f32
+    h: f32
+    dpr: f32
+    /// The canvas point at the page's top left, and points per canvas unit.
+    cam: Pt
+    zoom: f32
+    dark: bool
+    playing: bool
+    space_key: bool
+    /// The pointer on the page, where it was pressed, and whether it has moved since.
+    at: Pt
+    pressed: Pt
+    moved: bool
+    touches: Vec<Touch>
+    last_tap: f64
+    tap_at: Pt
+    /// The card being typed into, and where in its text; 0 for none.
+    typing: u32
+    caret: u64
+    now: f64
+    /// The knob a slider is turning, so one drag is one undo.
+    knob: u32
+    dirty: bool
+    /// The interface needs declaring again.
+    stale: bool
+    changed: bool
+    frame_ms: f32
+    triangles: u64
+    told: f64
+    /// The inspector sits on the left, because the picked card is under where it would be.
+    left: bool
+}
+
+pub fn App.new() -> App {
+    let a = App {
+        s: Surface.new(1, 1), fonts: Type.new(), space: Space.new(), doc: Doc.new(), sig: Signals.new()
+        tool: .Select, drag: .Idle, picked: [], undo: [], redo: []
+        w: 800.0, h: 600.0, dpr: 1.0, cam: pt(0.0, 0.0), zoom: 1.0, dark: true, playing: true, space_key: false
+        at: pt(-100.0, -100.0), pressed: pt(0.0, 0.0), moved: false, touches: [], last_tap: -1000.0, tap_at: pt(0.0, 0.0)
+        typing: 0, caret: 0, now: 0.0, knob: 0, dirty: true, stale: true, changed: false
+        frame_ms: 0.0, triangles: 0, told: 0.0, left: false
+    }
+    a.starter()
+    move a
+}
+
+/// The canvas a first visit opens on.
+pub fn App.starter(mut a: App) {
+    let d = Doc.new()
+    let slow = d.add(.Wave, 100.0, 90.0)
+    let fast = d.add(.Wave, 100.0, 260.0)
+    let sum = d.add(.Sum, 330.0, 175.0)
+    let scope = d.add(.Scope, 610.0, 75.0)
+    let gain = d.add(.Gain, 560.0, 300.0)
+    let sheet = d.add(.Solid, 1000.0, 130.0)
+    let knot = d.add(.Solid, 900.0, 470.0)
+    let note = d.add(.Note, 160.0, 440.0)
+    d.name(slow, "Slow wave")
+    d.name(fast, "Fast wave")
+    d.name(sheet, "Ripple")
+    d.name(knot, "Knot")
+    d.name(note, "Pull a wire between cards, or drag inside a 3D card to turn it.")
+    d.nodes[d.find(fast)].a = 1.7
+    d.nodes[d.find(fast)].b = 0.45
+    d.nodes[d.find(knot)].mesh = .Knot
+    d.nodes[d.find(knot)].w = 300.0
+    d.nodes[d.find(knot)].h = 270.0
+    d.nodes[d.find(gain)].a = 0.8
+    for dye in [(slow, 1u64), (fast, 2), (sum, 0), (scope, 3), (gain, 4), (sheet, 0), (knot, 0)] {
+        d.nodes[d.find(dye.0)].hue = dye.1
+    }
+    for pair in [(slow, sum), (fast, sum), (sum, scope), (sum, sheet), (sum, gain), (gain, knot)] {
+        let _ = d.link(pair.0, pair.1)
+    }
+    a.doc = move d
+    a.warm()
+}
+
+/// Run the signals long enough to fill every trace.
+pub fn App.warm(mut a: App) { for _ in 0..PAST + LAG * 6 { a.sig.run(a.doc, STEP) } }
+
+pub fn Doc.name(mut d: Doc, id: u32, title: str) {
+    let i = d.find(id)
+    if i >= d.nodes.len() { return }
+    d.nodes[i].title.clear()
+    d.nodes[i].title.push_str(title)
+}
+
+@inline
+pub fn App.world(a: App, p: Pt) -> Pt { pt(a.cam.x + p.x / a.zoom, a.cam.y + p.y / a.zoom) }
+
+/// A canvas point in pixels.
+@inline
+pub fn App.px(a: App, x: f32, y: f32) -> Pt {
+    let k = a.zoom * a.dpr
+    pt((x - a.cam.x) * k, (y - a.cam.y) * k)
+}
+
+pub fn App.resize(mut a: App, w: f32, h: f32, dpr: f32) {
+    let first = a.s.w <= 1
+    a.w = w.max(1.0)
+    a.h = h.max(1.0)
+    a.dpr = dpr.max(0.5).min(4.0)
+    a.s.resize((a.w * a.dpr).round().to_u64(), (a.h * a.dpr).round().to_u64())
+    a.dirty = true
+    a.stale = true
+    if first { a.fit() }
+}
+
+/// Zoom about a point on the page, keeping what's under it there.
+pub fn App.zoom_at(mut a: App, p: Pt, factor: f32) {
+    let w = a.world(p)
+    a.zoom = (a.zoom * factor).max(0.1).min(5.0)
+    a.cam = pt(w.x - p.x / a.zoom, w.y - p.y / a.zoom)
+    a.dirty = true
+    a.stale = true
+}
+
+/// Show everything, clear of the bars.
+pub fn App.fit(mut a: App) {
+    if a.doc.nodes.len() == 0 {
+        a.zoom = 1.0
+        a.cam = pt(a.w * -0.5, a.h * -0.5)
+        a.stale = true
+        a.dirty = true
+        return
+    }
+    let (x0, y0, x1, y1): (f32, f32, f32, f32) = (1.0e9, 1.0e9, -1.0e9, -1.0e9)
+    for n in a.doc.nodes {
+        x0 = x0.min(n.x)
+        y0 = y0.min(n.y)
+        x1 = x1.max(n.x + n.w)
+        y1 = y1.max(n.y + n.h)
+    }
+    let (side, top, foot): (f32, f32, f32) = (24.0, 64.0, 84.0)
+    let k = ((a.w - side * 2.0) / (x1 - x0)).min((a.h - top - foot) / (y1 - y0))
+    a.zoom = k.max(0.1).min(1.5)
+    a.cam = pt((x0 + x1) * 0.5 - a.w * 0.5 / a.zoom, (y0 + y1) * 0.5 - ((a.h - top - foot) * 0.5 + top) / a.zoom)
+    a.dirty = true
+    a.stale = true
+}
+
+/// Remember the canvas as it is, before changing it.
+pub fn App.keep(mut a: App) {
+    a.undo.push(a.doc.clone())
+    if a.undo.len() > 80 {
+        // The oldest goes.
+        let rest: Vec<Doc> = []
+        for i in 1..a.undo.len() { rest.push(a.undo[i].clone()) }
+        a.undo = move rest
+    }
+    a.redo.clear()
+    a.changed = true
+    a.dirty = true
+    a.stale = true
+}
+
+priv fn last_of(mut v: Vec<Doc>) -> Option<Doc> {
+    try { .Some(v.pop()?) } catch { std.NotFound => .None }
+}
+
+pub fn App.back(mut a: App) {
+    if last_of(mut a.undo) is .Some(d) {
+        a.redo.push(a.doc.clone())
+        a.doc = move d
+        a.settle()
+    }
+}
+
+pub fn App.forward(mut a: App) {
+    if last_of(mut a.redo) is .Some(d) {
+        a.undo.push(a.doc.clone())
+        a.doc = move d
+        a.settle()
+    }
+}
+
+/// After the document was swapped: forget what's no longer there.
+priv fn App.settle(mut a: App) {
+    let still: Vec<u32> = []
+    for id in a.picked { if a.doc.find(id) < a.doc.nodes.len() { still.push(id) } }
+    a.picked = move still
+    a.typing = 0
+    a.changed = true
+    a.dirty = true
+    a.stale = true
+}
+
+/// Put the inspector on the side the picked card isn't.
+priv fn App.side(mut a: App) {
+    if a.picked.len() != 1 { return }
+    let i = a.doc.find(a.picked[0])
+    if i >= a.doc.nodes.len() { return }
+    let n = a.doc.nodes[i]
+    let right = (n.x + n.w - a.cam.x) * a.zoom
+    let left = (n.x - a.cam.x) * a.zoom
+    let top = (n.y - a.cam.y) * a.zoom
+    a.left = right > a.w - 262.0 && left > 262.0 && top < 330.0
+}
+
+pub fn App.pick(mut a: App, id: u32) {
+    a.picked.clear()
+    if id != 0 { a.picked.push(id) }
+    a.side()
+    a.stale = true
+    a.dirty = true
+}
+
+pub fn App.has(a: App, id: u32) -> bool {
+    for p in a.picked { if p == id { return true } }
+    false
+}
+
+pub fn App.drop_picked(mut a: App) {
+    if a.picked.len() == 0 { return }
+    a.keep()
+    let ids = a.picked.clone()
+    for id in ids { a.doc.remove(id) }
+    a.pick(0)
+}
+
+priv fn App.twin(mut a: App) {
+    if a.picked.len() == 0 { return }
+    a.keep()
+    let ids = a.picked.clone()
+    a.picked.clear()
+    for id in ids {
+        let i = a.doc.find(id)
+        if i < a.doc.nodes.len() {
+            let n = a.doc.nodes[i].clone()
+            n.id = a.doc.next
+            n.x += 24.0
+            n.y += 24.0
+            a.doc.next += 1
+            a.picked.push(n.id)
+            a.doc.nodes.push(move n)
+        }
+    }
+}
+
+/// Put a new card in the middle of the view.
+pub fn App.place(mut a: App, kind: Kind) {
+    a.keep()
+    let c = a.world(pt(a.w * 0.5, a.h * 0.46))
+    let id = a.doc.add(kind, c.x, c.y)
+    a.doc.settle_in(id)
+    a.pick(id)
+    a.tool = .Select
+    if kind is .Note {
+        a.doc.name(id, "")
+        a.type_into(id)
+    }
+}
+
+/// Move a new card to the nearest free place, looking in widening rings.
+priv fn Doc.settle_in(mut d: Doc, id: u32) {
+    let at = d.find(id)
+    let (x, y) = (d.nodes[at].x, d.nodes[at].y)
+    for ring in 0..14u64 {
+        for turn in 0..16u64 {
+            let g = turn.to_f32() / 16.0 * TAU
+            let far = ring.to_f32() * 44.0
+            d.nodes[at].x = (x + std.f32.cos(g) * far).round()
+            d.nodes[at].y = (y + std.f32.sin(g) * far).round()
+            if d.free(at) { return }
+        }
+    }
+    d.nodes[at].x = x + 20.0
+    d.nodes[at].y = y + 20.0
+}
+
+pub fn Doc.free(d: Doc, at: u64) -> bool {
+    let n = d.nodes[at]
+    let gap: f32 = 16.0
+    for m in d.nodes {
+        if m.id != n.id && m.x < n.x + n.w + gap && m.x + m.w + gap > n.x && m.y < n.y + n.h + gap && m.y + m.h + gap > n.y { return false }
+    }
+    true
+}
+
+priv fn App.type_into(mut a: App, id: u32) {
+    let i = a.doc.find(id)
+    if i >= a.doc.nodes.len() { return }
+    a.typing = id
+    a.caret = a.doc.nodes[i].title.len()
+    a.dirty = true
+}
+
+/// What a point on the canvas is over. `Out` is a card's giving port, `Body` the inside of a 3D
+/// card and `Corner` the handle that sizes a picked card.
+@derive(Copy, Eq, Show)
+pub enum Over { Nothing, Card { id: u32 }, Out { id: u32 }, Body { id: u32 }, Corner { id: u32 }, Wire { id: u32 } }
+
+pub const HEAD: f32 = 34.0
+
+pub fn App.over(a: App, p: Pt) -> Over {
+    let slack = (9.0 / a.zoom).max(7.0)
+    for back in 0..a.doc.nodes.len() {
+        let n = a.doc.nodes[a.doc.nodes.len() - 1 - back]
+        if n.kind.gives() && (p.x - n.x - n.w).abs() < slack && (p.y - n.y - n.h * 0.5).abs() < slack { return .Out { id: n.id } }
+        if a.has(n.id) && (p.x - n.x - n.w).abs() < slack && (p.y - n.y - n.h).abs() < slack { return .Corner { id: n.id } }
+        if p.x >= n.x && p.x < n.x + n.w && p.y >= n.y && p.y < n.y + n.h {
+            return if n.kind is .Solid && p.y > n.y + HEAD { .Body { id: n.id } } else { .Card { id: n.id } }
+        }
+    }
+    for e in a.doc.edges {
+        let q = a.wire(e)
+        for i in 0..=24u64 {
+            let b = q.at(i.to_f32() / 24.0)
+            if (b.x - p.x).abs() < slack * 1.4 && (b.y - p.y).abs() < slack * 1.4 { return .Wire { id: e.id } }
+        }
+    }
+    .Nothing
+}
+
+/// A wire's curve.
+@derive(Copy)
+pub struct Bow { a: Pt, b: Pt, c: Pt, d: Pt }
+
+pub fn Bow.at(q: Bow, t: f32) -> Pt {
+    let u = 1.0 - t
+    let (i, j, k, l) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+    pt(q.a.x * i + q.b.x * j + q.c.x * k + q.d.x * l, q.a.y * i + q.b.y * j + q.c.y * k + q.d.y * l)
+}
+
+pub fn Bow.between(a: Pt, d: Pt) -> Bow {
+    let reach = ((d.x - a.x).abs() * 0.5).max(36.0).min(220.0)
+    Bow { a, b: pt(a.x + reach, a.y), c: pt(d.x - reach, d.y), d }
+}
+
+pub fn App.wire(a: App, e: Edge) -> Bow {
+    let (i, j) = (a.doc.find(e.from), a.doc.find(e.to))
+    if i >= a.doc.nodes.len() || j >= a.doc.nodes.len() { return Bow.between(pt(0.0, 0.0), pt(0.0, 0.0)) }
+    let f = a.doc.nodes[i]
+    let t = a.doc.nodes[j]
+    Bow.between(pt(f.x + f.w, f.y + f.h * 0.5), pt(t.x, t.y + t.h * 0.5))
+}
+
+pub fn App.down(mut a: App, id: u32, p: Pt, button: u32, shift: bool) {
+    a.at = p
+    a.pressed = p
+    a.moved = false
+    a.touches.push(Touch { id, at: p })
+    a.dirty = true
+    if a.touches.len() > 1 {
+        // A second finger turns whatever the first began into a pinch.
+        a.drag = .Pan
+        return
+    }
+    let w = a.world(p)
+    let twice = a.now - a.last_tap < 380.0 && (p.x - a.tap_at.x).abs() + (p.y - a.tap_at.y).abs() < 10.0
+    a.last_tap = if twice { -1000.0 } else { a.now }
+    a.tap_at = p
+    a.typing = 0
+    if button == 1 || a.space_key || a.tool is .Hand {
+        a.drag = .Pan
+        return
+    }
+    match a.tool {
+        .Hand => {}
+        .Pen => {
+            a.keep()
+            let hue: u64 = if a.picked.len() > 0 && a.doc.find(a.picked[0]) < a.doc.nodes.len() { a.doc.nodes[a.doc.find(a.picked[0])].hue } else { 1 }
+            a.doc.inks.push(Ink { pts: [w], hue, width: 3.0 })
+            a.drag = .Draw
+        }
+        .Eraser => {
+            a.keep()
+            a.drag = .Erase
+            a.rub(w)
+        }
+        .Arrow => match a.over(w) {
+            .Card { id } | .Out { id } | .Body { id } | .Corner { id } => a.drag = .Wire { from: id }
+            _ => a.drag = .Pan
+        }
+        .Select => match a.over(w) {
+            .Out { id } => a.drag = .Wire { from: id }
+            .Corner { id } => {
+                a.keep()
+                a.drag = .Size { id }
+            }
+            .Body { id } => {
+                if !a.has(id) { a.pick(id) }
+                a.lift(id)
+                a.drag = .Orbit { id }
+            }
+            .Card { id } => {
+                if twice {
+                    a.pick(id)
+                    a.keep()
+                    a.type_into(id)
+                    a.drag = .Idle
+                } else {
+                    if shift && !a.has(id) { a.picked.push(id) } else if !a.has(id) { a.pick(id) }
+                    a.lift(id)
+                    a.stale = true
+                    a.drag = .Move
+                }
+            }
+            .Wire { id } => {
+                a.pick(id)
+                a.drag = .Idle
+            }
+            .Nothing => {
+                if !shift { a.pick(0) }
+                a.drag = .Band { at: w }
+            }
+        }
+    }
+}
+
+/// Bring a card to the front.
+priv fn App.lift(mut a: App, id: u32) {
+    let i = a.doc.find(id)
+    if i + 1 >= a.doc.nodes.len() { return }
+    let n = a.doc.nodes[i].clone()
+    let rest: Vec<Node> = []
+    for m in a.doc.nodes { if m.id != id { rest.push(m.clone()) } }
+    rest.push(move n)
+    a.doc.nodes = move rest
+}
+
+pub fn App.motion(mut a: App, id: u32, p: Pt) {
+    let pinch = a.touches.len() == 2
+    let was = a.at
+    let before = a.touches.clone()
+    for i in 0..a.touches.len() { if a.touches[i].id == id { a.touches[i].at = p } }
+    if pinch {
+        let (o0, o1, n0, n1) = (before[0].at, before[1].at, a.touches[0].at, a.touches[1].at)
+        let gap = (p2(o0, o1)).max(1.0)
+        let mid0 = pt((o0.x + o1.x) * 0.5, (o0.y + o1.y) * 0.5)
+        let mid1 = pt((n0.x + n1.x) * 0.5, (n0.y + n1.y) * 0.5)
+        a.cam = pt(a.cam.x - (mid1.x - mid0.x) / a.zoom, a.cam.y - (mid1.y - mid0.y) / a.zoom)
+        a.zoom_at(mid1, p2(n0, n1) / gap)
+        a.at = p
+        return
+    }
+    a.at = p
+    let (dx, dy) = (p.x - was.x, p.y - was.y)
+    if (p.x - a.pressed.x).abs() + (p.y - a.pressed.y).abs() > 3.0 {
+        if !a.moved && a.drag is .Move { a.keep() }
+        a.moved = true
+    }
+    let w = a.world(p)
+    match a.drag {
+        .Idle | .Panel => {}
+        .Pan => a.cam = pt(a.cam.x - dx / a.zoom, a.cam.y - dy / a.zoom)
+        .Move => if a.moved {
+            // The first step carries what was held back while it could still have been a click.
+            let far = pt(dx / a.zoom, dy / a.zoom)
+            for i in 0..a.doc.nodes.len() {
+                if a.has(a.doc.nodes[i].id) {
+                    a.doc.nodes[i].x += far.x
+                    a.doc.nodes[i].y += far.y
+                }
+            }
+        }
+        .Orbit { id } => {
+            let i = a.doc.find(id)
+            if i < a.doc.nodes.len() {
+                a.doc.nodes[i].yaw -= dx * 0.01
+                a.doc.nodes[i].pitch = (a.doc.nodes[i].pitch + dy * 0.01).max(-1.45).min(1.45)
+                a.changed = true
+            }
+        }
+        .Size { id } => {
+            let i = a.doc.find(id)
+            if i < a.doc.nodes.len() {
+                let least_h: f32 = if a.doc.nodes[i].kind is .Solid { 140.0 } else { 60.0 }
+                a.doc.nodes[i].w = (w.x - a.doc.nodes[i].x).max(110.0)
+                a.doc.nodes[i].h = (w.y - a.doc.nodes[i].y).max(least_h)
+            }
+        }
+        .Draw => {
+            let last = a.doc.inks.len() - 1
+            a.doc.inks[last].pts.push(w)
+        }
+        .Erase => a.rub(w)
+        .Wire { from: _ } | .Band { at: _ } => {}
+    }
+    a.dirty = true
+}
+
+@inline
+priv fn p2(a: Pt, b: Pt) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
+
+/// Rub out ink near a point.
+priv fn App.rub(mut a: App, w: Pt) {
+    let near = 10.0 / a.zoom
+    let kept: Vec<Ink> = []
+    for k in a.doc.inks {
+        let hit = false
+        for i in 0..k.pts.len() {
+            if gap(w, k.pts[most(i, 1) - 1], k.pts[i]) < near + k.width { hit = true }
+        }
+        if !hit { kept.push(k.clone()) }
+    }
+    a.doc.inks = move kept
+}
+
+/// How far a point is from a segment.
+priv fn gap(p: Pt, a: Pt, b: Pt) -> f32 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let len = dx * dx + dy * dy
+    let t = if len > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len).max(0.0).min(1.0) } else { 0.0 }
+    p2(p, pt(a.x + dx * t, a.y + dy * t))
+}
+
+pub fn App.up(mut a: App, id: u32) {
+    let left: Vec<Touch> = []
+    for t in a.touches { if t.id != id { left.push(t) } }
+    a.touches = move left
+    let w = a.world(a.at)
+    match a.drag {
+        .Wire { from } => match a.over(w) {
+            .Card { id } | .Out { id } | .Body { id } | .Corner { id } => {
+                a.keep()
+                if !a.doc.link(from, id) { let _ = last_of(mut a.undo) }
+            }
+            _ => {}
+        }
+        .Band { at } => {
+            let (x0, x1, y0, y1) = (at.x.min(w.x), at.x.max(w.x), at.y.min(w.y), at.y.max(w.y))
+            if a.moved {
+                for n in a.doc.nodes {
+                    let inside = n.x < x1 && n.x + n.w > x0 && n.y < y1 && n.y + n.h > y0
+                    if inside && !a.has(n.id) { a.picked.push(n.id) }
+                }
+                a.stale = true
+            }
+        }
+        _ => {}
+    }
+    a.drag = if a.touches.len() > 0 { .Pan } else { .Idle }
+    if a.touches.len() > 0 { a.at = a.touches[0].at }
+    a.knob = 0
+    a.dirty = true
+    a.stale = true
+    a.side()
+}
+
+pub fn App.wheel(mut a: App, p: Pt, dx: f32, dy: f32, zooming: bool) {
+    a.at = p
+    if zooming {
+        a.zoom_at(p, std.f32.exp((dy * -0.01).max(-0.5).min(0.5)))
+    } else {
+        a.cam = pt(a.cam.x + dx / a.zoom, a.cam.y + dy / a.zoom)
+        a.dirty = true
+    }
+}
+
+pub const CMD: u32 = 1
+pub const SHIFT: u32 = 2
+
+/// A key by its browser name. Answers whether it did something.
+pub fn App.key(mut a: App, name: [u8], mods: u32) -> bool {
+    let cmd = mods & CMD != 0
+    let shift = mods & SHIFT != 0
+    a.dirty = true
+    if a.typing != 0 { return a.type_key(name, cmd, shift) }
+    if cmd {
+        if name.eq(b"z") || name.eq(b"Z") { if shift { a.forward() } else { a.back() } }
+        else if name.eq(b"y") { a.forward() }
+        else if name.eq(b"d") { a.twin() }
+        else if name.eq(b"a") {
+            a.picked.clear()
+            for n in a.doc.nodes { a.picked.push(n.id) }
+            a.stale = true
+        }
+        else if name.eq(b"=") || name.eq(b"+") { a.zoom_at(pt(a.w * 0.5, a.h * 0.5), 1.25) }
+        else if name.eq(b"-") { a.zoom_at(pt(a.w * 0.5, a.h * 0.5), 0.8) }
+        else if name.eq(b"0") { a.zoom_at(pt(a.w * 0.5, a.h * 0.5), 1.0 / a.zoom) }
+        else { return false }
+        return true
+    }
+    let far: f32 = if shift { 20.0 } else { 4.0 }
+    if name.eq(b" ") { a.space_key = true }
+    else if name.eq(b"v") { a.use_tool(.Select) }
+    else if name.eq(b"h") { a.use_tool(.Hand) }
+    else if name.eq(b"p") { a.use_tool(.Pen) }
+    else if name.eq(b"a") { a.use_tool(.Arrow) }
+    else if name.eq(b"e") { a.use_tool(.Eraser) }
+    else if name.eq(b"f") { a.fit() }
+    else if name.eq(b"Delete") || name.eq(b"Backspace") { a.drop_picked() }
+    else if name.eq(b"Escape") { a.pick(0) }
+    else if name.eq(b"Enter") && a.picked.len() == 1 { a.keep(); a.type_into(a.picked[0]) }
+    else if name.eq(b"ArrowLeft") { a.nudge(0.0 - far, 0.0) }
+    else if name.eq(b"ArrowRight") { a.nudge(far, 0.0) }
+    else if name.eq(b"ArrowUp") { a.nudge(0.0, 0.0 - far) }
+    else if name.eq(b"ArrowDown") { a.nudge(0.0, far) }
+    else { return false }
+    true
+}
+
+pub fn App.use_tool(mut a: App, t: Tool) {
+    a.tool = t
+    a.stale = true
+    a.dirty = true
+}
+
+priv fn App.nudge(mut a: App, dx: f32, dy: f32) {
+    if a.picked.len() == 0 { return }
+    a.keep()
+    for i in 0..a.doc.nodes.len() {
+        if a.has(a.doc.nodes[i].id) {
+            a.doc.nodes[i].x += dx
+            a.doc.nodes[i].y += dy
+        }
+    }
+}
+
+/// Typing into a card.
+priv fn App.type_key(mut a: App, name: [u8], cmd: bool, shift: bool) -> bool {
+    let i = a.doc.find(a.typing)
+    if i >= a.doc.nodes.len() || name.eq(b"Escape") || (name.eq(b"Enter") && !shift) {
+        a.typing = 0
+        a.stale = true
+        return true
+    }
+    let text = a.doc.nodes[i].title.clone()
+    let at = least(a.caret, text.len())
+    // Step over whole characters, never into the middle of one.
+    let before = at
+    if before > 0 {
+        before -= 1
+        while before > 0 && text[before] & 0xc0 == 0x80 { before -= 1 }
+    }
+    let after = at
+    if after < text.len() {
+        after += 1
+        while after < text.len() && text[after] & 0xc0 == 0x80 { after += 1 }
+    }
+    if name.eq(b"ArrowLeft") { a.caret = before }
+    else if name.eq(b"ArrowRight") { a.caret = after }
+    else if name.eq(b"Home") { a.caret = 0 }
+    else if name.eq(b"End") { a.caret = text.len() }
+    else if name.eq(b"Backspace") { a.splice(i, text, before, at, b"") }
+    else if name.eq(b"Delete") { a.splice(i, text, at, after, b"") }
+    else if name.eq(b"Enter") { a.splice(i, text, at, at, b"\n") }
+    else if !cmd && (name.len() == 1 || name[0] >= 0x80) { a.splice(i, text, at, at, name) }
+    else { return false }
+    true
+}
+
+priv fn App.splice(mut a: App, i: u64, text: Vec<u8>, from: u64, to: u64, add: [u8]) {
+    let d = text.view_of()
+    let out: Vec<u8> = []
+    out.push_bytes(d[0..from])
+    out.push_bytes(add)
+    out.push_bytes(d[to..d.len()])
+    a.doc.nodes[i].title = move out
+    a.caret = from + add.len()
+    a.changed = true
+    a.stale = true
+}
+
+pub fn App.key_up(mut a: App, name: [u8]) { if name.eq(b" ") { a.space_key = false } }
+
+/// Which pointer the page shows: 0 default, 1 grab, 2 grabbing, 3 crosshair, 4 pointer, 5 size.
+pub fn App.cursor(a: App, on_panel: bool) -> u32 {
+    if a.drag is .Pan { return 2 }
+    if on_panel || a.drag is .Panel { return 0 }
+    if a.space_key || a.tool is .Hand { return 1 }
+    if !(a.tool is .Select) { return 3 }
+    match a.over(a.world(a.at)) {
+        .Out { id: _ } => 3
+        .Body { id: _ } => if a.drag is .Orbit { id: _ } { 2 } else { 1 }
+        .Corner { id: _ } => 5
+        .Wire { id: _ } => 4
+        _ => 0
+    }
+}
+
+/// Move time on. Answers whether there is anything new to draw.
+pub fn App.tick(mut a: App, now: f64) -> bool {
+    let dt = (now - a.now).max(0.0).min(100.0).to_f32() * 0.001
+    a.now = now
+    if a.playing && a.doc.nodes.len() > 0 {
+        a.sig.run(a.doc, dt)
+        a.dirty = true
+    }
+    if a.typing != 0 { a.dirty = true }
+    if a.playing && now - a.told > 500.0 {
+        a.told = now
+        a.stale = true
+    }
+    a.dirty
+}

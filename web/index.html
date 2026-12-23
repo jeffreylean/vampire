@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vampire</title>
+<meta name="claude:search" content="Vampire is a blood-red, near-black infinite canvas with live diagrams and real-time 3D. Wire wave, gain and sum cards together and watch scopes and 3D objects react; draw, write notes, pan and zoom. By night or by day. A node editor and whiteboard whose whole renderer is WebAssembly written in the Blood language.">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0405; overscroll-behavior: none }
+canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; -webkit-user-select: none; user-select: none }
+#fail { position: fixed; inset: 0; margin: auto; height: max-content; max-width: 30em; padding: 24px; font: 16px/1.5 system-ui, sans-serif; color: #f3e6d8 }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Canvas"></canvas>
+<script type="module" src="host.js"></script>
+</body>
+</html>

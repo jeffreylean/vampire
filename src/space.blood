@@ -1,0 +1,374 @@
+/// The 3D half: meshes lit and drawn into their own small picture with a depth buffer, four
+/// pixels at a time, then laid onto the canvas.
+namespace vampire
+
+@derive(Copy)
+struct Corner { p: math.Vec3, n: math.Vec3, tint: f32 }
+
+/// A corner after projection: pixels, depth and lit colour.
+@derive(Copy)
+struct Lit { x: f32, y: f32, z: f32, r: f32, g: f32, b: f32, ok: bool, away: bool }
+
+pub struct Space {
+    w: u64
+    h: u64
+    /// The whole picture's size, and where the part being drawn sits in it.
+    full: Pt
+    from: Pt
+    px: Vec<u32>
+    z: Vec<f32>
+    pts: Vec<Corner>
+    lit: Vec<Lit>
+    tris: Vec<u32>
+    /// Triangles drawn since the count was last read.
+    drawn: u64
+    /// The part of the picture anything was drawn on.
+    box: Clip
+}
+
+pub fn Space.new() -> Space { Space { w: 0, h: 0, full: pt(0.0, 0.0), from: pt(0.0, 0.0), px: [], z: [], pts: [], lit: [], tris: [], drawn: 0, box: Clip { x0: 0, y0: 0, x1: 0, y1: 0 } } }
+
+/// Everything one picture depends on.
+@derive(Copy)
+pub struct Look {
+    mesh: Mesh
+    yaw: f32
+    pitch: f32
+    /// The low and high ends of its colour, 0xRRGGBB.
+    low: u32
+    high: u32
+    /// The signal now, and how strongly it shows.
+    now: f32
+    gain: f32
+    spin: f32
+}
+
+@inline
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+/// Begin the `w` by `h` part at `from` of a picture `full` large, empty and infinitely far.
+/// `w` is a multiple of four.
+pub fn Space.begin(mut s: Space, w: u64, h: u64, full: Pt, from: Pt) {
+    s.full = full
+    s.from = from
+    s.w = w
+    s.h = h
+    let n = w * h
+    while s.px.len() < n {
+        s.px.push(0)
+        s.z.push(0.0)
+    }
+    let far = std.simd.f32x4.splat(1.0e9)
+    let none = std.simd.u32x4.splat(0)
+    let i: u64 = 0
+    while i < n {
+        std.simd.f32x4.store_slice(far, mut s.z, i)
+        std.simd.u32x4.store_slice(none, mut s.px, i)
+        i += 4
+    }
+    s.box = Clip { x0: w, y0: h, x1: 0, y1: 0 }
+}
+
+priv fn Space.quad(mut s: Space, a: u32, b: u32, c: u32, d: u32) {
+    for i in [a, b, c, a, c, d] { s.tris.push(i) }
+}
+
+priv fn Space.grid(mut s: Space, nu: u64, nv: u64) {
+    s.tris.clear()
+    for v in 0..nv {
+        for u in 0..nu {
+            let a = (v * (nu + 1) + u).to_u32()
+            let c = a + nu.to_u32() + 1
+            s.quad(a, c, c + 1, a + 1)
+        }
+    }
+}
+
+/// Build the mesh as the signal stands this frame. `past` is its history, newest first.
+pub fn Space.shape(mut s: Space, look: Look, past: [f32]) {
+    s.pts.clear()
+    match look.mesh {
+        .Ripple => s.ripple(look, past)
+        .Knot => s.knot(look, past)
+        .Globe => s.globe(look, past)
+        .Cube => s.cube(look)
+    }
+}
+
+@inline
+priv fn then(past: [f32], back: f32) -> f32 {
+    let i = back.to_u64()
+    if i + 1 >= past.len() { return 0.0 }
+    let f = back - i.to_f32()
+    past[i] * (1.0 - f) + past[i + 1] * f
+}
+
+/// A round sheet the signal runs across from the middle outwards, like a drop in water.
+priv fn Space.ripple(mut s: Space, look: Look, past: [f32]) {
+    let (nu, nv): (u64, u64) = (96, 60)
+    let wide: f32 = 1.42
+    let rise = look.gain * 0.4
+    for j in 0..=nv {
+        let r = j.to_f32() / nv.to_f32() * wide
+        let y = swell(past, r, rise)
+        // The slope outwards gives the normal; it is the same all the way round.
+        let slope = (swell(past, r + 0.012, rise) - swell(past, (r - 0.012).max(0.0), rise)) / 0.024
+        for i in 0..=nu {
+            let a = i.to_f32() / nu.to_f32() * TAU
+            let (cx, cz) = (std.f32.cos(a), std.f32.sin(a))
+            s.pts.push(Corner { p: v3(cx * r, y, cz * r), n: v3(0.0 - slope * cx, 1.0, 0.0 - slope * cz).normalize_or_zero(), tint: y * 1.7 + 0.5 })
+        }
+    }
+    s.grid(nu, nv)
+}
+
+priv fn swell(past: [f32], r: f32, rise: f32) -> f32 {
+    (then(past, r * 62.0) * rise / (1.0 + r * 0.5)).max(-1.1).min(1.1)
+}
+
+priv fn knot_at(t: f32) -> math.Vec3 {
+    let r = 0.78 + 0.32 * std.f32.cos(3.0 * t)
+    v3(r * std.f32.cos(2.0 * t), 0.42 * std.f32.sin(3.0 * t), r * std.f32.sin(2.0 * t))
+}
+
+/// A trefoil whose tube swells where the signal passes.
+priv fn Space.knot(mut s: Space, look: Look, past: [f32]) {
+    let (nu, nv): (u64, u64) = (14, 160)
+    for j in 0..=nv {
+        let f = j.to_f32() / nv.to_f32()
+        let t = f * TAU
+        let c = knot_at(t)
+        let along = knot_at(t + 0.01).sub(c).normalize_or_zero()
+        let side = along.cross(v3(0.0, 1.0, 0.0)).normalize_or_zero()
+        let up = side.cross(along)
+        let v = then(past, (if f < 0.5 { f } else { 1.0 - f }) * 150.0)
+        let tube = (0.19 + v * look.gain * 0.09).max(0.05).min(0.42)
+        for i in 0..=nu {
+            let a = i.to_f32() / nu.to_f32() * TAU
+            let n = side.scale(std.f32.cos(a)).add(up.scale(std.f32.sin(a)))
+            s.pts.push(Corner { p: c.add(n.scale(tube)), n, tint: (v * 0.5 + 0.5).max(0.0).min(1.0) })
+        }
+    }
+    s.grid(nu, nv)
+}
+
+/// A ball with the signal running from pole to pole.
+priv fn Space.globe(mut s: Space, look: Look, past: [f32]) {
+    let (nu, nv): (u64, u64) = (56, 36)
+    for j in 0..=nv {
+        let f = j.to_f32() / nv.to_f32()
+        let lat = f * TAU * 0.5
+        for i in 0..=nu {
+            let lon = i.to_f32() / nu.to_f32() * TAU
+            let v = then(past, f * 110.0) * (0.75 + 0.25 * std.f32.cos(lon * 6.0))
+            let n = v3(std.f32.sin(lat) * std.f32.cos(lon), std.f32.cos(lat), std.f32.sin(lat) * std.f32.sin(lon))
+            let r = (1.0 + v * look.gain * 0.16).max(0.4).min(1.6)
+            s.pts.push(Corner { p: n.scale(r), n, tint: (v * 0.5 + 0.5).max(0.0).min(1.0) })
+        }
+    }
+    // Light the bumps, not the ball under them: the normal comes from the neighbours.
+    let row = nu + 1
+    for j in 1..nv {
+        for i in 0..=nu {
+            let l = s.pts[j * row + (i + nu - 1) % nu].p
+            let r = s.pts[j * row + (i + 1) % nu].p
+            let u = s.pts[(j - 1) * row + i].p
+            let d = s.pts[(j + 1) * row + i].p
+            s.pts[j * row + i].n = r.sub(l).cross(u.sub(d)).normalize_or_zero().neg()
+        }
+    }
+    s.grid(nu, nv)
+}
+
+/// A box that stretches with the signal.
+priv fn Space.cube(mut s: Space, look: Look) {
+    let tall = (0.72 + look.now * look.gain * 0.35).max(0.08).min(1.5)
+    let wide = 0.72 / std.f32.sqrt(tall / 0.72).max(0.6)
+    s.tris.clear()
+    let tint = (look.now * 0.5 + 0.5).max(0.0).min(1.0)
+    for f in 0..6u64 {
+        let sign: f32 = if f % 2 == 0 { 1.0 } else { -1.0 }
+        let n = if f < 2 { v3(sign, 0.0, 0.0) } else if f < 4 { v3(0.0, sign, 0.0) } else { v3(0.0, 0.0, sign) }
+        let u = if f < 2 { v3(0.0, 1.0, 0.0) } else if f < 4 { v3(0.0, 0.0, 1.0) } else { v3(1.0, 0.0, 0.0) }
+        let w = n.cross(u)
+        let at = s.pts.len().to_u32()
+        for k in 0..4u64 {
+            let su: f32 = if k == 0 || k == 3 { -1.0 } else { 1.0 }
+            let sw: f32 = if k < 2 { -1.0 } else { 1.0 }
+            let p = n.add(u.scale(su)).add(w.scale(sw))
+            s.pts.push(Corner { p: v3(p.x * wide, p.y * tall, p.z * wide), n, tint })
+        }
+        s.quad(at, at + 1, at + 2, at + 3)
+    }
+}
+
+@inline
+priv fn chan(hex: u32, shift: u32) -> f32 { ((hex >> shift) & 255).to_f32() }
+
+/// Light the mesh from the viewer's shoulder and draw it.
+pub fn Space.render(mut s: Space, look: Look) {
+    if s.w < 2 || s.h < 2 { return }
+    let (w, h) = (s.full.x, s.full.y)
+    let turn = look.yaw + look.spin
+    let far: f32 = 3.9
+    let eye = v3(std.f32.sin(turn) * std.f32.cos(look.pitch), std.f32.sin(look.pitch), std.f32.cos(turn) * std.f32.cos(look.pitch)).scale(far)
+    let view = math.Mat4.perspective_rh_zo(0.68, w / h, 0.1, 20.0).mul(math.Mat4.look_at_rh(eye, v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)))
+    let back = eye.normalize_or_zero()
+    let right = v3(0.0, 1.0, 0.0).cross(back).normalize_or_zero()
+    let sun = back.add(v3(0.0, 0.9, 0.0)).sub(right.scale(0.55)).normalize_or_zero()
+    let half = sun.add(back).normalize_or_zero()
+    let shut = !(look.mesh is .Ripple)
+    // On a narrow card the whole object still fits.
+    let fit = (w / h).min(1.0)
+    s.lit.clear()
+    s.lit.reserve(s.pts.len())
+    for c in s.pts {
+        let q = view.mul_vec4(math.Vec4.new(c.p.x * fit, c.p.y * fit, c.p.z * fit, 1.0))
+        // Well turned away: a face near the outline can still show a corner.
+        let away = c.n.dot(eye.sub(c.p)) < -0.9
+        // Seen from below, the sheet shows its back: turn every normal round.
+        let n = if !shut && eye.y < 0.0 { c.n.neg() } else { c.n }
+        let day = n.dot(sun).max(0.0)
+        let sky = n.y * 0.5 + 0.5
+        let shine = n.dot(half).max(0.0)
+        let s2 = shine * shine
+        let s8 = s2 * s2 * s2 * s2
+        // A tight highlight inside a broad one looks wet.
+        let s16 = s8 * s8
+        let gleam = s8 * 10.0 + s16 * s16 * 150.0
+        let rim = 1.0 - n.dot(back).abs()
+        let light = 0.20 + sky * 0.16 + day * 0.74 + rim * rim * 0.12
+        let t = c.tint.max(0.0).min(1.0)
+        let red = (chan(look.low, 16) * (1.0 - t) + chan(look.high, 16) * t) * light + gleam
+        let green = (chan(look.low, 8) * (1.0 - t) + chan(look.high, 8) * t) * light + gleam
+        let blue = (chan(look.low, 0) * (1.0 - t) + chan(look.high, 0) * t) * light + gleam
+        let ok = q.w > 0.05
+        let k = if ok { 1.0 / q.w } else { 0.0 }
+        s.lit.push(Lit { x: (q.x * k * 0.5 + 0.5) * w - s.from.x, y: (0.5 - q.y * k * 0.5) * h - s.from.y, z: q.z * k, r: red.min(254.0) + 0.5, g: green.min(254.0) + 0.5, b: blue.min(254.0) + 0.5, ok, away })
+    }
+    let i: u64 = 0
+    while i + 2 < s.tris.len() {
+        let a = s.lit[s.tris[i].to_u64()]
+        let b = s.lit[s.tris[i + 1].to_u64()]
+        let c = s.lit[s.tris[i + 2].to_u64()]
+        i += 3
+        // The far side of anything closed is hidden by its near side.
+        let hidden = shut && a.away && b.away && c.away
+        if a.ok && b.ok && c.ok && !hidden { tri(mut s, a, b, c) }
+    }
+    s.drawn += s.tris.len() / 3
+}
+
+/// Fill one triangle: four pixels a step, each kept only where it is the nearest so far.
+@overflow(wrap)
+priv fn tri(mut s: Space, a: Lit, b: Lit, c: Lit) {
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if area.abs() < 0.0001 { return }
+    let k = 1.0 / area
+    let (x0, x1) = cells(a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x), 0, s.w)
+    let (y0, y1) = cells(a.y.min(b.y).min(c.y), a.y.max(b.y).max(c.y), 0, s.h)
+    if x0 >= x1 || y0 >= y1 { return }
+    s.box = Clip { x0: least(s.box.x0, x0), y0: least(s.box.y0, y0), x1: most(s.box.x1, x1), y1: most(s.box.y1, y1) }
+    // Weights of `b` and `c` as planes over the picture.
+    let bx = (c.y - a.y) * k
+    let by = (a.x - c.x) * k
+    let cx = (a.y - b.y) * k
+    let cy = (b.x - a.x) * k
+    // Each edge is a plane that is positive inside; a row meets it at one x.
+    let ox = 0.5 - a.x
+    let zx = (b.z - a.z) * bx + (c.z - a.z) * cx
+    let rx = (b.r - a.r) * bx + (c.r - a.r) * cx
+    let gx = (b.g - a.g) * bx + (c.g - a.g) * cx
+    let lx = (b.b - a.b) * bx + (c.b - a.b) * cx
+    let zero = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let ramp = std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let bxs = std.simd.f32x4.splat(bx)
+    let cxs = std.simd.f32x4.splat(cx)
+    let zxs = std.simd.f32x4.splat(zx)
+    // Colours step in whole 65536ths, which keeps the inner loop free of conversions.
+    let steps = std.simd.u32x4.from_array([0, 1, 2, 3])
+    let (rs, gs, ls) = (fixed(rx), fixed(gx), fixed(lx))
+    let rr = steps * std.simd.u32x4.splat(rs)
+    let gr = steps * std.simd.u32x4.splat(gs)
+    let lr = steps * std.simd.u32x4.splat(ls)
+    let red = std.simd.u32x4.splat(0xff)
+    let green = std.simd.u32x4.splat(0xff00)
+    let blue = std.simd.u32x4.splat(0xff0000)
+    let solid = std.simd.u32x4.splat(0xff00_0000)
+    for y in y0..y1 {
+        let fy = y.to_f32() + 0.5 - a.y
+        let b0 = ox * bx + fy * by
+        let c0 = ox * cx + fy * cy
+        let (lo, hi) = (x0.to_f32() - 0.01, x1.to_f32())
+        for e in [(b0, bx), (c0, cx), (1.0 - b0 - c0, 0.0 - bx - cx)] {
+            if e.1 > 0.0000001 { lo = lo.max(0.0 - e.0 / e.1) } else if e.1 < -0.0000001 { hi = hi.min(0.0 - e.0 / e.1) }
+        }
+        if lo > hi { continue }
+        // Whole groups of four; the picture's width is a multiple of four.
+        let x = lo.to_u64() / 4 * 4
+        let end = least(hi.to_u64() + 1, x1)
+        let row = y * s.w
+        while x < end {
+            let fx = x.to_f32()
+            let at = std.simd.f32x4.splat(fx) + ramp
+            let wb = std.simd.f32x4.splat(b0) + at * bxs
+            let wc = std.simd.f32x4.splat(c0) + at * cxs
+            let inside = (wb >= zero) & (wc >= zero) & (wb + wc <= one)
+            let (ub, uc) = (b0 + fx * bx, c0 + fx * cx)
+            let z = std.simd.f32x4.splat(a.z + ub * (b.z - a.z) + uc * (c.z - a.z)) + ramp * zxs
+            let was = std.simd.f32x4.load_slice(s.z, row + x)
+            let win = inside & (z < was)
+            if win.any() {
+                std.simd.f32x4.store_slice(std.simd.f32x4.select(win, z, was), mut s.z, row + x)
+                let r = (std.simd.u32x4.splat(fixed(a.r + ub * (b.r - a.r) + uc * (c.r - a.r))) + rr) >> 16 & red
+                let g = (std.simd.u32x4.splat(fixed(a.g + ub * (b.g - a.g) + uc * (c.g - a.g))) + gr) >> 8 & green
+                let l = (std.simd.u32x4.splat(fixed(a.b + ub * (b.b - a.b) + uc * (c.b - a.b))) + lr) & blue
+                let old = std.simd.u32x4.load_slice(s.px, row + x)
+                std.simd.u32x4.store_slice(std.simd.u32x4.select(win, r | g | l | solid, old), mut s.px, row + x)
+            }
+            x += 4
+        }
+    }
+}
+
+/// A value in 65536ths, negatives wrapped round.
+@inline
+@overflow(wrap)
+priv fn fixed(v: f32) -> u32 { (v * 65536.0).to_i32().cast_unsigned() }
+
+/// Lay the picture on the canvas at `x`, `y`, `fine` of its pixels to each of the canvas's.
+@overflow(wrap)
+pub fn Space.lay(s: Space, mut out: Surface, x: f32, y: f32, fine: u64) {
+    let (ox, oy) = (x.round().to_u64(), y.round().to_u64())
+    if s.box.x0 >= s.box.x1 { return }
+    // How far to shift a sum of samples to average it: one sample or four.
+    let half: u32 = if fine == 2 { 2 } else { 0 }
+    let left = most(ox + s.box.x0 / fine, out.clip.x0)
+    let right = least(ox + (s.box.x1 + fine - 1) / fine, out.clip.x1)
+    for sy in most(oy + s.box.y0 / fine, out.clip.y0)..least(oy + (s.box.y1 + fine - 1) / fine, out.clip.y1) {
+        for sx in left..right {
+            let at = (sy - oy) * fine * s.w + (sx - ox) * fine
+            let rb: u32 = 0
+            let ga: u32 = 0
+            for j in 0..fine {
+                for i in 0..fine {
+                    let c = s.px[at + j * s.w + i]
+                    rb += c & 0xff00ff
+                    ga += (c >> 8) & 0xff00ff
+                }
+            }
+            if ga == 0 { continue }
+            rb = (rb >> half) & 0xff00ff
+            ga = (ga >> half) & 0xff00ff
+            let to = sy * out.w + sx
+            let rest = 256 - ((ga >> 16) + (ga >> 23))
+            if rest == 0 {
+                out.px[to] = rb | ga << 8
+            } else {
+                let d = out.px[to]
+                out.px[to] = 0xff00_0000 | (rb + (((d & 0xff00ff) * rest) >> 8 & 0xff00ff)) | (ga & 0xff) + (((d >> 8 & 0xff) * rest) >> 8) << 8
+            }
+        }
+    }
+}

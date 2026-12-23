@@ -1,0 +1,137 @@
+/// Draws what `ui` lays out. `ui` answers with lists of boxes, strokes and lines of text; these
+/// go through the same rasterizer as the canvas.
+namespace vampire
+
+@inline
+priv fn four(v: simd<f16, 4>) -> [f32; 4] { std.simd.f32x4.to_array(std.simd.f16x4.to_f32(v)) }
+
+/// `ui`'s premultiplied linear colour as this canvas's colour and an alpha.
+priv fn ink_of(c: [f32; 4]) -> (u32, f32) {
+    let a = c[3]
+    if a <= 0.002 { return (0, 0.0) }
+    let out: u32 = 0
+    for i in 0..3u64 {
+        let l = (c[i] / a).max(0.0).min(1.0)
+        let s = if l <= 0.0031308 { l * 12.92 } else { 1.055 * std.f32.pow(l, 1.0 / 2.4) - 0.055 }
+        out |= (s * 255.0 + 0.5).to_u32() << (i * 8).to_u32()
+    }
+    (blooded(out | 0xff00_0000), a.min(1.0))
+}
+
+priv fn Surface.clip_to(mut s: Surface, c: [f32; 4], k: f32) {
+    if c[0] == 0.0 && c[1] == 0.0 && c[2] == 0.0 && c[3] == 0.0 { s.reset_clip() } else { s.set_clip(c[0] * k, c[1] * k, c[2] * k, c[3] * k) }
+}
+
+/// Paint one frame of `ui`, `k` pixels to the point. `text` is the frame's bytes.
+pub fn App.panels(mut a: App, fb: ui.engine.FrameBuffers, text: [u8]) {
+    let top: u32 = 0
+    for q in fb.quads { top = larger(top, q.flags >> 8 & 255) }
+    for r in fb.runs { top = larger(top, run_band(r)) }
+    for t in fb.strokes { top = larger(top, std.simd.u32x4.to_array(t.meta)[2] >> 8 & 255) }
+    for layer in 0..2u32 {
+        for band in 0..=top {
+            for q in fb.quads { if q.flags >> 2 & 1 == layer && q.flags >> 8 & 255 == band { a.quad(q) } }
+            for t in fb.strokes {
+                let m = std.simd.u32x4.to_array(t.meta)
+                if (if m[2] & ui.canvas.STROKE_OVERLAY != 0 { 1u32 } else { 0 }) == layer && m[2] >> 8 & 255 == band { a.stroke(fb, t) }
+            }
+            for r in fb.runs { if r.align.to_u32() >> 7 == layer && run_band(r) == band { a.run(fb, r, text) } }
+        }
+    }
+    a.s.reset_clip()
+}
+
+@inline
+priv fn larger(a: u32, b: u32) -> u32 { if a > b { a } else { b } }
+
+@inline
+priv fn run_band(r: ui.engine.TextRun) -> u32 {
+    if r.align & ui.engine.RUN_BANDED == 0 { 0 } else { std.simd.f32x4.to_array(r.clip)[1].to_bits() }
+}
+
+priv fn App.quad(mut a: App, q: ui.engine.QuadInst) {
+    if q.kind != ui.engine.QUAD_RECT { return }
+    let k = a.dpr
+    let r = std.simd.f32x4.to_array(q.rect)
+    let clip = std.simd.f32x4.to_array(q.clip)
+    a.s.clip_to(clip, k)
+    let box = RRect { x: r[0] * k, y: r[1] * k, w: r[2] * k, h: r[3] * k, r: four(q.radii)[0] * k }
+    let shadow = four(q.shadow)
+    if shadow[3] > 0.0 && shadow[0] > 0.0 {
+        a.s.rrect(RRect { y: box.y + shadow[1] * k, ..box }, 0xff00_0000, shadow[3], 0.0, shadow[0] * k)
+    }
+    let (fill, fa) = ink_of(four(q.fill))
+    if fa > 0.0 { a.s.rrect(box, fill, fa, 0.0, 0.0) }
+    let ring = four(q.border)[0]
+    let (rim, ra) = ink_of(four(q.second_ink))
+    if ring > 0.0 && ra > 0.0 { a.s.rrect(box, rim, ra, ring * k, 0.0) }
+}
+
+/// A point `s` of the way along a curved stroke.
+priv fn along(c: [f32; 4], e: [f32; 4], kind: u32, s: f32, k: f32) -> Pt {
+    if kind == ui.engine.STROKE_ARC {
+        let g = c[2] + (c[3] - c[2]) * s
+        return pt((c[0] + e[0] * std.f32.cos(g)) * k, (c[1] + e[0] * std.f32.sin(g)) * k)
+    }
+    let u = 1.0 - s
+    pt((c[0] * u * u + c[2] * 2.0 * u * s + e[0] * s * s) * k, (c[1] * u * u + c[3] * 2.0 * u * s + e[1] * s * s) * k)
+}
+
+priv fn App.stroke(mut a: App, fb: ui.engine.FrameBuffers, t: ui.engine.StrokeInst) {
+    let k = a.dpr
+    let c = std.simd.f32x4.to_array(t.ctrl)
+    let e = std.simd.f32x4.to_array(t.end_w)
+    let m = std.simd.u32x4.to_array(t.meta)
+    if m[0].to_u64() < fb.clips.len() { a.s.clip_to(std.simd.f32x4.to_array(fb.clips[m[0].to_u64()].rect), k) } else { a.s.reset_clip() }
+    let (ink, alpha) = ink_of(four(t.ink))
+    if alpha <= 0.0 { return }
+    let width = e[2] * 2.0 * k
+    if m[3] == ui.engine.STROKE_LINE {
+        a.s.line(pt(c[0] * k, c[1] * k), pt(e[0] * k, e[1] * k), width, ink, alpha)
+        return
+    }
+    let n: u64 = 16
+    let prev = along(c, e, m[3], 0.0, k)
+    for i in 1..=n {
+        let next = along(c, e, m[3], i.to_f32() / n.to_f32(), k)
+        a.s.line(prev, next, width, ink, alpha)
+        prev = next
+    }
+}
+
+priv fn App.run(mut a: App, fb: ui.engine.FrameBuffers, r: ui.engine.TextRun, text: [u8]) {
+    let k = a.dpr
+    let from = r.byte_off.to_u64()
+    let to = from + r.byte_len.to_u64()
+    if to > text.len() || r.size_milli == 0 { return }
+    let clip = std.simd.f32x4.to_array(r.clip)
+    if r.align & ui.engine.RUN_CLIP_INDEX != 0 {
+        let slot = clip[0].to_bits().to_u64()
+        if slot < fb.clips.len() { a.s.clip_to(std.simd.f32x4.to_array(fb.clips[slot].rect), k) } else { a.s.reset_clip() }
+    } else { a.s.clip_to(clip, k) }
+    let box = std.simd.f32x4.to_array(r.rect)
+    let shift = std.simd.f32x2.to_array(r.shift)
+    let size = r.size_milli.to_f32() / 16.0
+    let face = a.fonts.pick(r.face)
+    let width = a.fonts.width(face, size, text[from..to])
+    let x = match r.align & 3 {
+        1 => box[0] + (box[2] - width) * 0.5
+        2 => box[0] + box[2] - width
+        _ => box[0]
+    }
+    // Centred on the height of its capitals, which is what looks centred in a button.
+    let y = box[1] + box[3] * 0.5 + a.fonts.cap(face) * size * 0.5
+    let ink = blooded(0xff00_0000 | r.rgba[2].to_u32() << 16 | r.rgba[1].to_u32() << 8 | r.rgba[0].to_u32())
+    let _ = a.fonts.draw(mut a.s, face, size * k, (x + shift[0]) * k, (y + shift[1]) * k, text[from..to], ink, r.rgba[3].to_f32() / 255.0)
+}
+
+/// Whether a point is on something `ui` painted.
+pub fn on_panel(fb: ui.engine.FrameBuffers, p: Pt) -> bool {
+    for q in fb.quads {
+        if q.kind == ui.engine.QUAD_RECT && four(q.fill)[3] > 0.5 {
+            let r = std.simd.f32x4.to_array(q.rect)
+            if p.x >= r[0] && p.x < r[0] + r[2] && p.y >= r[1] && p.y < r[1] + r[3] { return true }
+        }
+    }
+    false
+}

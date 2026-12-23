@@ -1,0 +1,342 @@
+/// A frame of the canvas, back to front.
+namespace vampire
+
+pub fn App.draw(mut a: App) {
+    let p = Palette.of(a.dark)
+    a.s.reset_clip()
+    a.s.clear(rgb(p.ground))
+    a.dots(p)
+    a.drips(p)
+    for i in 0..a.doc.inks.len() { a.ink(p, i) }
+    for i in 0..a.doc.edges.len() { a.strand(p, a.doc.edges[i]) }
+    a.space.drawn = 0
+    for i in 0..a.doc.nodes.len() { a.card(p, i) }
+    a.triangles = a.space.drawn
+    let k = a.dpr
+    match a.drag {
+        .Wire { from } => {
+            let i = a.doc.find(from)
+            if i < a.doc.nodes.len() {
+                let n = a.doc.nodes[i]
+                let w = a.world(a.at)
+                let hue = rgb(p.hue(n.hue))
+                let q = Bow.between(pt(n.x + n.w, n.y + n.h * 0.5), w)
+                a.bow(q, 2.0 * k, hue)
+                a.s.disc(pt(a.at.x * k, a.at.y * k), 5.0 * k, hue, 1.0)
+            }
+        }
+        .Band { at } => if a.moved {
+            let b = a.px(at.x, at.y)
+            let c = pt(a.at.x * k, a.at.y * k)
+            let r = RRect { x: b.x.min(c.x), y: b.y.min(c.y), w: (b.x - c.x).abs(), h: (b.y - c.y).abs(), r: 2.0 * k }
+            a.s.rrect(r, rgb(p.accent), 0.10, 0.0, 0.0)
+            a.s.rrect(r, rgb(p.accent), 0.9, k, 0.0)
+        }
+        _ => {}
+    }
+}
+
+/// The dot grid, thinned as it shrinks so it never turns to noise.
+priv fn App.dots(mut a: App, p: Palette) {
+    let step: f32 = 28.0
+    while step * a.zoom < 18.0 { step *= 2.0 }
+    let k = a.zoom * a.dpr
+    let side = (a.dpr * 1.6).round().to_u64()
+    let color = rgb(p.dot)
+    let y = (a.cam.y / step).floor() * step
+    while (y - a.cam.y) * k < a.s.h.to_f32() {
+        let x = (a.cam.x / step).floor() * step
+        while (x - a.cam.x) * k < a.s.w.to_f32() {
+            let q = a.px(x, y)
+            if q.x >= 0.0 && q.y >= 0.0 { a.s.speck(q.x, q.y, side, color) }
+            x += step
+        }
+        y += step
+    }
+}
+
+/// Blood running down from the top of the page, behind everything. Each run swells and draws
+/// back on its own slow count.
+priv fn App.drips(mut a: App, p: Palette) {
+    let k = a.dpr
+    let red = rgb(p.blood)
+    let now = a.sig.time
+    a.s.fill(RRect { x: 0.0, y: -4.0, w: a.s.w.to_f32(), h: 9.0 * k, r: 0.0 }, red)
+    let x: f32 = 14.0
+    let i: u64 = 0
+    while x < a.w {
+        // Uneven but the same every time: fractions of an irrational step.
+        let f = i.to_f32() * 0.618034
+        let g = i.to_f32() * 0.754878
+        let (u, v) = (f - f.floor(), g - g.floor())
+        let half = 4.5 + v * 5.5
+        let long = 16.0 + u * u * 92.0
+        let run = long * (0.86 + 0.14 * std.f32.sin(now * (0.25 + v * 0.35) + u * TAU))
+        let pts: Vec<Pt> = []
+        let n: u64 = 26
+        for j in 0..=n { pts.push(edge_of(x, half, run, j.to_f32() / n.to_f32(), -1.0, k)) }
+        for j in 0..=n { pts.push(edge_of(x, half, run, (n - j).to_f32() / n.to_f32(), 1.0, k)) }
+        a.s.polygon(pts.view_of(), red, 1.0)
+        // The light catching the drop.
+        a.s.disc(pt((x - half * 0.36) * k, (4.0 + run - half * 0.95) * k), half * 0.2 * k, rgb(blend(p.blood, 0xffc9b8, 0.6)), 0.8)
+        x += 24.0 + v * 52.0
+        i += 1
+    }
+}
+
+/// One side of a run of blood: wide where it leaves the edge, a thin neck, a round drop.
+priv fn edge_of(x: f32, half: f32, run: f32, t: f32, side: f32, k: f32) -> Pt {
+    // Points crowd towards the end, where the drop is round.
+    let y = run * (1.0 - (1.0 - t) * (1.0 - t))
+    let flare = std.f32.exp(0.0 - y / (half * 0.9)) * half * 1.5
+    let up = run - y - half
+    let drop = if up.abs() < half { std.f32.sqrt(half * half - up * up) } else { 0.0 }
+    let neck = if up > 0.0 { half * (0.5 + 0.5 * std.f32.exp(0.0 - up / (half * 1.6))) } else { 0.0 }
+    pt((x + side * (flare * (1.0 - t) + drop.max(neck))) * k, (4.0 + y) * k)
+}
+
+priv fn App.ink(mut a: App, p: Palette, i: u64) {
+    let color = rgb(p.hue(a.doc.inks[i].hue))
+    let width = (a.doc.inks[i].width * a.zoom * a.dpr).max(1.0)
+    let pts = a.doc.inks[i].pts.len()
+    for j in 0..pts {
+        let v = a.doc.inks[i].pts[most(j, 1) - 1]
+        let w = a.doc.inks[i].pts[j]
+        let (c, d) = (a.px(v.x, v.y), a.px(w.x, w.y))
+        a.s.line(c, d, width, color, 1.0)
+    }
+}
+
+priv fn App.bow(mut a: App, q: Bow, width: f32, color: u32) {
+    let prev = a.px(q.a.x, q.a.y)
+    for i in 1..=28u64 {
+        let w = q.at(i.to_f32() / 28.0)
+        let next = a.px(w.x, w.y)
+        a.s.line(prev, next, width, color, 1.0)
+        prev = next
+    }
+}
+
+/// A wire, lit by the signal still on its way along it.
+priv fn App.strand(mut a: App, p: Palette, e: Edge) {
+    let i = a.doc.find(e.from)
+    if i >= a.doc.nodes.len() { return }
+    let q = a.wire(e)
+    let k = a.zoom * a.dpr
+    let hue = p.hue(a.doc.nodes[i].hue)
+    let from = a.sig.find(e.from)
+    let picked = a.has(e.id)
+    let prev = a.px(q.a.x, q.a.y)
+    if picked { a.bow(q, 8.0 * k, rgb(blend(p.ground, p.accent, 0.45))) }
+    let n: u64 = 36
+    for i in 1..=n {
+        let t = i.to_f32() / n.to_f32()
+        let w = q.at(t)
+        let next = a.px(w.x, w.y)
+        let v = a.sig.ago(from, (t * LAG.to_f32()).to_u64())
+        let hot = (v.abs() * 0.8).min(1.0)
+        a.s.line(prev, next, (1.6 + hot * 2.6) * k, rgb(blend(blend(p.ground, hue, 0.38), hue, hot)), 1.0)
+        prev = next
+    }
+    let tip = a.px(q.d.x, q.d.y)
+    let s = 7.5 * k
+    a.s.polygon([pt(tip.x - 2.0 * k, tip.y), pt(tip.x - 2.0 * k - s * 1.25, tip.y - s * 0.62), pt(tip.x - 2.0 * k - s * 1.25, tip.y + s * 0.62)], rgb(hue), 1.0)
+}
+
+/// A signed number to two places.
+pub fn figure(v: f32) -> str {
+    let s = ""
+    let whole = (v.abs() * 100.0 + 0.5).to_u64()
+    if v < 0.0 && whole > 0 { s.push("\u{2212}") }
+    s.push_u64(whole / 100)
+    s.push(".")
+    s.push_u64(whole / 10 % 10)
+    s.push_u64(whole % 10)
+    s
+}
+
+priv fn App.card(mut a: App, p: Palette, i: u64) {
+    let k = a.zoom * a.dpr
+    let n = a.doc.nodes[i].clone()
+    let o = a.px(n.x, n.y)
+    let (w, h) = (n.w * k, n.h * k)
+    if o.x > a.s.w.to_f32() + 40.0 * k || o.y > a.s.h.to_f32() + 40.0 * k || o.x + w < -40.0 * k || o.y + h < -40.0 * k { return }
+    let hue = p.hue(n.hue)
+    let box = RRect { x: o.x, y: o.y, w, h, r: 10.0 * k }
+    let picked = a.has(n.id)
+    let bold = a.fonts.pick(ui.FACE_SEMIBOLD)
+    let live = a.sig.find(n.id)
+    if n.kind is .Note {
+        // A note is words on the canvas; it takes a frame only while it is picked.
+        if picked { a.s.rrect(box, rgb(p.accent), 0.9, 1.5 * a.dpr, 0.0) }
+        // It is as tall as its words.
+        let lines = a.words(p, n, pt(o.x + 12.0 * k, o.y + 12.0 * k), w - 24.0 * k)
+        a.doc.nodes[i].h = 24.0 + lines.to_f32() * 22.4
+        if picked { a.handle(p, box) }
+        return
+    }
+    a.shade(p, box, k)
+    a.s.fill(box, rgb(p.card))
+    if n.kind is .Solid { a.solid(p, n, live, o, k) } else { a.trace(p, n, live, o, k) }
+    a.s.rrect(box, rgb(if picked { p.accent } else { p.edge }), 1.0, if picked { 2.0 * a.dpr } else { a.dpr }, 0.0)
+    // The head: a dot in the signal's colour, the name, and the value now.
+    let base = o.y + 21.5 * k
+    a.s.disc(pt(o.x + 16.0 * k, o.y + 17.0 * k), 4.0 * k, rgb(hue), 1.0)
+    let title = n.title.view_of()
+    let end = a.fonts.draw(mut a.s, bold, 13.0 * k, o.x + 27.0 * k, base, title, rgb(p.text), 1.0)
+    if a.typing == n.id {
+        let x = o.x + 27.0 * k + a.fonts.width(bold, 13.0 * k, title[0..least(a.caret, title.len())])
+        a.blink(p, x, o.y + 9.0 * k, 16.0 * k)
+    }
+    let now = if live < a.sig.live.len() { a.sig.live[live].now } else { 0.0 }
+    let text = std.bytes.of_str(figure(now))
+    let room = a.fonts.width(0, 12.0 * k, text.view_of())
+    // Room for a sign too, so the number doesn't come and go as it crosses zero.
+    if o.x + w - 22.0 * k - a.fonts.width(0, 12.0 * k, b"+0.00") > end {
+        let _ = a.fonts.draw(mut a.s, 0, 12.0 * k, o.x + w - 14.0 * k - room, base, text.view_of(), rgb(p.muted), 1.0)
+    }
+    if n.kind.takes() { a.port(p, pt(o.x, o.y + h * 0.5), hue, k, false) }
+    if n.kind.gives() {
+        let q = a.world(a.at)
+        let hot = (q.x - n.x - n.w).abs() < 10.0 && (q.y - n.y - n.h * 0.5).abs() < 10.0
+        a.port(p, pt(o.x + w, o.y + h * 0.5), hue, k, hot)
+    }
+    if picked { a.handle(p, box) }
+}
+
+/// A card's shadow, only where the card won't cover it.
+priv fn App.shade(mut a: App, p: Palette, b: RRect, k: f32) {
+    let low = RRect { y: b.y + 6.0 * k, ..b }
+    let (reach, hid) = (16.0 * k, b.r * 0.3)
+    let (x0, x1) = (b.x - reach, b.x + b.w + reach)
+    let (y0, y1) = (b.y + hid, b.y + b.h - hid)
+    for part in [
+        (x0, b.y - reach, x1, y0), (x0, y0, b.x + hid, y1)
+        (b.x + b.w - hid, y0, x1, y1), (x0, y1, x1, b.y + b.h + reach * 2.0)
+    ] {
+        a.s.set_clip(part.0, part.1, part.2 - part.0, part.3 - part.1)
+        a.s.rrect(low, rgb(0), p.shade * 0.6, 0.0, 16.0 * k)
+    }
+    a.s.reset_clip()
+}
+
+priv fn App.port(mut a: App, p: Palette, at: Pt, hue: u32, k: f32, hot: bool) {
+    let r = (if hot { 7.0 } else { 5.0 }) * k
+    a.s.disc(at, r + 1.5 * k, rgb(p.ground), 1.0)
+    a.s.disc(at, r, rgb(hue), 1.0)
+    if !hot { a.s.disc(at, r * 0.45, rgb(p.card), 1.0) }
+}
+
+/// The corner that sizes a picked card.
+priv fn App.handle(mut a: App, p: Palette, b: RRect) {
+    let r = 4.5 * a.dpr
+    let c = RRect { x: b.x + b.w - r, y: b.y + b.h - r, w: r * 2.0, h: r * 2.0, r: 2.0 * a.dpr }
+    a.s.fill(c, rgb(p.card))
+    a.s.rrect(c, rgb(p.accent), 1.0, 1.5 * a.dpr, 0.0)
+}
+
+priv fn App.blink(mut a: App, p: Palette, x: f32, y: f32, h: f32) {
+    if (a.now / 530.0).to_u64() % 2 == 0 {
+        a.s.fill(RRect { x: x.round(), y, w: (1.5 * a.dpr).round(), h, r: 0.0 }, rgb(p.accent))
+    }
+}
+
+/// Text broken to a width, with the caret when it is being typed. Answers how many lines.
+priv fn App.words(mut a: App, p: Palette, n: Node, at: Pt, width: f32) -> u64 {
+    let size = 16.0 * a.zoom * a.dpr
+    let line = size * 1.4
+    let d = n.title.view_of()
+    let from: u64 = 0
+    let y = at.y + size
+    let typing = a.typing == n.id
+    let lines: u64 = 0
+    loop {
+        // Take words while they fit; a word longer than the line stands alone.
+        let end = from
+        let next = from
+        while end < d.len() && d[end] != '\n' {
+            let stop = end
+            while stop < d.len() && d[stop] == ' ' { stop += 1 }
+            while stop < d.len() && d[stop] != ' ' && d[stop] != '\n' { stop += 1 }
+            if end > from && a.fonts.width(0, size, d[from..stop]) > width { break }
+            end = stop
+        }
+        next = end
+        if next < d.len() && (d[next] == ' ' || d[next] == '\n') { next += 1 }
+        let _ = a.fonts.draw(mut a.s, 0, size, at.x, y, d[from..end], rgb(p.text), 1.0)
+        if typing && a.caret >= from && (a.caret <= end) {
+            a.blink(p, at.x + a.fonts.width(0, size, d[from..a.caret]), y - size * 0.95, size * 1.2)
+        }
+        y += line
+        lines += 1
+        if next >= d.len() {
+            if next > end && typing && a.caret == next { 
+                lines += 1
+                a.blink(p, at.x, y - size * 0.95, size * 1.2)
+            }
+            break
+        }
+        from = next
+    }
+    if d.len() == 0 && !typing { let _ = a.fonts.draw(mut a.s, 0, size, at.x, at.y + size, b"Empty note", rgb(p.muted), 1.0) }
+    lines
+}
+
+/// The signal's last few seconds, newest on the right.
+priv fn App.trace(mut a: App, p: Palette, n: Node, live: u64, o: Pt, k: f32) {
+    let well = RRect { x: o.x + 10.0 * k, y: o.y + HEAD * k, w: (n.w - 20.0) * k, h: (n.h - HEAD - 10.0) * k, r: 6.0 * k }
+    if well.w < 4.0 || well.h < 4.0 { return }
+    a.s.fill(well, rgb(p.well))
+    let mid = well.y + well.h * 0.5
+    a.s.set_clip(well.x, well.y, well.w, well.h)
+    let scope = n.kind is .Scope
+    if scope {
+        for g in 1..4u64 {
+            let y = (well.y + well.h * g.to_f32() * 0.25).round()
+            a.s.fill(RRect { x: well.x, y, w: well.w, h: a.dpr, r: 0.0 }, rgb(blend(p.well, p.edge, 0.6)))
+        }
+        let step = well.w / 6.0
+        for g in 1..6u64 { a.s.fill(RRect { x: (well.x + step * g.to_f32()).round(), y: well.y, w: a.dpr, h: well.h, r: 0.0 }, rgb(blend(p.well, p.edge, 0.6))) }
+    }
+    let tall = well.h * 0.36 * (if scope { n.a } else { 1.0 })
+    let count = least(PAST - 1, most((well.w / k / 1.1).to_u64(), 2))
+    let gap = well.w / count.to_f32()
+    let color = rgb(p.hue(n.hue))
+    let width = (if scope { 2.0 } else { 1.7 }) * k
+    let prev = pt(well.x + well.w, mid - a.sig.ago(live, 0) * tall)
+    for i in 1..=count {
+        let next = pt(well.x + well.w - gap * i.to_f32(), mid - a.sig.ago(live, i) * tall)
+        a.s.line(prev, next, width, color, 1.0)
+        prev = next
+    }
+    a.s.reset_clip()
+}
+
+/// The 3D object, only the part of it on the page.
+priv fn App.solid(mut a: App, p: Palette, n: Node, live: u64, o: Pt, k: f32) {
+    let (x, y) = ((o.x + 6.0 * k).round(), (o.y + HEAD * k).round())
+    let (w, h) = ((n.w - 12.0) * k, (n.h - HEAD - 6.0) * k)
+    if w < 8.0 || h < 8.0 { return }
+    let (x0, x1) = cells(x, x + w, 0, a.s.w)
+    let (y0, y1) = cells(y, y + h, 0, a.s.h)
+    if x0 >= x1 || y0 >= y1 { return }
+    // Two samples each way smooth the edges; a big view of one spreads them thinner.
+    let fine: u64 = if (x1 - x0) * (y1 - y0) < 420_000 { 2 } else { 1 }
+    let f = fine.to_f32()
+    let past: Vec<f32> = []
+    for i in 0..PAST { past.push(a.sig.ago(live, i)) }
+    let hue = p.hue(n.hue)
+    let phase = if live < a.sig.live.len() { a.sig.live[live].phase } else { 0.0 }
+    let look = Look {
+        mesh: n.mesh, yaw: n.yaw, pitch: n.pitch
+        low: blend(hue, if p.dark { 0x140104 } else { 0x3a0610 }, 0.72)
+        high: blend(hue, 0xff9a80, 0.08)
+        now: past[0], gain: n.a, spin: phase
+    }
+    a.space.begin(((x1 - x0) * fine + 3) / 4 * 4, (y1 - y0) * fine, pt(w * f, h * f), pt((x0.to_f32() - x) * f, (y0.to_f32() - y) * f))
+    a.space.shape(look, past.view_of())
+    a.space.render(look)
+    a.s.set_clip(x0.to_f32(), y0.to_f32(), (x1 - x0).to_f32(), (y1 - y0).to_f32())
+    a.space.lay(mut a.s, x0.to_f32(), y0.to_f32(), fine)
+    a.s.reset_clip()
+}
