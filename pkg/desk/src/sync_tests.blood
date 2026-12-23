@@ -2,8 +2,10 @@ namespace desk
 
 fn other(n: u64, ops: str) -> board.Entry fails { board.Bad } { board.Entry.read("{\"n\":$n,\"t\":$n,\"by\":\"you\",\"turn\":\"y$n\",\"key\":\"y$n\",\"ops\":[$ops]}")? }
 
+fn Desk.asks_for(mut d: Desk, t: f64) -> board.Entry { if d.next(t) is .Some(c) { c.entry().to_owned() } else { board.Entry { n: 0, t: 0, by: "", turn: "", key: "nothing", ops: [] } } }
+
 fn Hands.serve(mut h: Hands) -> board.Entry {
-    let e = h.d.next(h.t) ?? board.Entry { n: 0, t: 0, by: "", turn: "", key: "nothing", ops: [] }
+    let e = h.d.asks_for(h.t)
     e.n = h.d.sync.n + 1
     h.d.taken(e.key, e.n, 1)
     e
@@ -14,15 +16,15 @@ test "requests go out one at a time, and again after a while when no answer come
     h.drag(50.0, 30.0, 60.0, 30.0, NONE)
     h.drag(60.0, 30.0, 70.0, 30.0, NONE)
     let one = h.d.next(h.t)
-    assert one is .Some(e) && e.by == "me" && e.key == h.d.sync.pending[0].key && h.d.next(h.t) is .None
+    assert one is .Some(e) && e.entry().by == "me" && e.entry().key == h.d.sync.pending[0].entry().key && h.d.next(h.t) is .None
     h.d.failed(h.t)
     assert h.d.next(h.t) is .None && h.d.next(h.t + 501.0) == one
     h.d.failed(h.t + 501.0)
     assert h.d.next(h.t + 1002.0) is .None && h.d.next(h.t + 1502.0) == one
-    let key = h.d.sync.pending[0].key.clone()
+    let key = h.d.sync.pending[0].entry().key.clone()
     h.d.taken(key, 1, 5)
-    assert h.sent() == 1 && h.d.next(h.t) is .Some(e) && e.key == h.d.sync.pending[0].key
-    key = h.d.sync.pending[0].key.clone()
+    assert h.sent() == 1 && h.d.next(h.t) is .Some(e) && e.entry().key == h.d.sync.pending[0].entry().key
+    key = h.d.sync.pending[0].entry().key.clone()
     h.d.taken(key, 2, 6)
     assert h.sent() == 0 && h.d.sync.truth == h.d.shown && h.d.next(h.t) is .None && h.box("a").x == 20.0
 }
@@ -46,7 +48,7 @@ test "what is refused is taken back, and can't be undone or redone" {
     let h = sit(PAIR, 1.0)?
     h.drag(50.0, 30.0, 60.0, 30.0, NONE)
     h.drag(350.0, 30.0, 360.0, 30.0, NONE)
-    let e = h.d.next(h.t) ?? other(0, "")?
+    let e = h.d.asks_for(h.t)
     h.d.refused(e.key, "no such field")
     assert h.box("a").x == 0.0 && h.box("b").x == 310.0 && h.d.take_asks() == [Ask.Refused { why: "no such field" }]
     let _ = h.serve()
@@ -64,14 +66,14 @@ test "a page that closes before the answer loses nothing, whether the server had
     let kept = h.d.unsent()
     let shown = h.d.shown.clone()
     let truth = h.d.sync.truth.clone()
-    let _ = truth.apply(h.d.sync.pending[0].ops)
+    let _ = truth.apply(h.d.sync.pending[0].entry().ops)
     let next = Desk.new(move truth, 1, "me", 8)
     next.resume(kept)?
     assert next.shown == shown && next.sync.pending.len() == 2
-    let e = next.next(1.0) ?? other(0, "")?
+    let e = next.asks_for(1.0)
     next.taken(e.key, 1, 1)
     assert next.sync.n == 1 && next.sync.pending.len() == 1 && next.shown == shown
-    let f = next.next(1.0) ?? other(0, "")?
+    let f = next.asks_for(1.0)
     next.taken(f.key, 2, 2)
     assert next.shown == shown && next.sync.truth == shown
 }
@@ -129,7 +131,7 @@ test "an undo that hasn't been sent goes by the news that comes before it is" {
     for sent in [false, true] {
         let h = sit(PAIR, 1.0)?
         h.drag(50.0, 30.0, 60.0, 30.0, NONE)
-        let e: Option<board.Entry> = if sent { h.d.next(h.t) } else { Option.None }
+        let e = if sent { h.d.asks_for(h.t).key } else { "" }
         h.undo()
         assert h.sent() == 2
         h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":77}}"#)?)
@@ -137,7 +139,7 @@ test "an undo that hasn't been sent goes by the news that comes before it is" {
         let _ = h.key("y", CMD)
         assert h.box("a").x == 10.0 && h.sent() == 3
         h.undo()
-        if e is .Some(e) { h.d.refused(e.key, "no") }
+        if sent { h.d.refused(e, "no") }
         while h.sent() > 0 { let _ = h.serve() }
         assert h.box("a").x == 77.0 && h.d.shown == h.d.sync.truth
     }
@@ -246,7 +248,7 @@ test "more than the server takes at once goes in parts, and is undone as one" {
     let d = Desk.new(b.clone(), 0, "me", 1)
     d.act(.SelectAll)
     d.act(.Delete)
-    assert d.shown.len() == 0 && d.sync.pending.len() == 2 && d.sync.pending[0].turn == d.sync.pending[1].turn && d.sync.pending[0].ops.len() == 5000
+    assert d.shown.len() == 0 && d.sync.pending.len() == 2 && d.sync.pending[0].entry().turn == d.sync.pending[1].entry().turn && d.sync.pending[0].entry().ops.len() == 5000
     d.act(.Undo)
     assert d.shown == b && d.sync.pending.len() == 4
 }

@@ -1,0 +1,86 @@
+namespace desk
+
+/// What the server says to each request, as it reads them, until there are no more.
+fn Hands.answers(mut h: Hands) -> Vec<str> {
+    let out: Vec<str> = []
+    while h.d.next(h.t) is .Some(c) {
+        let e = c.entry()
+        let text = std.bytes.Bytes.new()
+        e.write(mut text)
+        let why = try {
+            let _ = board.Entry.read(text)?.check(h.d.sync.truth)?
+            ""
+        } catch { board.Bad { why } => move why }
+        if why.is_empty() { h.d.taken(e.key, h.d.sync.n + 1, 1) } else { h.d.refused(e.key, why) }
+        out.push(move why)
+    }
+    move out
+}
+
+fn Hands.told(mut h: Hands) -> u64 {
+    let n: u64 = 0
+    for a in h.d.take_asks() { if a is .Refused { .. } { n += 1 } }
+    n
+}
+
+test "words past the limit are cut while they are typed, and the person is told once" {
+    let h = sit(PAIR, 1.0)?
+    h.double(50.0, 30.0)
+    let most = "a".repeat(99_998)
+    h.words(most)
+    assert h.told() == 0
+    h.words("${most}é")
+    assert h.told() == 0
+    h.words("${most}aé and more")
+    h.words("${most}aé and more still")
+    assert h.told() == 1 && h.d.editing() is .Some(e) && e.text == "${most}a"
+    let _ = h.key("Escape", NONE)
+    h.drag(350.0, 30.0, 380.0, 90.0, NONE)
+    assert h.answers() == ["", ""] && h.item("a").text == "${most}a" && h.box("b").x == 330.0
+}
+
+test "a title is cut at its limit, and a link that is too long isn't made" {
+    let h = sit(PAIR, 1.0)?
+    h.d.rename("議".repeat(67))
+    assert h.d.shown.title == "議".repeat(66) && h.told() == 1
+    h.click(50.0, 30.0, NONE)
+    h.d.set_link("a.b/${"x".repeat(2000)}", "")
+    assert h.item("a").link == "" && h.told() == 1 && h.sent() == 1
+    h.d.set_link("a.b/${"x".repeat(1900)}", "")
+    assert h.item("a").link.len() == 1912 && h.told() == 0 && h.answers() == ["", ""]
+}
+
+test "a text that is pasted is cut at the limit, and the person is told" {
+    let h = sit(PAIR, 1.0)?
+    h.d.paste("2026-12-24 a line of a log\n".repeat(5000))
+    assert h.one().text.len() == 100_000 && h.told() == 1 && h.answers() == [""]
+}
+
+test "what is pasted arrives whole, however deep its groups are" {
+    let h = sit(PAIR, 1.0)?
+    let path = "g0"
+    for k in 1..24u64 { path.push("/g$k") }
+    let deep = "a"
+    for _ in 1..128u64 { deep.push("/a") }
+    h.d.paste("{\"items\":[{\"id\":\"p\",\"group\":\"$path\"},{\"id\":\"q\",\"group\":\"$path\"},{\"id\":\"r\",\"group\":\"g0/other\"},{\"id\":\"s\",\"group\":\"$deep\"}]}")
+    assert h.d.picked.len() == 4 && h.answers() == [""]
+    let groups = [h.item(id).group.clone() for id in h.d.picked.items()]
+    assert groups[0] == groups[1] && groups[0].split("/").len() == 24 && groups[2].split("/").len() == 2
+    assert groups[2].split("/")[0] == groups[0].split("/")[0] && groups[3].split("/")[0] != groups[0].split("/")[0]
+}
+
+test "a copy of what is in no group is in none" {
+    let h = sit(PAIR, 1.0)?
+    h.click(50.0, 30.0, NONE)
+    h.d.act(.Duplicate)
+    assert h.one().id != "a" && h.one().group == ""
+}
+
+test "grouping deeper than a group can go changes nothing, and the person is told" {
+    let deep = "a"
+    for _ in 1..128u64 { deep.push("/a") }
+    let h = sit("{\"id\":\"a\",\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"$deep\"},{\"id\":\"b\",\"x\":100,\"w\":50,\"h\":50}", 1.0)?
+    h.d.act(.SelectAll)
+    h.d.act(.Group)
+    assert h.item("a").group == deep && h.item("b").group == "" && h.sent() == 0 && h.told() == 1
+}

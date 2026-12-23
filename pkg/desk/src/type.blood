@@ -41,9 +41,17 @@ fn Desk.write_at(mut d: Desk, p: pixel.Pt) {
 }
 
 fn Desk.words(mut d: Desk, now: str) {
-    if d.doing is .Type { item, made, .. } { d.doing = .Type { item: item.clone(), made, text: now.clone() } }
+    if d.doing is .Type { item, made, text: was } {
+        let text = cut_at(now, board.TEXT_MAX.to_u64())
+        if text.len() < now.len() && text != was { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
+        d.doing = .Type { item: item.clone(), made, text: move text }
+    }
     d.step()
 }
+
+fn cut_at(text: str, most: u64) -> str { text[0..text.floor_char_boundary(pixel.least(text.len(), most))].clone() }
+
+fn cut_short(what: str, most: u64) -> Ask { .Refused { why: "$what can have at most $most bytes; the rest is left out" } }
 
 fn Desk.type_ops(d: Desk, was: board.Item, made: bool, text: str) -> Vec<board.Op> {
     let i = was.clone()

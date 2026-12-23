@@ -55,7 +55,7 @@ test "a drag moves as one entry, and only what was changed is sent" {
         assert h.sent() == 0 && h.d.shown.box_of("a") is .Some(b) && is_box(b, 40.0, 20.0, 100.0, 60.0)
         h.lift(NONE)
         assert h.sent() == 1 && is_box(h.box("a"), 40.0, 20.0, 100.0, 60.0) && h.picked() == "a" && h.calm()
-        let o = h.d.sync.pending[0].ops[0]
+        let o = h.d.sync.pending[0].entry().ops[0]
         assert o is .Set { to } && to.has == board.Patch.of(board.Item.new("", .Rect), [.X, .Y]).has
     }
 }

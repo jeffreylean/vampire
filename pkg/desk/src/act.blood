@@ -197,8 +197,11 @@ pub fn Desk.act(mut d: Desk, a: Act) {
         .Use { tool } => d.use_tool(tool)
         .Keep => d.keep = !d.keep
         .Undo | .Redo => {
-            let u = d.sync.undo(a is .Redo)
-            d.follow(u.ops.clone())
+            let u = d.sync.undo(a is .Redo) catch { board.Bad { why } => {
+                d.asks.push(.Refused { why })
+                Undone { ids: [], back: [] }
+            } }
+            d.follow(u.ids.clone())
             if u.back.len() > 0 { d.pick(u.back) }
         }
         .Cut | .Copy | .Paste | .Link | .Search | .Help => d.asks.push(.Do { act: a })
@@ -296,14 +299,12 @@ priv fn Desk.regroup(mut d: Desk, to: |str| -> str) {
         let .Some(i) = d.sync.base.copy_of(id) else { continue }
         let path = i.group[pixel.least(from, i.group.len())..].clone()
         i.group = join_path(d.inside, to(path))
-        // As long as the server takes.
-        if i.group.len() > 256 { return }
         out.push(.Set { to: board.Patch.of(move i, [.Group]) })
     }
     d.commit(move out)
 }
 
-priv fn join_path(a: str, b: str) -> str { if a.is_empty() { b.clone() } else if b.is_empty() { a.clone() } else { "$a/$b" } }
+fn join_path(a: str, b: str) -> str { if a.is_empty() { b.clone() } else if b.is_empty() { a.clone() } else { "$a/$b" } }
 
 priv fn Desk.ungroup(mut d: Desk) {
     d.regroup { path =>

@@ -29,19 +29,30 @@ struct World {
     never: Vec<board.Entry>
     crossed: Vec<(u64, board.Entry)>
     bad: bool
+    wrong: str
+}
+
+/// Add to the log the way the server does, which has only the request's JSON to go by.
+fn World.log_it(mut w: World, e: board.Entry) fails { board.Bad } {
+    let text = std.bytes.Bytes.new()
+    e.write(mut text)
+    let c = board.Entry.read(text)?.check(w.truth)?
+    let _ = w.truth.apply(c.entry().ops)
+    let n = w.log.len() + 1
+    w.log.push(board.Entry { n, t: n, ..c.entry().to_owned() })
 }
 
 const START: str = r#"{"id":"a","x":0,"y":0,"w":120,"h":80,"text":"One","fill":"solid"},{"id":"b","kind":"ellipse","x":300,"y":20,"w":140,"h":90,"z":1},{"id":"c","kind":"card","x":80,"y":250,"text":"Card\nand more","z":2},{"id":"n","kind":"note","x":400,"y":300,"w":120,"h":120,"text":"Note","z":3,"turn":0.4},{"id":"t","kind":"text","x":250,"y":180,"text":"Some words","z":4},{"id":"f","kind":"frame","x":560,"y":60,"w":220,"h":260,"text":"Frame","z":-1},{"id":"g","x":600,"y":120,"w":60,"h":60,"group":"q","z":5},{"id":"h","kind":"diamond","x":690,"y":120,"w":60,"h":60,"group":"q","z":6},{"id":"i","kind":"ink","x":20,"y":420,"pts":[0,0,0.5,60,40,0.5,120,0,0.5],"z":7},{"id":"w","kind":"arrow","from":{"id":"a"},"to":{"id":"b"},"z":8},{"id":"v","kind":"arrow","from":{"id":"b"},"to":{"id":"n"},"route":"elbow","z":9}"#
 
 fn world(seed: u64) -> World fails { board.Bad } {
-    let w = World { dice: Dice { at: seed }, desks: [], mail: [[], []], asked: [], truth: board_with(START)?, log: [], never: [], crossed: [], bad: true }
+    let w = World { dice: Dice { at: seed }, desks: [], mail: [[], []], asked: [], truth: board_with(START)?, log: [], never: [], crossed: [], bad: true, wrong: "" }
     for (by, k) in [("me", 1u64), ("you", 2)] { w.desks.push(Hands { d: Desk.new(board_with(START)?, 0, by, seed * 2 + k), t: 0.0 }) }
     move w
 }
 
 fn World.turn(mut w: World) {
     for i in 0..2u64 {
-        if w.desks[i].d.next(w.desks[i].t) is .Some(e) { w.asked.push((i, move e)) }
+        if w.desks[i].d.next(w.desks[i].t) is .Some(c) { w.asked.push((i, c.entry().to_owned())) }
         if w.desks[i].d.wants() is .Some(n) && w.dice.roll(6) == 0 { for k in n..w.log.len() { w.mail[i].push(.News { n: k + 1 }) } }
     }
     if w.asked.len() > 0 && w.dice.roll(3) == 0 {
@@ -67,8 +78,10 @@ fn World.serve(mut w: World, who: u64, e: board.Entry) {
             w.mail[who].push(.No { key: e.key.clone() })
             return
         }
-        let _ = w.truth.apply(e.ops)
-        w.log.push(board.Entry { n, t: n, ..e.clone() })
+        w.log_it(e) catch { board.Bad { why } => {
+            w.wrong = "the server won't have ${e.key}: $why"
+            return
+        } }
         for i in 0..2u64 {
             if w.bad && w.dice.roll(20) == 0 { continue }
             w.mail[i].push(.News { n })
@@ -82,7 +95,7 @@ fn World.hand_over(mut w: World, i: u64, m: Mail) {
     match m {
         .News { n } => {
             if w.desks[i].d.sync.pending.len() > 0 {
-                let e = w.desks[i].d.sync.pending[0].clone()
+                let e = w.desks[i].d.sync.pending[0].entry().to_owned()
                 if e.key == w.desks[i].d.sync.asked && w.desks[i].d.sync.undoes.contains(e.key) { w.crossed.push((i, move e)) }
             }
             w.desks[i].d.heard(w.log[n - 1])
@@ -189,7 +202,7 @@ fn World.settle(mut w: World) {
 fn World.agrees(w: World, i: u64) -> bool {
     let d = w.desks[i].d
     let b = d.sync.truth.clone()
-    for e in d.sync.pending { let _ = b.apply(e.ops) }
+    for c in d.sync.pending { let _ = b.apply(c.entry().ops) }
     let bare = b.clone()
     let _ = b.apply(d.over)
     bare == d.sync.base && b == d.shown
@@ -234,6 +247,7 @@ fn play_out(seed: u64, steps: u64) -> (u64, str) fails { board.Bad } {
     let w = world(seed)?
     for k in 0..steps {
         w.play(w.dice.roll(2))
+        if !w.wrong.is_empty() { return (0, "seed $seed: ${w.wrong}") }
         if k % 5 == 0 { for i in 0..2u64 { if !w.agrees(i) { return (0, "seed $seed: desk $i is out of step at $k") } } }
     }
     w.settle()

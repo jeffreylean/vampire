@@ -40,16 +40,29 @@ priv fn Desk.renew(mut d: Desk, move items: Vec<board.Item>, within: str) -> Vec
             if ids.get_view(e.id) is .Some(to) { e.id = to.to_owned() } else { e = board.End { last: e.last } }
             if head { i.line.to = move e } else { i.line.from = move e }
         }
-        let path = within.clone()
-        for part in i.group.split("/") {
-            if part.is_empty() { continue }
-            if groups.get_view(part) is .None { groups.insert(part.clone(), d.sync.fresh()) }
-            if !path.is_empty() { path.push("/") }
-            path.push(groups.get(part) ?? "")
-        }
-        i.group = move path
+        i.group = d.new_group(i.group, within, mut groups)
     }
     move items
+}
+
+/// Another name for a group: a new one outermost, and short ones in it, so that a path which fitted
+/// before still does. One too deep for even that ends where it no longer fits. `groups` has the new
+/// path for each there was.
+priv fn Desk.new_group(mut d: Desk, was: str, within: str, mut groups: Map<str, str>) -> str {
+    let most = board.FIELDS[std.EnumTag.tag(board.Field.Group)].hi.to_u64()
+    let (old, new) = ("", within.clone())
+    if was.is_empty() { return move new }
+    for part in was.split("/") {
+        let outer = old.is_empty()
+        old = join_path(old, part)
+        if groups.get_view(old) is .None {
+            let path = join_path(new, if outer { d.sync.fresh() } else { name_of(groups.len()) })
+            if path.len() > most { break }
+            groups.insert(old.clone(), move path)
+        }
+        new = groups.get(old) ?? new
+    }
+    move new
 }
 
 /// Copies of items where they are, as new items not on the board yet.
@@ -121,7 +134,8 @@ pub fn Desk.paste(mut d: Desk, text: str) {
     }
     let i = d.styled(.Text)
     let words = text.trim().replace("\r\n", "\n")
-    i.text = words[0..words.floor_char_boundary(pixel.least(words.len(), board.TEXT_MAX.to_u64()))].clone()
+    i.text = cut_at(words, board.TEXT_MAX.to_u64())
+    if i.text.len() < words.len() { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
     if is_address(words) { i.link = move words }
     if i.fit(d.shown.measure).w > 640.0 { i.w = 640.0 }
     d.put_one(move i)

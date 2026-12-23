@@ -16,9 +16,10 @@ pub struct Sync {
     truth: board.Board
     n: u64
     /// Entries the server hasn't answered, oldest first.
-    pending: Vec<board.Entry>
-    /// `truth` with `pending` on top.
+    pending: Vec<board.Checked>
+    /// `truth` with `pending` on top, and the ids the two may differ by.
     base: board.Board
+    apart: Set<str>
     post: Post
     /// The key of the last request given out. The server may have it already.
     asked: str
@@ -34,16 +35,15 @@ pub struct Sync {
 
 priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
 
+/// A number as a name, as short as can be.
+fn name_of(n: u64) -> str {
+    let out = DIGITS[n % 36..n % 36 + 1].clone()
+    if n < 36 { out } else { "${name_of(n / 36)}$out" }
+}
+
 /// `seed` has to be new for every page that opens a canvas: ids start with it.
 fn Sync.new(move truth: board.Board, n: u64, by: str, seed: u64) -> Sync {
-    let salt = ""
-    let left = seed
-    for _ in 0..9u64 {
-        let d = left % 36
-        salt.push(DIGITS[d..d + 1])
-        left /= 36
-    }
-    Sync { by: by.clone(), salt: move salt, made: 0, n, pending: [], base: truth.clone(), truth: move truth, post: .Rest, asked: "", early: [], deeds: Map.new(), undoes: Map.new(), undos: [], redos: [] }
+    Sync { by: by.clone(), salt: name_of(seed), made: 0, n, pending: [], base: truth.clone(), apart: Set.new(), truth: move truth, post: .Rest, asked: "", early: [], deeds: Map.new(), undoes: Map.new(), undos: [], redos: [] }
 }
 
 fn Sync.fresh(mut s: Sync) -> str {
@@ -51,17 +51,19 @@ fn Sync.fresh(mut s: Sync) -> str {
     "${s.salt}-${s.made}"
 }
 
-/// Do something and queue it for the server. Answers the ops done, without those that change nothing.
-fn Sync.commit(mut s: Sync, move ops: Vec<board.Op>) -> Vec<board.Op> {
+/// Do something and queue it for the server, leaving out ops that change nothing. Answers the ids
+/// `base` may be different by.
+fn Sync.commit(mut s: Sync, move ops: Vec<board.Op>) -> Vec<str> fails { board.Bad } {
     let some = [o.clone() for o in board.stamp(move ops, s.by) if s.matters(o)]
-    if some.len() == 0 { return some }
+    if some.len() == 0 { return [] }
     let turn = s.fresh()
-    let keys = s.send(some, turn)
+    let ids: Vec<str> = []
+    let keys = s.send(some, turn, mut ids)?
     s.undos.push(Turn { keys: move keys })
     let gone = std.mem.take(mut s.redos)
     s.forget(gone)
     if s.undos.len() > TURNS { if s.undos.try_remove(0) is .Some(t) { s.forget([move t]) } }
-    move some
+    move ids
 }
 
 priv fn Sync.forget(mut s: Sync, turns: Vec<Turn>) { for t in turns { for k in t.keys { let _ = s.deeds.remove(k) } } }
@@ -78,32 +80,43 @@ priv fn Sync.matters(s: Sync, o: board.Op) -> bool {
     }
 }
 
-/// Queue ops as entries of one turn, no longer than the server takes. Answers their keys.
-priv fn Sync.send(mut s: Sync, ops: Vec<board.Op>, turn: str) -> Vec<str> {
-    let keys: Vec<str> = []
+/// Queue ops as entries of one turn, all of them or none. Answers their keys.
+priv fn Sync.send(mut s: Sync, ops: Vec<board.Op>, turn: str, mut ids: Vec<str>) -> Vec<str> fails { board.Bad } {
+    let (keys, before): (Vec<str>, u64) = ([], s.pending.len())
     let from: u64 = 0
     while from < ops.len() {
         let to = pixel.least(from + board.OPS_MAX, ops.len())
         let key = s.fresh()
-        keys.push(key.clone())
-        s.queue(board.Entry { n: 0, t: 0, by: s.by.clone(), turn: turn.clone(), key: move key, ops: ops.slice(from, to) })
+        let e = board.Entry { n: 0, t: 0, by: s.by.clone(), turn: turn.clone(), key: key.clone(), ops: ops.slice(from, to) }
+        let c = (move e).check(s.base) catch { board.Bad { why } => {
+            s.pending.truncate(before)
+            for k in keys { let _ = s.deeds.remove(k) }
+            let _ = s.rebase([])
+            fail board.Bad { why }
+        } }
+        keys.push(move key)
+        s.queue(move c, true, mut ids)
         from = to
     }
     move keys
 }
 
-priv fn Sync.queue(mut s: Sync, move e: board.Entry) {
-    let deed = s.base.perform(e.ops)
-    s.deeds.insert(e.key.clone(), move deed)
-    s.pending.push(move e)
+/// Do an entry on top of `base`. With `undoable`, what it did is kept.
+priv fn Sync.queue(mut s: Sync, move c: board.Checked, undoable: bool, mut ids: Vec<str>) {
+    let deed = s.base.perform(c.entry().ops)
+    for id in deed.changed { let _ = s.apart.insert(id.clone()) }
+    ids.append_cloned(deed.changed)
+    if undoable { s.deeds.insert(c.entry().key.clone(), move deed) }
+    s.pending.push(move c)
 }
 
-struct Undone { ops: Vec<board.Op>, back: Vec<str> }
+/// The ids `base` may be different by, and those of the items that came back.
+struct Undone { ids: Vec<str>, back: Vec<str> }
 
 /// Undo a turn, or redo one. One that nothing is left of, because others have changed it all since,
 /// is passed over for the one before.
-fn Sync.undo(mut s: Sync, redo: bool) -> Undone {
-    let out = Undone { ops: [], back: [] }
+fn Sync.undo(mut s: Sync, redo: bool) -> Undone fails { board.Bad } {
+    let out = Undone { ids: [], back: [] }
     loop {
         let .Some(t) = (if redo { s.redos.try_pop() } else { s.undos.try_pop() }) else { return out }
         let turn = s.fresh()
@@ -116,11 +129,10 @@ fn Sync.undo(mut s: Sync, redo: bool) -> Undone {
                 continue
             }
             for o in ops { if o is .Put { item, top: _ } { out.back.push(item.id.clone()) } }
-            for key in s.send(ops, turn) {
+            for key in s.send(ops, turn, mut out.ids)? {
                 s.undoes.insert(key.clone(), was.clone())
                 keys.push(key.clone())
             }
-            out.ops.append_move(move ops)
         }
         if keys.len() > 0 {
             if redo { s.undos.push(Turn { keys: move keys }) } else { s.redos.push(Turn { keys: move keys }) }
@@ -131,48 +143,47 @@ fn Sync.undo(mut s: Sync, redo: bool) -> Undone {
 
 priv fn Sync.unmake(s: Sync, key: str) -> Vec<board.Op> { if s.deeds.index_of_opt(key) is .Some(i) { s.base.inverse(s.deeds.values_view()[i]) } else { [] } }
 
-/// Build `base` again out of `truth`, given the ops the two may differ by beside the pending ones.
-/// What each pending entry did is worked out anew, so that undoing it goes back to what the others
-/// have made of things, and so are the undos the server can't have yet. Answers all the ops `base`
-/// may be different by.
-priv fn Sync.rebase(mut s: Sync, move ops: Vec<board.Op>) -> Vec<board.Op> {
-    for p in s.pending { ops.append_cloned(p.ops) }
-    let _ = s.base.follow(s.truth, ops)
+/// Build `base` again out of `truth`, given the ids that changed there since the last time. What
+/// each pending entry did is worked out anew, so that undoing it goes back to what the others have
+/// made of things, and so are the undos the server can't have yet.
+priv fn Sync.rebase(mut s: Sync, move ids: Vec<str>) -> Vec<str> {
+    ids.append_move(s.apart.items())
+    ids = s.base.reset_to(s.truth, ids)
+    s.apart.clear()
     for p in std.mem.take(mut s.pending) {
-        let e = p.clone()
-        if e.key != s.asked && s.undoes.index_of_opt(e.key) is .Some(i) {
-            e.ops = s.unmake(s.undoes.values_view()[i])
-            ops.append_cloned(e.ops)
+        let c = p.clone()
+        if c.entry().key != s.asked && s.undoes.index_of_opt(c.entry().key) is .Some(i) {
+            c = board.Entry { ops: s.unmake(s.undoes.values_view()[i]), ..c.entry().to_owned() }.check(s.base) ?? c
         }
-        let deed = s.base.perform(e.ops)
-        if s.deeds.contains(e.key) { s.deeds.insert(e.key.clone(), move deed) }
-        s.pending.push(move e)
+        s.queue(c.clone(), s.deeds.contains(c.entry().key), mut ids)
     }
-    move ops
+    move ids
 }
 
 priv fn Sync.settle(mut s: Sync, key: str) { if s.undoes.remove(key) is .Some(was) { let _ = s.deeds.remove(was) } }
 
-fn Sync.next(mut s: Sync, now: f64) -> Option<board.Entry> {
+fn Sync.next(mut s: Sync, now: f64) -> Option<board.Checked> {
     let tries: u64 = match s.post {
         .Rest => 0
         .Out { tries: _ } => return .None
         .Wait { tries, until } => if now < until { return .None } else { tries }
     }
-    while s.pending.len() > 0 && s.pending[0].ops.len() == 0 {
-        if s.pending.try_remove(0) is .Some(e) {
-            s.settle(e.key)
-            let _ = s.deeds.remove(e.key)
+    while s.pending.len() > 0 && s.pending[0].entry().ops.len() == 0 {
+        if s.pending.try_remove(0) is .Some(c) {
+            s.settle(c.entry().key)
+            let _ = s.deeds.remove(c.entry().key)
         }
     }
     if s.pending.len() == 0 { return .None }
     s.post = .Out { tries }
-    s.asked = s.pending[0].key.clone()
+    s.asked = s.pending[0].entry().key.clone()
     .Some(s.pending[0].clone())
 }
 
-/// An entry from the server. Answers the ops `base` may be different by.
-fn Sync.heard(mut s: Sync, move e: board.Entry) -> Vec<board.Op> {
+priv fn Sync.place_of(s: Sync, key: str) -> Option<u64> { s.pending.find_index { c => c.entry().key == key } }
+
+/// An entry from the server. Answers the ids `base` may be different by.
+fn Sync.heard(mut s: Sync, move e: board.Entry) -> Vec<str> {
     if e.n > s.n + 1 {
         if !s.early.any({ x => x.n == e.n }) { s.early.push(move e) }
         return []
@@ -182,36 +193,37 @@ fn Sync.heard(mut s: Sync, move e: board.Entry) -> Vec<board.Op> {
     move out
 }
 
-priv fn Sync.take(mut s: Sync, move e: board.Entry) -> Vec<board.Op> {
-    let mine = s.pending.find_index { p => p.key == e.key }
+priv fn Sync.take(mut s: Sync, move e: board.Entry) -> Vec<str> {
+    let mine = s.place_of(e.key)
     if mine is .Some(_) { s.settle(e.key) }
     if e.n <= s.n {
-        if mine is .Some(i) && s.pending.try_remove(i) is .Some(p) { return s.rebase(p.ops.clone()) }
-        return []
+        let .Some(i) = mine else { return [] }
+        let _ = s.pending.try_remove(i)
+        return s.rebase([])
     }
-    let _ = s.truth.apply(e.ops)
+    let ids = s.truth.apply(e.ops)
     s.n = e.n
     if mine is .Some(i) {
-        let same = i == 0 && s.pending[0].ops == e.ops
+        let same = i == 0 && s.pending[0].entry().ops == e.ops
         let _ = s.pending.try_remove(i)
         if same { return [] }
     }
-    s.rebase(e.ops.clone())
+    s.rebase(move ids)
 }
 
-fn Sync.taken(mut s: Sync, key: str, n: u64, t: u64) -> Vec<board.Op> {
+fn Sync.taken(mut s: Sync, key: str, n: u64, t: u64) -> Vec<str> {
     s.post = .Rest
-    let .Some(i) = s.pending.find_index({ p => p.key == key }) else { return [] }
-    s.heard(board.Entry { n, t, ..s.pending[i].clone() })
+    let .Some(i) = s.place_of(key) else { return [] }
+    s.heard(board.Entry { n, t, ..s.pending[i].entry().to_owned() })
 }
 
-fn Sync.refused(mut s: Sync, key: str) -> Vec<board.Op> {
+fn Sync.refused(mut s: Sync, key: str) -> Vec<str> {
     s.post = .Rest
-    let .Some(i) = s.pending.find_index({ p => p.key == key }) else { return [] }
-    let .Some(p) = s.pending.try_remove(i) else { return [] }
+    let .Some(i) = s.place_of(key) else { return [] }
+    let _ = s.pending.try_remove(i)
     let _ = s.deeds.remove(key)
     s.settle(key)
-    s.rebase(p.ops.clone())
+    s.rebase([])
 }
 
 fn Sync.failed(mut s: Sync, now: f64) {
@@ -224,19 +236,18 @@ fn Sync.unsent(s: Sync) -> str {
     out.push_byte('[')
     for i in 0..s.pending.len() {
         if i > 0 { out.push_byte(',') }
-        s.pending[i].write(mut out)
+        s.pending[i].entry().write(mut out)
     }
     out.push_byte(']')
     out.to_str() ?? "[]"
 }
 
-fn Sync.resume(mut s: Sync, text: str) -> Vec<board.Op> fails { board.Bad } {
-    let ops: Vec<board.Op> = []
+fn Sync.resume(mut s: Sync, text: str) -> Vec<str> fails { board.Bad } {
+    let ids: Vec<str> = []
     for e in board.Entry.read_all(text)? {
-        if e.key.is_empty() || s.pending.any({ p => p.key == e.key }) { continue }
-        ops.append_cloned(e.ops)
+        if e.key.is_empty() || s.place_of(e.key) is .Some(_) { continue }
         s.undos.push(Turn { keys: [e.key.clone()] })
-        s.queue(e.clone())
+        s.queue(e.clone().check(s.base)?, true, mut ids)
     }
-    move ops
+    move ids
 }

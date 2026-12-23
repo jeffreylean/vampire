@@ -118,7 +118,7 @@ test "arrows follow what they hold and aren't moved twice" {
         let _ = h.key("a", CMD)
         h.drag(50.0, 30.0, 150.0, 130.0, NONE)
         assert h.item("w").line == (h.d.sync.truth.copy_of("w") ?? h.item("a")).line && h.sent() == 1
-        for o in h.d.sync.pending[0].ops { assert o is .Set { to } && to.item.id != "w" }
+        for o in h.d.sync.pending[0].entry().ops { assert o is .Set { to } && to.item.id != "w" }
         assert is_box(h.box("w"), 200.0, 130.0, 200.0, 0.0)
     }
 }

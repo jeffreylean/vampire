@@ -3,9 +3,11 @@ namespace desk
 
 pub struct Desk {
     sync: Sync
-    /// What to draw: `sync.base` with `over`, the ops of the gesture under way, on top.
+    /// What to draw: `sync.base` with `over`, the ops of the gesture under way, on top, and the ids
+    /// those changed.
     shown: board.Board
     over: Vec<board.Op>
+    over_ids: Set<str>
     /// Ids that look different since the page last asked.
     changed: Set<str>
     /// The plane point at the page's top left, and pixels to the unit.
@@ -84,18 +86,20 @@ pub enum Ask {
     Open { link: str }
     /// Show the menu for the selection, or for the canvas when nothing is selected.
     Menu { at: pixel.Pt }
-    /// The server wouldn't have a change, and it has been taken back.
+    /// A change, or a part of one, couldn't be kept. What of it was shown has been taken back.
     Refused { why: str }
 }
 
 /// A desk on a canvas. `by` is who works at it, and `seed` has to be new each time.
-pub fn Desk.new(move on: board.Board, n: u64, by: str, seed: u64) -> Desk {
+pub fn Desk.new(move on: board.Board, n: u64, by: str, seed: u64) -> Desk
+    requires by.len() <= board.NAME_MAX
+{
     let blank = board.Patch.of(board.Item.new("", .Rect), [])
     let mark = board.Item.new("", .Ink)
     mark.hue = .Yellow
     mark.width = 18.0
     Desk {
-        shown: on.clone(), over: [], changed: Set.new(), sync: Sync.new(move on, n, by, seed)
+        shown: on.clone(), over: [], over_ids: Set.new(), changed: Set.new(), sync: Sync.new(move on, n, by, seed)
         view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, page: pixel.pt(1280.0, 800.0), clear: pixel.Box { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 }, glide: .None, now: 0.0, ticked: 0.0
         tool: .Select, keep: false, grid: false, grid_snap: false, snap: true
         picked: Set.new(), inside: "", doing: .Nothing, was_picked: [], was_inside: "", pan: .Still, fingers: [], stylus: false, space: false
@@ -174,14 +178,20 @@ fn Desk.hold(mut d: Desk, mods: Mods) {
     d.step()
 }
 
-/// Bring `shown` in line after `base` changed by some ops, and carry the gesture on from there.
-fn Desk.follow(mut d: Desk, move ops: Vec<board.Op>) {
-    if ops.len() == 0 && d.over.len() == 0 { return }
-    ops.append_move(std.mem.take(mut d.over))
-    d.saw(d.shown.follow(d.sync.base, ops))
+/// Bring `shown` in line after `base` changed some ids, and carry the gesture on from there.
+fn Desk.follow(mut d: Desk, move ids: Vec<str>) {
+    d.uncover(move ids)
     d.walls = .None
     d.step()
     d.forget_gone()
+}
+
+/// Make `shown` the same as `base`, which has changed `ids` meanwhile.
+priv fn Desk.uncover(mut d: Desk, move ids: Vec<str>) {
+    ids.append_move(d.over_ids.items())
+    d.saw(d.shown.reset_to(d.sync.base, ids))
+    d.over.clear()
+    d.over_ids.clear()
 }
 
 priv fn Desk.forget_gone(mut d: Desk) {
@@ -198,10 +208,10 @@ fn Desk.saw(mut d: Desk, move ids: Vec<str>) { for id in move ids { d.changed.in
 /// Show ops on top of `base` in place of those shown so far.
 fn Desk.show(mut d: Desk, move raw: Vec<board.Op>) {
     let ops = board.stamp(move raw, d.sync.by)
-    if !covers(d.over, ops) {
-        d.saw(d.shown.follow(d.sync.base, d.over))
-    }
-    d.saw(d.shown.apply(ops))
+    if !covers(d.over, ops) { d.uncover([]) }
+    let ids = d.shown.apply(ops)
+    for id in ids { if !d.over_ids.contains(id) { let _ = d.over_ids.insert(id.clone()) } }
+    d.saw(move ids)
     d.over = move ops
 }
 
@@ -222,12 +232,15 @@ priv fn covers(was: Vec<board.Op>, now: Vec<board.Op>) -> bool {
 
 /// Do ops for good: one entry, which can be undone.
 fn Desk.commit(mut d: Desk, move ops: Vec<board.Op>) {
-    let done = d.sync.commit(move ops)
-    d.follow(move done)
+    let ids = d.sync.commit(move ops) catch { board.Bad { why } => {
+        d.asks.push(.Refused { why })
+        []
+    } }
+    d.follow(move ids)
 }
 
 /// The next request to send, once. Say what came of it with `taken`, `refused` or `failed`.
-pub fn Desk.next(mut d: Desk, t: f64) -> Option<board.Entry> { d.sync.next(t) }
+pub fn Desk.next(mut d: Desk, t: f64) -> Option<board.Checked> { d.sync.next(t) }
 
 /// The server took the request with this key, as entry `n` at its time `t`.
 pub fn Desk.taken(mut d: Desk, key: str, n: u64, t: u64) { d.follow(d.sync.taken(key, n, t)) }
@@ -262,4 +275,8 @@ pub fn Desk.take_changed(mut d: Desk) -> Vec<str> {
 /// What the page has been asked to do since the last time.
 pub fn Desk.take_asks(mut d: Desk) -> Vec<Ask> { std.mem.take(mut d.asks) }
 
-pub fn Desk.rename(mut d: Desk, title: str) { d.commit([.Title { to: title.clone() }]) }
+pub fn Desk.rename(mut d: Desk, title: str) {
+    let to = cut_at(title, board.TITLE_MAX)
+    if to.len() < title.len() { d.asks.push(cut_short("A title", board.TITLE_MAX)) }
+    d.commit([.Title { to: move to }])
+}
