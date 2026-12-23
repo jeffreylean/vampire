@@ -4,6 +4,11 @@ fn put(id: str, key: str) -> board.Entry {
     board.Entry.read("{\"by\":\"me\",\"turn\":\"t\",\"key\":\"$key\",\"ops\":[{\"op\":\"put\",\"item\":{\"id\":\"$id\",\"kind\":\"card\",\"text\":\"$id\"}}]}") ?? board.Entry { n: 0, t: 0, by: "", turn: "", key: "", ops: [] }
 }
 
+fn set_clock(ms: u64) needs { std.sys.Clock.TestControl } {
+    std.sys.Clock.Test.reset()
+    std.sys.Clock.Test.advance(std.time.Duration { ns: ms.to_i64() * 1_000_000 })
+}
+
 fn ids(l: Log) -> str { std.text.join([l.board.slots[s].item.id.clone() for s in l.board.order], " ") }
 
 fn same(a: Log, b: Log) -> bool { a.board == b.board && a.t == b.t && a.ends == b.ends }
@@ -23,17 +28,18 @@ fn add_text(path: str, more: str) needs { std.sys.Fs } fails { std.sys.IoError, 
 }
 
 test "a canvas is the same after a restart, and goes on from there" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        assert s.make("Sign-in Flow!", 10)? == Named { name: "sign-in-flow", title: "Sign-in Flow!" }
-        for k in 0..20 { let _ = s.add("sign-in-flow", put("card-${k % 7}", "k$k"), 100 + k)? }
+        assert s.make("Sign-in Flow!")? == Named { name: "sign-in-flow", title: "Sign-in Flow!" }
+        for k in 0..20 { let _ = s.add("sign-in-flow", put("card-${k % 7}", "k$k"))? }
+        set_clock(200)
         let after = Store.new(tmp.path())?
         let i = after.at("sign-in-flow")?
         assert same(after.open[i], s.open[0])
         assert after.open[i].n() == 21 && after.open[i].board.title == "Sign-in Flow!" && after.open[i].board.len() == 7
-        assert after.add("sign-in-flow", put("new", "k-new"), 200)?.0 == Taken { n: 22, t: 200 }
+        assert after.add("sign-in-flow", put("new", "k-new"))?.0 == Taken { n: 22, t: 200 }
         let log = board.Entry.read_all(after.open[i].after(20)?)?
         assert log.len() == 2 && log[0].n == 21 && log[1].key == "k-new" && log[1].by == "me"
         assert board.Entry.read_all(after.open[i].after(0)?)?.len() == 22
@@ -42,28 +48,29 @@ test "a canvas is the same after a restart, and goes on from there" {
 }
 
 test "a request sent twice is taken once, also after a restart" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
-        let (first, line) = s.add("c", put("a", "same"), 5)?
+        let _ = s.make("c")?
+        let (first, line) = s.add("c", put("a", "same"))?
+        set_clock(6)
         assert line is .Some(_)
-        assert s.add("c", put("a", "same"), 6)? == (first, .None)
+        assert s.add("c", put("a", "same"))? == (first, .None)
         let after = Store.new(tmp.path())?
-        assert after.add("c", put("a", "same"), 7)? == (first, .None)
-        assert after.add("c", put("a", ""), 8)?.0.n == 3
-        assert after.add("c", put("a", ""), 9)?.0.n == 4
+        assert after.add("c", put("a", "same"))? == (first, .None)
+        assert after.add("c", put("a", ""))?.0.n == 3
+        assert after.add("c", put("a", ""))?.0.n == 4
     }
 }
 
 test "a last line cut short is dropped, and the next one is whole" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
-        let _ = s.add("c", put("a", "1"), 5)?
+        let _ = s.make("c")?
+        let _ = s.add("c", put("a", "1"))?
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
         let next: [u8] = "{\"n\":3,\"t\":6,\"by\":\"me\",\"ops\":[{\"op\":\"title\",\"to\":\"\\\"é画\"}]}"
@@ -75,7 +82,7 @@ test "a last line cut short is dropped, and the next one is whole" {
             assert std.sys.Fs.read_text(log_path(dir))? == good
         }
         assert count(dir, "log.bad")? == 0
-        assert s.add("c", put("b", "2"), 7)?.0.n == 3
+        assert s.add("c", put("b", "2"))?.0.n == 3
         std.sys.Fs.write(log_path(dir), std.bytes.of_str(good[..good.len() - 1].clone()))?
         let after = Store.new(tmp.path())?
         assert ids(after.open[after.at("c")?]) == "a"
@@ -84,12 +91,13 @@ test "a last line cut short is dropped, and the next one is whole" {
 }
 
 test "a bad line in the middle leaves the canvas as it was before it, and the whole log beside it" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
-        let _ = s.add("c", put("a", "1"), 5)?
+        let _ = s.make("c")?
+        set_clock(5)
+        let _ = s.add("c", put("a", "1"))?
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
         let k: u64 = 0
@@ -102,20 +110,20 @@ test "a bad line in the middle leaves the canvas as it was before it, and the wh
             assert count(dir, "log.bad")? == k
             assert std.sys.Fs.read_text(if k == 1 { "$dir/log.bad.jsonl" } else { "$dir/log.bad-$k.jsonl" })? == whole
         }
-        assert s.add("c", put("a", "1"), 6)?.0 == Taken { n: 2, t: 5 }
-        assert s.add("c", put("b", "2"), 7)?.0.n == 3
+        assert s.add("c", put("a", "1"))?.0 == Taken { n: 2, t: 5 }
+        assert s.add("c", put("b", "2"))?.0.n == 3
         let after = Store.new(tmp.path())?
         assert ids(after.open[after.at("c")?]) == "a b"
     }
 }
 
 test "a wrong last line is kept beside the log though no line end follows it" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
-        let _ = s.add("c", put("a", "1"), 5)?
+        let _ = s.make("c")?
+        let _ = s.add("c", put("a", "1"))?
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
         let k: u64 = 0
@@ -131,67 +139,76 @@ test "a wrong last line is kept beside the log though no line end follows it" {
 }
 
 test "a log changed by someone else is read again, though it is as long as before" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
-        let _ = s.add("c", put("a", "1"), 5)?
+        let _ = s.make("c")?
+        let _ = s.add("c", put("a", "1"))?
         let path = log_path(s.folder("c")?)
         std.sys.Fs.write(path, std.bytes.of_str(std.sys.Fs.read_text(path)?.replace("\"a\"", "\"b\"")))?
         assert ids(s.open[s.at("c")?]) == "b"
-        let _ = s.add("c", put("d", "2"), 6)?
+        let _ = s.add("c", put("d", "2"))?
         std.sys.Fs.write_atomic(path, std.bytes.of_str(std.sys.Fs.read_text(path)?.replace("\"d\"", "\"e\"")))?
         assert ids(s.open[s.at("c")?]) == "b e"
     }
 }
 
 test "time never goes back, though the clock does" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1000)?
-        assert s.add("c", put("a", "1"), 400)?.0.t == 1000
-        assert s.add("c", put("a", "2"), 2000)?.0.t == 2000
+        set_clock(1000)
+        let _ = s.make("c")?
+        set_clock(400)
+        assert s.add("c", put("a", "1"))?.0.t == 1000
+        set_clock(2000)
+        assert s.add("c", put("a", "2"))?.0.t == 2000
+        set_clock(5)
         let after = Store.new(tmp.path())?
-        assert after.add("c", put("a", "3"), 5)?.0.t == 2000
-        let _ = after.double("c", 5)?
+        assert after.add("c", put("a", "3"))?.0.t == 2000
+        let _ = after.double("c")?
         assert after.open[after.at("c-copy")?].t == 2000
     }
 }
 
 test "a write that fails is not in the canvas" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
-        let _ = s.add("c", put("a", "1"), 5)?
+        let _ = s.make("c")?
+        let _ = s.add("c", put("a", "1"))?
         let path = log_path(s.folder("c")?)
         chmod("400", path)?
-        assert !(try { let _ = s.add("c", put("b", "2"), 6)?; true } catch { _ => false })
+        assert !(try { let _ = s.add("c", put("b", "2"))?; true } catch { std.sys.IoError { kind, .. } => !(kind is .Denied), _ => ? })
         assert ids(s.open[s.at("c")?]) == "a"
         chmod("600", path)?
-        assert s.add("c", put("b", "2"), 7)?.0 == Taken { n: 3, t: 7 }
+        set_clock(7)
+        assert s.add("c", put("b", "2"))?.0 == Taken { n: 3, t: 7 }
     }
 }
 
 test "the list says what is in each canvas, the last changed first, without reading its log again" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("One", 10)?
-        let _ = s.make("Two", 20)?
-        let _ = s.make("", 15)?
-        let _ = s.add("one", put("a", "1"), 30)?
+        let _ = s.make("One")?
+        set_clock(15)
+        let _ = s.make("")?
+        set_clock(20)
+        let _ = s.make("Two")?
+        set_clock(30)
+        let _ = s.add("one", put("a", "1"))?
         let want = [Row { name: "one", title: "One", changed: 30, items: 1 }, Row { name: "two", title: "Two", changed: 20, items: 0 }, Row { name: "canvas", title: "", changed: 15, items: 0 }]
         assert s.list()? == want
         let about = "${s.folder("two")?}/about.json"
         std.sys.Fs.write(about, std.bytes.of_str(std.sys.Fs.read_text(about)?.replace("Two", "2")))?
         assert s.list()?[1].title == "2"
-        let _ = s.add("two", put("a", "1"), 40)?
+        set_clock(40)
+        let _ = s.add("two", put("a", "1"))?
         assert s.list()?[0] == Row { name: "two", title: "Two", changed: 40, items: 1 }
         let one = s.folder("one")?
         std.sys.Fs.write("$one/about.json", b"{")?
@@ -203,53 +220,53 @@ test "the list says what is in each canvas, the last changed first, without read
 }
 
 test "a copy has all of it and goes its own way, and what is thrown away is kept in the trash" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("Plan", 1)?
-        let _ = s.add("plan", put("a", "1"), 5)?
+        let _ = s.make("Plan")?
+        let _ = s.add("plan", put("a", "1"))?
         let pic = s.keep("plan", image.png_encode(image.Image { w: 2, h: 1, pixels: Vec.filled(8, 200) })?)?
         assert pic.w == 2 && pic.h == 1 && pic.src.ends_with(".png")
-        assert s.double("plan", 9)? == Named { name: "plan-copy", title: "Plan copy" }
+        assert s.double("plan")? == Named { name: "plan-copy", title: "Plan copy" }
         assert s.asset("plan-copy", pic.src)? == s.asset("plan", pic.src)?
-        let _ = s.add("plan-copy", put("b", "2"), 10)?
+        let _ = s.add("plan-copy", put("b", "2"))?
         assert ids(s.open[s.at("plan-copy")?]) == "a b" && ids(s.open[s.at("plan")?]) == "a"
         assert s.open[s.at("plan-copy")?].n() == 4
 
         s.trash("plan")?
-        assert !(try { let _ = s.trash("plan")?; true } catch { _ => false })
+        assert !(try { let _ = s.trash("plan")?; true } catch { Refusal { .. } => false, _ => ? })
         assert s.list()?.len() == 1
         assert std.sys.Fs.exists("${tmp.path()}/trash/plan/assets/${pic.src}")?
-        assert s.make("Plan", 11)?.name == "plan-2"
+        assert s.make("Plan")?.name == "plan-2"
     }
 }
 
 test "only pictures are kept, and only names it gave get to the disk" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
+        let _ = s.make("c")?
         for bytes in ["<svg xmlns='http://www.w3.org/2000/svg'/>", "GIF89a\u{1}\u{0}\u{1}\u{0}\u{0}\u{0}\u{0}", "\u{89}PNG", ""] {
-            assert !(try { let _ = s.keep("c", std.bytes.of_str(bytes))?; true } catch { _ => false })
+            assert !(try { let _ = s.keep("c", std.bytes.of_str(bytes))?; true } catch { Refusal { .. } => false, _ => ? })
         }
         for src in ["../log.jsonl", "log.jsonl", "", "..", "0123456789abcdef0123456789abcdef.svg", "0123456789abcdef/../../log.jsonl.png"] {
-            assert !(try { let _ = s.asset("c", src)?; true } catch { _ => false })
+            assert !(try { let _ = s.asset("c", src)?; true } catch { Refusal { .. } => false, _ => ? })
         }
         for name in ["..", ".", "", "c/../c", "C", "c%2f", "c.jsonl", "../canvases/c"] {
-            assert !(try { let _ = s.at(name)?; true } catch { _ => false })
-            assert !(try { let _ = s.trash(name)?; true } catch { _ => false })
+            assert !(try { let _ = s.at(name)?; true } catch { Refusal { .. } => false, _ => ? })
+            assert !(try { let _ = s.trash(name)?; true } catch { Refusal { .. } => false, _ => ? })
         }
     }
 }
 
 test "a picture sent again is whole, whatever has become of its file" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
-        let _ = s.make("c", 1)?
+        let _ = s.make("c")?
         let png = image.png_encode(image.Image { w: 2, h: 1, pixels: Vec.filled(8, 200) })?
         let pic = s.keep("c", png)?
         let path = "${s.folder("c")?}/assets/${pic.src}"
@@ -262,13 +279,14 @@ test "a picture sent again is whole, whatever has become of its file" {
 }
 
 test "the shelf is there from the start but not in the list, and a canvas titled Shelf is another" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
         assert s.list()?.is_empty()
-        let _ = s.add("shelf", put("a", "1"), 5)?
-        assert s.make("Shelf", 6)?.name == "shelf-2"
+        let _ = s.add("shelf", put("a", "1"))?
+        set_clock(6)
+        assert s.make("Shelf")?.name == "shelf-2"
         let after = Store.new(tmp.path())?
         assert ids(after.open[after.at("shelf")?]) == "a"
         assert after.list()? == [Row { name: "shelf-2", title: "Shelf", changed: 6, items: 0 }]
@@ -276,17 +294,17 @@ test "the shelf is there from the start but not in the list, and a canvas titled
 }
 
 test "a title makes a name that is safe and free" {
-    provide { std.sys.Host } {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let s = Store.new(tmp.path())?
         for pair in [("../../etc", "etc"), ("Ünïcode ünd Größe", "n-code-nd-gr-e"), ("画板", "canvas"), ("A  b--c ", "a-b-c"), ("a b c", "a-b-c-2")] {
-            assert s.make(pair.0, 1)?.name == pair.1
+            assert s.make(pair.0)?.name == pair.1
         }
         let long = "é".repeat(100)
-        assert s.make(long, 1)?.title == long
-        assert !(try { let _ = s.make("x$long", 1)?; true } catch { _ => false })
-        let twin = s.double("canvas-2", 2)?
+        assert s.make(long)?.title == long
+        assert !(try { let _ = s.make("x$long")?; true } catch { Refusal { .. } => false, _ => ? })
+        let twin = s.double("canvas-2")?
         assert twin.title == "${"é".repeat(97)} copy"
         assert s.open[s.at(twin.name)?].board.title == twin.title
     }

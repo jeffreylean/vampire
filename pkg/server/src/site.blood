@@ -7,6 +7,12 @@ struct Room {
     lives: Vec<(http.ConnId, str)>
 }
 
+fn Room.open(data: str, web: str) -> Room needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let press = Press.open("$data/glyphs", web)?
+    let store = Store.new(data, press.type.measure.clone())?
+    Room { store: move store, press: move press, lives: [] }
+}
+
 priv const PAGE: u32 = 1
 priv const LIST: u32 = 2
 priv const MAKE: u32 = 3
@@ -115,13 +121,12 @@ priv fn encoded<T: std.Json>(x: T) -> http.Response { json(200, std.bytes.of_str
 priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http.RequestMeta, req: http.Request) -> http.Response
     needs { http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError }
 {
-    let now = now_ms()
     let name = req.param(0) ?? ""
     std.sync.Shared.with_mutex(room) { mut r =>
         match meta.route_id {
             PAGE => page_file(web, "/index.html")?
             LIST => encoded(r.store.list()?)
-            MAKE => encoded(r.store.make(title_in(req.body_bytes())?, now)?)
+            MAKE => encoded(r.store.make(title_in(req.body_bytes())?)?)
             READ => {
                 let i = r.store.at(name)?
                 let out = std.bytes.Bytes.new()
@@ -135,7 +140,7 @@ priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http
             }
             OPS => {
                 let e = board.Entry.read(req.body_bytes()) catch { board.Bad { why } => fail Refusal { status: 400, why } }
-                let (taken, line) = r.store.add(name, move e, now)?
+                let (taken, line) = r.store.add(name, move e)?
                 if move line is .Some(data) { let _ = http.SseHub.publish(name, http.SseFrame { event: "entry", data }) }
                 encoded(taken)
             }
@@ -144,7 +149,7 @@ priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http
                 let _ = http.SseHub.publish(name, http.SseFrame { event: "gone", data: "{}" })
                 json(200, b"{}")
             }
-            COPY => encoded(r.store.double(name, now)?)
+            COPY => encoded(r.store.double(name)?)
             KEEP => encoded(r.store.keep(name, req.body_bytes())?)
             ASSET => {
                 let (bytes, kind) = r.store.asset(name, req.param(1) ?? "")?
@@ -206,8 +211,9 @@ priv fn title_in(body: [u8]) -> str fails { Refusal } {
 priv fn after_in(query: [u8]) -> u64 fails { Refusal } {
     if query.len() == 0 { return 0 }
     let text = std.text.from_utf8_lossy(query)
-    if text.starts_with("after=") { try { return std.num.parse_u64(text[6..])? } catch { _ => () } }
-    fail Refusal { status: 400, why: "the query is \"$text\"; it can be after= and a whole number from 0" }
+    let wrong = Refusal { status: 400, why: "the query is \"$text\"; it can be after= and a whole number from 0" }
+    if !text.starts_with("after=") { fail wrong }
+    std.num.parse_u64(text[6..]) catch { std.Malformed { .. } | std.Overflow { .. } => fail wrong }
 }
 
 /// One of the page's own files. `path` may be anything: only plain names, one below the other, get

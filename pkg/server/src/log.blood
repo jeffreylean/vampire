@@ -75,10 +75,10 @@ priv fn Log.take(mut l: Log, e: board.Entry, end: u64) {
 /// Take a request: number it, time it and put it on disk. Answers its number and time, and its line
 /// unless a request with its key was taken before. When this fails the log in memory is no longer
 /// what is on disk, so open it again.
-fn Log.add(mut l: Log, move e: board.Entry, now: u64) -> (Taken, Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Log.add(mut l: Log, move e: board.Entry) -> (Taken, Option<str>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     if l.keys.lookup(e.key) is .Some(was) { return (was, .None) }
     let board.Entry { by, turn, key, ops, .. } = move e
-    let made = board.Entry { n: l.n() + 1, t: std.num.max(l.t, now), ops: board.stamp(move ops, by), by, turn, key }
+    let made = board.Entry { n: l.n() + 1, t: std.num.max(l.t, now_ms()), ops: board.stamp(move ops, by), by, turn, key }
     let line = line_of(made)
     let at = l.size()
     l.take(made, at + line.len() + 1)

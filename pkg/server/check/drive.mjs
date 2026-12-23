@@ -279,6 +279,8 @@ const parts = {
     const size = a => [a.raw.readUInt32BE(16), a.raw.readUInt32BE(20)]
     const all = await picture("")
     assert.equal(all.headers["content-type"], "image/png")
+    await until("word of the lost picture", () => s.err.includes(`${"0".repeat(32)}.png is left out of an export of ${name}`))
+    assert(!s.err.includes(src))
     assert(all.raw.equals((await picture("?as=png&scale=2&dark=0")).raw))
     assert(!all.raw.equals((await picture("?dark=1")).raw))
     const [one, both] = [size(await picture("?ids=words&scale=1")), size(await picture("?ids=words%2Cfar&scale=1"))]

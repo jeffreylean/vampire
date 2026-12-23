@@ -50,10 +50,11 @@ priv fn is_name(s: str) -> bool {
 
 priv fn Store.place(s: Store, name: str) -> str { "${s.dir}/canvases/$name" }
 
+fn Store.has(s: Store, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { is_name(name) && std.sys.Fs.exists(log_path(s.place(name)))? }
+
 fn Store.folder(s: Store, name: str) -> str needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
-    let dir = s.place(name)
-    if !is_name(name) || !std.sys.Fs.exists(log_path(dir))? { fail Refusal { status: 404, why: "there is no canvas \"$name\"" } }
-    move dir
+    if !s.has(name)? { fail Refusal { status: 404, why: "there is no canvas \"$name\"" } }
+    s.place(name)
 }
 
 /// Which of the open canvases is `name`, opening it if need be, or again if its file is not as this
@@ -75,11 +76,11 @@ priv fn Store.forget(mut s: Store, name: str) {
     s.open.retain { l => l.dir != dir }
 }
 
-fn Store.add(mut s: Store, name: str, move e: board.Entry, now: u64) -> (Taken, Option<str>)
-    needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, std.sys.IoError }
+fn Store.add(mut s: Store, name: str, move e: board.Entry) -> (Taken, Option<str>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError }
 {
     let i = s.at(name)?
-    try { s.open[i].add(move e, now)? } catch {
+    try { s.open[i].add(move e)? } catch {
         std.sys.IoError { kind, path } => {
             s.forget(name)
             fail std.sys.IoError { kind, path }
@@ -91,9 +92,8 @@ fn Store.add(mut s: Store, name: str, move e: board.Entry, now: u64) -> (Taken, 
 fn Store.list(mut s: Store) -> Vec<Row> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let out: Vec<Row> = []
     for d in std.sys.Fs.list("${s.dir}/canvases")? {
-        if !is_name(d.name) || d.name == SHELF { continue }
-        try { out.push(s.row(d.name)?) } catch {
-            Refusal { .. } => ()
+        if d.name == SHELF { continue }
+        try { if s.has(d.name)? { out.push(s.row(d.name)?) } } catch {
             std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("can't list ${d.name}: $path: $kind")
         }
     }
@@ -101,11 +101,11 @@ fn Store.list(mut s: Store) -> Vec<Row> needs { std.sys.Fs, std.sys.Stdio } fail
     move out
 }
 
-priv fn Store.row(s: Store, name: str) -> Row needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
-    let dir = s.folder(name)?
+priv fn Store.row(s: Store, name: str) -> Row needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = s.place(name)
     let path = "$dir/about.json"
     let was = std.sys.Fs.stat(log_path(dir))?
-    let kept: Option<About> = try { .Some(std.json.decode<About>(std.sys.Fs.read_text(path)?)?) } catch { _ => .None }
+    let kept: Option<About> = try { .Some(std.json.decode<About>(std.sys.Fs.read_text(path)?)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .None }
     if kept is .Some(a) && a.size == was.len && a.written == was.modified.ns {
         return Row { name: name.clone(), title: a.title.clone(), changed: a.changed, items: a.items }
     }
@@ -116,18 +116,18 @@ priv fn Store.row(s: Store, name: str) -> Row needs { std.sys.Fs, std.sys.Stdio 
     move row
 }
 
-fn Store.make(s: Store, title: str, now: u64) -> Named needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+fn Store.make(s: Store, title: str) -> Named needs { std.sys.Fs, std.sys.Clock } fails { Refusal, std.sys.IoError } {
     if title.len() > TITLE_MAX { fail Refusal { status: 400, why: "\"title\" has ${title.len()} bytes; it can have at most $TITLE_MAX" } }
-    s.found(s.name_for(title)?, title, "", 0, now, .None)?
+    s.found(s.name_for(title)?, title, "", 0, now_ms(), .None)?
 }
 
 /// Make a canvas with all that another has, its history too.
-fn Store.double(mut s: Store, name: str, now: u64) -> Named needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
+fn Store.double(mut s: Store, name: str) -> Named needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
     let i = s.at(name)?
     let l = s.open[i]
     let tail = " copy"
     let title = if l.board.title.is_empty() { "" } else { "${l.board.title[..l.board.title.floor_char_boundary(TITLE_MAX - tail.len())]}$tail" }
-    s.found(s.name_for(title)?, title, std.sys.Fs.read(log_path(l.dir))?, l.n(), std.num.max(l.t, now), .Some("${l.dir}/assets"))?
+    s.found(s.name_for(title)?, title, std.sys.Fs.read(log_path(l.dir))?, l.n(), std.num.max(l.t, now_ms()), .Some("${l.dir}/assets"))?
 }
 
 /// A name made from a title that no canvas has, nor had before it went to the trash.

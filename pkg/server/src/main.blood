@@ -14,18 +14,33 @@ priv const NO_LIMIT: u64 = std.u64.MAX
 priv const BODY_MAX: u64 = std.num.max(OPS_BYTES, ASSET_BYTES)
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.tasks.PoolTasks } {
-        let o: Options = try { cli.try_parse_env_as<Options>("vampire", "")? } catch { u => return cli.report(u) }
-        try {
-            run(o)?
-            0
-        } catch {
-            Stop { why } => {
-                std.sys.Stdio.eprintln("vampire: $why")
-                1
+    let o: Options = try { cli.try_parse_env_as<Options>("vampire", "")? } catch { u => return cli.report(u) }
+    let data = data_dir(o) catch { Stop { why } => return stopped(why) }
+    try {
+        let web = web_dir(o)?
+        std.sys.Fs.make_dir_all(data)?
+        std.sys.Fs.with_lock("$data/lock", .ExclusiveNonBlocking) { =>
+            let room = std.sync.Shared.new_mutex(Room.open(data, web)?)
+            defer std.sync.Shared.release_mutex(move room)
+            provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: NO_LIMIT }) } {
+                let (srv, handle) = bind(o.port)?
+                defer handle.release()
+                let at = srv.port()
+                greet(at, data, web)
+                provide { Site(room, at, web), http.Ticker.None, http.PipeLane.None, http.WorkerLane.None } { srv.run()? }
             }
-        }
+        }?
+        0
+    } catch {
+        Stop { why } => stopped(why)
+        std.sys.IoError { kind, path } => stopped(if kind is .WouldBlock { "another vampire is using $data already" } else { "$path: $kind" })
+        clash => stopped("the routes don't go together: $clash")
     }
+}
+
+priv fn stopped(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("vampire: $why")
+    1
 }
 
 priv fn data_dir(o: Options) -> str needs { std.sys.Env } fails { Stop } {
@@ -40,41 +55,19 @@ priv fn web_dir(o: Options) -> str needs { std.sys.Fs, std.sys.Process } fails {
         if !(std.sys.Fs.exists("$d/index.html") ?? false) { fail Stop { why: "there is no index.html in $d" } }
         return d.clone()
     }
-    let beside = try { "${std.path.parent(std.sys.Process.self_path()?)?}/web" } catch { _ => "web" }
+    let beside = try { "${std.path.parent(std.sys.Process.self_path()?)?}/web" } catch { std.sys.IoError { .. } | std.NotFound { .. } => "web" }
     for d in [beside, "web"] { if std.sys.Fs.exists("$d/index.html") ?? false { return d.clone() } }
     ""
 }
 
-priv fn run(o: Options) needs { std.sys.Host, std.tasks.Tasks } fails { Stop } {
-    let (data, web) = (data_dir(o)?, web_dir(o)?)
-    try {
-        std.sys.Fs.make_dir_all(data)?
-        std.sys.Fs.with_lock("$data/lock", .ExclusiveNonBlocking) { => serve(o.port, data, web)? }?
-    } catch {
-        Stop { why } => fail Stop { why }
-        std.sys.IoError { kind, path } => fail Stop { why: if kind is .WouldBlock { "another vampire is using $data already" } else { "$path: $kind" } }
+priv fn bind(port: u16) -> (http.BoundServer, http.ServerHandle) needs { std.sys.Net } fails { Stop } {
+    http.BoundServer.bind(http.ServerConfig { port, config: http.Config { max_body: BODY_MAX } }) catch {
+        std.sys.IoError { kind, .. } => fail Stop { why: if kind == std.sys.io_of(std.os.EADDRINUSE, "").kind { "port $port is taken; choose another with --port" } else { "can't use port $port: $kind" } }
     }
 }
 
-priv fn serve(port: u16, data: str, web: str) needs { std.sys.Host, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
-    let press = Press.open("$data/glyphs", web)?
-    let store = Store.new(data, press.type.measure.clone())?
-    let room = std.sync.Shared.new_mutex(Room { store: move store, press: move press, lives: [] })
-    defer std.sync.Shared.release_mutex(move room)
-    provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: NO_LIMIT }) } {
-        let config = http.ServerConfig { port, config: http.Config { max_body: BODY_MAX } }
-        let (srv, handle) = http.BoundServer.bind(move config) catch {
-            std.sys.IoError { kind, .. } => fail Stop { why: if kind == std.sys.io_of(std.os.EADDRINUSE, "").kind { "port $port is taken; choose another with --port" } else { "can't use port $port: $kind" } }
-        }
-        defer handle.release()
-        let at = srv.port()
-        let _ = try std.sys.Stdio.write_out("Vampire is at http://localhost:$at\nCanvases are kept in $data\n")
-        if web.is_empty() { std.sys.Stdio.eprintln("The page's files weren't found, so only the API is here. Say where they are with --web.") }
-        provide { Site(room, at, web), http.Ticker.None, http.PipeLane.None, http.WorkerLane.None } {
-            srv.run() catch {
-                std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
-                _ => fail Stop { why: "two routes are the same" }
-            }
-        }
-    }
+priv fn greet(port: u16, data: str, web: str) needs { std.sys.Stdio } {
+    let hello = "Vampire is at http://localhost:$port\nCanvases are kept in $data\n"
+    std.sys.Stdio.write_out(hello) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("standard output: $kind\n$hello") }
+    if web.is_empty() { std.sys.Stdio.eprintln("The page's files weren't found, so only the API is here. Say where they are with --web.") }
 }
