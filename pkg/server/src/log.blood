@@ -29,8 +29,7 @@ fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys
         let end = std.bytes.find_byte(text, from, text.len(), '\n')
         let whole = end < text.len()
         try {
-            let e = board.Entry.read(text[from..end])?
-            if e.n != l.n() + 1 { fail board.Bad { why: "\"n\" is ${e.n}; it must be ${l.n() + 1}" } }
+            let e = l.next(text[from..end])?
             l.take(e, end + 1)
             if !whole { write_from(path, end, b"\n")? }
         } catch {
@@ -49,9 +48,18 @@ fn Log.open(dir: str, measure: pixel.Measure) -> Log needs { std.sys.Fs, std.sys
     move l
 }
 
+/// Read the line after those already taken, if it may follow them.
+priv fn Log.next(l: Log, line: [u8]) -> board.Entry fails { board.Bad } {
+    let e = board.Entry.read(line)?
+    if e.n != l.n() + 1 { fail board.Bad { why: "\"n\" is ${e.n}; it must be ${l.n() + 1}" } }
+    if e.t < l.t { fail board.Bad { why: "\"t\" is ${e.t}; it can't be before ${l.t}, the time of the line above" } }
+    if l.keys.lookup(e.key) is .Some(was) { fail board.Bad { why: "\"key\" is \"${e.key}\", as on line ${was.n}; each request has its own" } }
+    move e
+}
+
 priv fn Log.take(mut l: Log, e: board.Entry, end: u64) {
     let _ = l.board.apply(e.ops)
-    l.t = std.num.max(l.t, e.t)
+    l.t = e.t
     l.ends.push(end)
     if !e.key.is_empty() { l.keys.insert(e.key.clone(), Taken { n: e.n, t: e.t }) }
 }
@@ -60,7 +68,7 @@ priv fn Log.take(mut l: Log, e: board.Entry, end: u64) {
 /// unless a request with its key was taken before. When this fails the log in memory is no longer
 /// what is on disk, so open it again.
 fn Log.add(mut l: Log, move e: board.Entry, now: u64) -> (Taken, Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !e.key.is_empty() && l.keys.lookup(e.key) is .Some(was) { return (was, .None) }
+    if l.keys.lookup(e.key) is .Some(was) { return (was, .None) }
     let board.Entry { by, turn, key, ops, .. } = move e
     let made = board.Entry { n: l.n() + 1, t: std.num.max(l.t, now), ops: board.stamp(move ops, by), by, turn, key }
     let line = line_of(made)

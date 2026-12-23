@@ -88,7 +88,7 @@ test "a bad line in the middle leaves the canvas as it was before it, and the wh
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
         let k: u64 = 0
-        for bad in ["\u{0}\u{0}\n", "{\"n\":3,\"t\":6,\"colour\":1,\"ops\":[]}\n", "{\"n\":4,\"t\":6,\"ops\":[]}\n"] {
+        for bad in ["\u{0}\u{0}\n", "{\"n\":3,\"t\":6,\"colour\":1,\"ops\":[]}\n", "{\"n\":4,\"t\":6,\"ops\":[]}\n", "{\"n\":3,\"t\":4,\"ops\":[]}\n", "{\"n\":3,\"t\":6,\"key\":\"1\",\"ops\":[]}\n"] {
             k += 1
             let whole = "$good$bad{\"n\":4,\"t\":9,\"ops\":[{\"op\":\"del\",\"id\":\"a\"}]}\n"
             std.sys.Fs.write(log_path(dir), std.bytes.of_str(whole))?
@@ -97,6 +97,7 @@ test "a bad line in the middle leaves the canvas as it was before it, and the wh
             assert count(dir, "log.bad")? == k
             assert std.sys.Fs.read_text(if k == 1 { "$dir/log.bad.jsonl" } else { "$dir/log.bad-$k.jsonl" })? == whole
         }
+        assert s.add("c", put("a", "1"), 6)?.0 == Taken { n: 2, t: 5 }
         assert s.add("c", put("b", "2"), 7)?.0.n == 3
         let after = Store.new(tmp.path())?
         assert ids(after.open[after.at("c")?]) == "a b"
