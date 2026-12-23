@@ -90,8 +90,10 @@ pub enum Ask {
     Refused { why: str }
 }
 
-/// A desk on a canvas. `by` is who works at it, and `seed` has to be new each time.
-pub fn Desk.new(move on: board.Board, n: u64, by: str, seed: u64) -> Desk
+/// A desk on a canvas. `by` is who works at it.
+pub fn Desk.new(move on: board.Board, n: u64, by: str) -> Desk
+    needs { std.sys.Random }
+    fails { std.os.Errno }
     requires by.len() <= board.NAME_MAX
 {
     let blank = board.Patch.of(board.Item.new("", .Rect), [])
@@ -99,7 +101,7 @@ pub fn Desk.new(move on: board.Board, n: u64, by: str, seed: u64) -> Desk
     mark.hue = .Yellow
     mark.width = 18.0
     Desk {
-        shown: on.clone(), over: [], over_ids: Set.new(), changed: Set.new(), sync: Sync.new(move on, n, by, seed)
+        shown: on.clone(), over: [], over_ids: Set.new(), changed: Set.new(), sync: Sync.new(move on, n, by)?
         view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, page: pixel.pt(1280.0, 800.0), clear: pixel.Box { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 }, glide: .None, now: 0.0, ticked: 0.0
         tool: .Select, keep: false, grid: false, grid_snap: false, snap: true
         picked: Set.new(), inside: "", doing: .Nothing, was_picked: [], was_inside: "", pan: .Still, fingers: [], stylus: false, space: false
@@ -109,10 +111,10 @@ pub fn Desk.new(move on: board.Board, n: u64, by: str, seed: u64) -> Desk
     }
 }
 
-/// Tell the desk of an event at a time in milliseconds. Answers whether it is dealt with, so that
-/// the browser shouldn't do anything of its own.
-pub fn Desk.feed(mut d: Desk, e: Event, t: f64) -> bool {
-    d.now = t
+/// Tell the desk of an event. Answers whether it is dealt with, so that the browser shouldn't do
+/// anything of its own.
+pub fn Desk.feed(mut d: Desk, e: Event) -> bool needs { std.sys.Clock } {
+    d.now = now_ms()
     match e {
         .Down { id, by, button, at, press, mods } => d.down(id, by, button, at, press, mods)
         .Move { id, at, press, mods } => d.motion(id, at, press, mods)
@@ -239,7 +241,7 @@ fn Desk.commit(mut d: Desk, move ops: Vec<board.Op>) {
 }
 
 /// The next request to send, once. Say what came of it with `taken`, `refused` or `failed`.
-pub fn Desk.next(mut d: Desk, t: f64) -> Option<board.Checked> { d.sync.next(t) }
+pub fn Desk.next(mut d: Desk) -> Option<board.Checked> needs { std.sys.Clock } { d.sync.next() }
 
 /// The server took the request with this key, as entry `n` at its time `t`.
 pub fn Desk.taken(mut d: Desk, key: str, n: u64, t: u64) { d.follow(d.sync.taken(key, n, t)) }
@@ -251,7 +253,7 @@ pub fn Desk.refused(mut d: Desk, key: str, why: str) {
 }
 
 /// No answer came. The request comes out of `next` again after a while.
-pub fn Desk.failed(mut d: Desk, t: f64) { d.sync.failed(t) }
+pub fn Desk.failed(mut d: Desk) needs { std.sys.Clock } { d.sync.failed() }
 
 /// An entry came in, this desk's own among them. They may come in any order and more than once.
 pub fn Desk.heard(mut d: Desk, e: board.Entry) { d.follow(d.sync.heard(e.clone())) }

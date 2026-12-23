@@ -5,86 +5,96 @@ fn Hands.guides(h: Hands) -> Vec<Guide> { h.d.overlay().guides }
 const THREE: str = "{\"id\":\"a\",\"w\":100,\"h\":60,\"fill\":\"solid\"},{\"id\":\"b\",\"x\":200,\"w\":100,\"h\":60,\"fill\":\"solid\"},{\"id\":\"c\",\"x\":500,\"y\":300,\"w\":80,\"h\":40,\"fill\":\"solid\"}"
 
 test "edges and middles pull within seven pixels, and command lets go" {
-    for k in ZOOMS {
-        let h = sit(THREE, k)?
-        h.d.snap = true
-        let near_by = 2.0 / k
-        h.press(540.0, 320.0, NONE)
-        h.go(40.0 + near_by, 520.0, NONE)
-        assert h.d.shown.box_of("c") is .Some(b) && is_box(b, 0.0, 500.0, 80.0, 40.0)
-        let g = h.guides()
-        assert g.len() == 1 && g[0] == Guide.Line { a: pixel.pt(0.0, 0.0), b: pixel.pt(0.0, 540.0) }
-        h.go(40.0 + near_by, 520.0, CMD)
-        assert h.d.shown.box_of("c") is .Some(b) && near(b.x, near_by) && h.guides().len() == 0
-        h.go(40.0 + 9.0 / k, 520.0, NONE)
-        assert h.d.shown.box_of("c") is .Some(b) && !near(b.x, 0.0)
-        h.go(250.0 - near_by * 0.6, 520.0, NONE)
-        assert h.d.shown.box_of("c") is .Some(b) && near(b.x, 210.0)
-        h.lift(NONE)
-        assert near(h.box("c").x, 210.0) && h.calm()
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(THREE, k)?
+            h.d.snap = true
+            let near_by = 2.0 / k
+            h.press(540.0, 320.0, NONE)
+            h.go(40.0 + near_by, 520.0, NONE)
+            assert h.d.shown.box_of("c") is .Some(b) && is_box(b, 0.0, 500.0, 80.0, 40.0)
+            let g = h.guides()
+            assert g.len() == 1 && g[0] == Guide.Line { a: pixel.pt(0.0, 0.0), b: pixel.pt(0.0, 540.0) }
+            h.go(40.0 + near_by, 520.0, CMD)
+            assert h.d.shown.box_of("c") is .Some(b) && near(b.x, near_by) && h.guides().len() == 0
+            h.go(40.0 + 9.0 / k, 520.0, NONE)
+            assert h.d.shown.box_of("c") is .Some(b) && !near(b.x, 0.0)
+            h.go(250.0 - near_by * 0.6, 520.0, NONE)
+            assert h.d.shown.box_of("c") is .Some(b) && near(b.x, 210.0)
+            h.lift(NONE)
+            assert near(h.box("c").x, 210.0) && h.calm()
+        }
     }
 }
 
 test "gaps as wide as the one beside them, and the middle between two" {
-    for k in ZOOMS {
-        let h = sit(THREE, k)?
-        h.d.snap = true
-        let off = 4.0 / k
-        h.press(540.0, 320.0, NONE)
-        h.go(440.0 + off, 47.0, NONE)
-        assert h.d.shown.box_of("c") is .Some(b) && near(b.x, 400.0)
-        let gaps: u64 = 0
-        for g in h.guides() { if g is .Gap { a, b } { gaps += if near(b.x - a.x, 100.0) { 1 } else { 0 } } }
-        assert gaps == 2
-        let _ = h.key("Escape", NONE)
-        h.lift(NONE)
-        h.drag(250.0, 30.0, 550.0, 30.0, CMD)
-        h.press(540.0, 320.0, NONE)
-        h.go(300.0 - off, 47.0, NONE)
-        assert h.d.shown.box_of("c") is .Some(b) && near(b.x, 260.0)
-        h.lift(NONE)
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(THREE, k)?
+            h.d.snap = true
+            let off = 4.0 / k
+            h.press(540.0, 320.0, NONE)
+            h.go(440.0 + off, 47.0, NONE)
+            assert h.d.shown.box_of("c") is .Some(b) && near(b.x, 400.0)
+            let gaps: u64 = 0
+            for g in h.guides() { if g is .Gap { a, b } { gaps += if near(b.x - a.x, 100.0) { 1 } else { 0 } } }
+            assert gaps == 2
+            let _ = h.key("Escape", NONE)
+            h.lift(NONE)
+            h.drag(250.0, 30.0, 550.0, 30.0, CMD)
+            h.press(540.0, 320.0, NONE)
+            h.go(300.0 - off, 47.0, NONE)
+            assert h.d.shown.box_of("c") is .Some(b) && near(b.x, 260.0)
+            h.lift(NONE)
+        }
     }
 }
 
 test "a pulled side and a new shape snap too" {
-    for k in ZOOMS {
-        let h = sit(THREE, k)?
-        h.d.snap = true
-        h.click(540.0, 320.0, NONE)
-        h.press(500.0, 320.0, NONE)
-        h.go(300.0 + 5.0 / k, 320.0, NONE)
-        assert h.guides().len() == 1
-        h.lift(NONE)
-        assert is_box(h.box("c"), 300.0, 300.0, 280.0, 40.0)
-        let _ = h.key("Escape", NONE)
-        let _ = h.key("r", NONE)
-        h.drag(200.0 + 4.0 / k, 100.0, 300.0 - 4.0 / k, 200.0, NONE)
-        let b = h.box(h.one().id)
-        assert near(b.x, 200.0) && near(b.w, 100.0)
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(THREE, k)?
+            h.d.snap = true
+            h.click(540.0, 320.0, NONE)
+            h.press(500.0, 320.0, NONE)
+            h.go(300.0 + 5.0 / k, 320.0, NONE)
+            assert h.guides().len() == 1
+            h.lift(NONE)
+            assert is_box(h.box("c"), 300.0, 300.0, 280.0, 40.0)
+            let _ = h.key("Escape", NONE)
+            let _ = h.key("r", NONE)
+            h.drag(200.0 + 4.0 / k, 100.0, 300.0 - 4.0 / k, 200.0, NONE)
+            let b = h.box(h.one().id)
+            assert near(b.x, 200.0) && near(b.w, 100.0)
+        }
     }
 }
 
 test "the grid holds moves, sizes, new shapes and nudges when that is on" {
-    for k in ZOOMS {
-        let h = sit(THREE, k)?
-        h.d.act(.GridSnap)
-        h.drag(550.0, 320.0, 557.0, 333.0, NONE)
-        assert is_box(h.box("c"), 500.0, 320.0, 80.0, 40.0)
-        h.drag(580.0, 360.0, 595.0, 377.0, NONE)
-        assert is_box(h.box("c"), 500.0, 320.0, 100.0, 60.0)
-        h.keys("ArrowRight", 1, NONE)
-        assert h.box("c").x == 520.0
-        let _ = h.key("Escape", NONE)
-        let _ = h.key("r", NONE)
-        h.drag(703.0, 98.0, 755.0, 169.0, NONE)
-        assert is_box(h.box(h.one().id), 700.0, 100.0, 60.0, 60.0)
-        assert !h.d.grid && h.d.is_on(.GridSnap)
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(THREE, k)?
+            h.d.act(.GridSnap)
+            h.drag(550.0, 320.0, 557.0, 333.0, NONE)
+            assert is_box(h.box("c"), 500.0, 320.0, 80.0, 40.0)
+            h.drag(580.0, 360.0, 595.0, 377.0, NONE)
+            assert is_box(h.box("c"), 500.0, 320.0, 100.0, 60.0)
+            h.keys("ArrowRight", 1, NONE)
+            assert h.box("c").x == 520.0
+            let _ = h.key("Escape", NONE)
+            let _ = h.key("r", NONE)
+            h.drag(703.0, 98.0, 755.0, 169.0, NONE)
+            assert is_box(h.box(h.one().id), 700.0, 100.0, 60.0, 60.0)
+            assert !h.d.grid && h.d.is_on(.GridSnap)
+        }
     }
 }
 
 test "only what is seen is snapped to" {
-    let h = sit(joined("{\"id\":\"far\",\"x\":53,\"y\":5000,\"w\":100,\"h\":60}"), 1.0)?
-    h.d.snap = true
-    h.drag(350.0, 30.0, 104.0, 403.0, NONE)
-    assert near(h.box("b").x, 54.0)
+    provide { std.sys.Clock.Test } {
+        let h = sit(joined("{\"id\":\"far\",\"x\":53,\"y\":5000,\"w\":100,\"h\":60}"), 1.0)?
+        h.d.snap = true
+        h.drag(350.0, 30.0, 104.0, 403.0, NONE)
+        assert near(h.box("b").x, 54.0)
+    }
 }

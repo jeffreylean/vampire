@@ -1,189 +1,215 @@
 namespace desk
 
-fn Hands.point(mut h: Hands, x: f32, y: f32) {
+fn Hands.point(mut h: Hands, x: f32, y: f32) needs { Watch } {
     let _ = h.tell(.Move { id: 1, at: h.d.on_page(pixel.pt(x, y)), press: 0.0, mods: NONE })
 }
 
 fn at_spot(e: board.End, id: str, u: f32, v: f32) -> bool { e.id == id && e.spot is .Some(s) && s.x == u && s.y == v }
 
 test "ports show on the item under the pointer, stay on the way to one, and give an arrow" {
-    for k in ZOOMS {
-        for tool in ["v", "r", "a"] {
-            let h = sit(PAIR, k)?
-            let _ = h.key(tool, NONE)
-            assert h.d.overlay().ports.len() == 0
-            h.point(50.0, 30.0)
-            let ports = h.d.overlay().ports
-            assert ports.len() == 4 && near_pt(ports[0].at, 100.0 + 16.0 / k, 30.0) && !ports[0].hot
-            h.point(100.0 + 8.0 / k, 30.0)
-            h.point(100.0 + 16.0 / k, 30.0)
-            assert h.d.overlay().ports[0].hot && h.d.cursor() is .Cross
-            h.press(100.0 + 16.0 / k, 30.0, NONE)
-            h.go(350.0, 30.0, NONE)
-            assert h.d.overlay().aim == Option.Some("b") && h.sent() == 0
-            h.lift(NONE)
-            let i = h.one()
-            assert i.kind is .Arrow && at_spot(i.line.from, "a", 1.0, 0.5) && i.line.to.id == "b" && i.line.to.spot is .None
-            assert h.sent() == 1 && h.d.tool is .Select && h.calm() && h.d.offer is .None
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for tool in ["v", "r", "a"] {
+                let h = sit(PAIR, k)?
+                let _ = h.key(tool, NONE)
+                assert h.d.overlay().ports.len() == 0
+                h.point(50.0, 30.0)
+                let ports = h.d.overlay().ports
+                assert ports.len() == 4 && near_pt(ports[0].at, 100.0 + 16.0 / k, 30.0) && !ports[0].hot
+                h.point(100.0 + 8.0 / k, 30.0)
+                h.point(100.0 + 16.0 / k, 30.0)
+                assert h.d.overlay().ports[0].hot && h.d.cursor() is .Cross
+                h.press(100.0 + 16.0 / k, 30.0, NONE)
+                h.go(350.0, 30.0, NONE)
+                assert h.d.overlay().aim == Option.Some("b") && h.sent() == 0
+                h.lift(NONE)
+                let i = h.one()
+                assert i.kind is .Arrow && at_spot(i.line.from, "a", 1.0, 0.5) && i.line.to.id == "b" && i.line.to.spot is .None
+                assert h.sent() == 1 && h.d.tool is .Select && h.calm() && h.d.offer is .None
+            }
         }
     }
 }
 
 test "a freehand tool isn't disturbed by ports" {
-    let h = sit(PAIR, 1.0)?
-    let _ = h.key("p", NONE)
-    h.point(50.0, 30.0)
-    assert h.d.overlay().ports.len() == 0
-    h.drag(116.0, 30.0, 200.0, 30.0, NONE)
-    assert h.d.sync.base.slots[2].item.kind is .Ink
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let _ = h.key("p", NONE)
+        h.point(50.0, 30.0)
+        assert h.d.overlay().ports.len() == 0
+        h.drag(116.0, 30.0, 200.0, 30.0, NONE)
+        assert h.d.sync.base.slots[2].item.kind is .Ink
+    }
 }
 
 test "a click on a port only selects its item" {
-    let h = sit(PAIR, 1.0)?
-    h.point(50.0, 30.0)
-    h.click(116.0, 30.0, NONE)
-    assert h.picked() == "a" && h.sent() == 0 && h.d.offer is .None && h.calm()
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.point(50.0, 30.0)
+        h.click(116.0, 30.0, NONE)
+        assert h.picked() == "a" && h.sent() == 0 && h.d.offer is .None && h.calm()
+    }
 }
 
 test "near a side an arrow holds that side, and further in the best one" {
-    for k in ZOOMS {
-        let h = sit(PAIR, k)?
-        let _ = h.key("6", NONE)
-        h.drag(-100.0, 200.0, 302.0, 30.0, NONE)
-        let i = h.one()
-        assert i.line.from == board.End { last: .Some(pixel.pt(-100.0, 200.0)) } && at_spot(i.line.to, "b", 0.0, 0.5)
-        let _ = h.key("6", NONE)
-        h.drag(-100.0, 200.0, 350.0, 30.0, CMD)
-        assert h.one().line.to == board.End { last: .Some(pixel.pt(350.0, 30.0)) }
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            let _ = h.key("6", NONE)
+            h.drag(-100.0, 200.0, 302.0, 30.0, NONE)
+            let i = h.one()
+            assert i.line.from == board.End { last: .Some(pixel.pt(-100.0, 200.0)) } && at_spot(i.line.to, "b", 0.0, 0.5)
+            let _ = h.key("6", NONE)
+            h.drag(-100.0, 200.0, 350.0, 30.0, CMD)
+            assert h.one().line.to == board.End { last: .Some(pixel.pt(350.0, 30.0)) }
+        }
     }
 }
 
 test "the arrow tool ties an arrow to what it leaves, but not to what it stays in" {
-    for k in ZOOMS {
-        let h = sit("{\"id\":\"big\",\"w\":600,\"h\":600},{\"id\":\"in\",\"x\":400,\"y\":400,\"w\":100,\"h\":100,\"z\":1}", k)?
-        let _ = h.key("a", NONE)
-        h.drag(100.0, 100.0, 300.0, 200.0, NONE)
-        assert h.one().line.from.id == "" && h.one().line.to.id == ""
-        let _ = h.key("Escape", NONE)
-        let _ = h.key("Escape", NONE)
-        let _ = h.key("a", NONE)
-        h.drag(450.0, 450.0, 800.0, 450.0, NONE)
-        assert h.one().line.from.id == "in" && h.one().line.to.id == ""
-        h.keys("Escape", 2, NONE)
-        let _ = h.key("a", NONE)
-        h.drag(450.0, 450.0, 200.0, 450.0, NONE)
-        assert h.one().line.from.id == "in" && h.one().line.to.id == "big"
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit("{\"id\":\"big\",\"w\":600,\"h\":600},{\"id\":\"in\",\"x\":400,\"y\":400,\"w\":100,\"h\":100,\"z\":1}", k)?
+            let _ = h.key("a", NONE)
+            h.drag(100.0, 100.0, 300.0, 200.0, NONE)
+            assert h.one().line.from.id == "" && h.one().line.to.id == ""
+            let _ = h.key("Escape", NONE)
+            let _ = h.key("Escape", NONE)
+            let _ = h.key("a", NONE)
+            h.drag(450.0, 450.0, 800.0, 450.0, NONE)
+            assert h.one().line.from.id == "in" && h.one().line.to.id == ""
+            h.keys("Escape", 2, NONE)
+            let _ = h.key("a", NONE)
+            h.drag(450.0, 450.0, 200.0, 450.0, NONE)
+            assert h.one().line.from.id == "in" && h.one().line.to.id == "big"
+        }
     }
 }
 
 test "dropped on nothing, an arrow offers a new card there" {
-    for k in ZOOMS {
-        let h = sit(PAIR, k)?
-        h.point(50.0, 30.0)
-        h.press(100.0 + 16.0 / k, 30.0, NONE)
-        h.go(200.0, 300.0, NONE)
-        h.lift(NONE)
-        let id = h.one().id.clone()
-        assert h.sent() == 1 && h.d.overlay().offer is .Some(p) && near_pt(p, 200.0, 300.0)
-        h.d.take_offer(.Card)
-        let card = h.item(id).line.to.id.clone()
-        assert h.sent() == 2 && h.item(card).kind is .Card && h.d.offer is .None && h.d.editing() is .Some(e) && e.id == card
-        let b = h.box(card)
-        assert near(b.x + b.w * 0.5, 200.0) && near(b.y, 300.0)
-        h.words("Next")
-        let _ = h.key("Escape", NONE)
-        for _ in 0..3u64 { let _ = h.key("z", CMD) }
-        assert h.d.sync.base.len() == 2
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.point(50.0, 30.0)
+            h.press(100.0 + 16.0 / k, 30.0, NONE)
+            h.go(200.0, 300.0, NONE)
+            h.lift(NONE)
+            let id = h.one().id.clone()
+            assert h.sent() == 1 && h.d.overlay().offer is .Some(p) && near_pt(p, 200.0, 300.0)
+            h.d.take_offer(.Card)
+            let card = h.item(id).line.to.id.clone()
+            assert h.sent() == 2 && h.item(card).kind is .Card && h.d.offer is .None && h.d.editing() is .Some(e) && e.id == card
+            let b = h.box(card)
+            assert near(b.x + b.w * 0.5, 200.0) && near(b.y, 300.0)
+            h.words("Next")
+            let _ = h.key("Escape", NONE)
+            for _ in 0..3u64 { let _ = h.key("z", CMD) }
+            assert h.d.sync.base.len() == 2
+        }
     }
 }
 
 test "an offer goes away with the next press, or its arrow" {
-    let h = sit(PAIR, 1.0)?
-    let _ = h.key("a", NONE)
-    h.drag(500.0, 500.0, 600.0, 600.0, NONE)
-    assert h.d.offer is .Some(_)
-    h.d.act(.Undo)
-    assert h.d.offer is .None && h.d.sync.base.len() == 2
-    let _ = h.key("a", NONE)
-    h.drag(500.0, 500.0, 600.0, 600.0, NONE)
-    h.click(700.0, 100.0, NONE)
-    assert h.d.offer is .None
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let _ = h.key("a", NONE)
+        h.drag(500.0, 500.0, 600.0, 600.0, NONE)
+        assert h.d.offer is .Some(_)
+        h.d.act(.Undo)
+        assert h.d.offer is .None && h.d.sync.base.len() == 2
+        let _ = h.key("a", NONE)
+        h.drag(500.0, 500.0, 600.0, 600.0, NONE)
+        h.click(700.0, 100.0, NONE)
+        assert h.d.offer is .None
+    }
 }
 
 const TIED: str = "{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}"
 
 test "arrows follow what they hold and aren't moved twice" {
-    for k in ZOOMS {
-        let h = sit(joined(TIED), k)?
-        let _ = h.key("a", CMD)
-        h.drag(50.0, 30.0, 150.0, 130.0, NONE)
-        assert h.item("w").line == (h.d.sync.truth.copy_of("w") ?? h.item("a")).line && h.sent() == 1
-        for o in h.d.sync.pending[0].entry().ops { assert o is .Set { to } && to.item.id != "w" }
-        assert is_box(h.box("w"), 200.0, 130.0, 200.0, 0.0)
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined(TIED), k)?
+            let _ = h.key("a", CMD)
+            h.drag(50.0, 30.0, 150.0, 130.0, NONE)
+            assert h.item("w").line == (h.d.sync.truth.copy_of("w") ?? h.item("a")).line && h.sent() == 1
+            for o in h.d.sync.pending[0].entry().ops { assert o is .Set { to } && to.item.id != "w" }
+            assert is_box(h.box("w"), 200.0, 130.0, 200.0, 0.0)
+        }
     }
 }
 
 test "both ends can be moved to other things, to nothing, and to one item" {
-    for k in ZOOMS {
-        let h = sit(joined("$TIED,{\"id\":\"c\",\"x\":100,\"y\":300,\"w\":100,\"h\":60,\"fill\":\"solid\"}"), k)?
-        h.click(200.0, 30.0, NONE)
-        assert h.picked() == "w" && h.d.overlay().frame is .None && h.d.overlay().grips.len() == 3
-        h.press(300.0, 30.0, NONE)
-        h.go(150.0, 330.0, NONE)
-        assert h.d.overlay().aim == Option.Some("c")
-        h.lift(NONE)
-        assert h.item("w").line.to.id == "c" && h.item("w").line.to.last is .Some(_) && h.item("w").line.from == board.End { id: "a" }
-        let w = h.d.sync.base.wire_of(h.item("w"))
-        h.drag(w.tail.at.x, w.tail.at.y, 150.0, 330.0, NONE)
-        assert h.item("w").line.from.id == "c" && h.item("w").line.to.id == "c" && h.box("w").w > 20.0
-        let v = h.d.sync.base.wire_of(h.item("w"))
-        h.drag(v.head.at.x, v.head.at.y, 600.0, 500.0, NONE)
-        assert h.item("w").line.to == board.End { last: .Some(pixel.pt(600.0, 500.0)) } && h.sent() == 3
-        for _ in 0..3u64 { let _ = h.key("z", CMD) }
-        assert h.d.sync.base == h.d.sync.truth && h.calm()
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined("$TIED,{\"id\":\"c\",\"x\":100,\"y\":300,\"w\":100,\"h\":60,\"fill\":\"solid\"}"), k)?
+            h.click(200.0, 30.0, NONE)
+            assert h.picked() == "w" && h.d.overlay().frame is .None && h.d.overlay().grips.len() == 3
+            h.press(300.0, 30.0, NONE)
+            h.go(150.0, 330.0, NONE)
+            assert h.d.overlay().aim == Option.Some("c")
+            h.lift(NONE)
+            assert h.item("w").line.to.id == "c" && h.item("w").line.to.last is .Some(_) && h.item("w").line.from == board.End { id: "a" }
+            let w = h.d.sync.base.wire_of(h.item("w"))
+            h.drag(w.tail.at.x, w.tail.at.y, 150.0, 330.0, NONE)
+            assert h.item("w").line.from.id == "c" && h.item("w").line.to.id == "c" && h.box("w").w > 20.0
+            let v = h.d.sync.base.wire_of(h.item("w"))
+            h.drag(v.head.at.x, v.head.at.y, 600.0, 500.0, NONE)
+            assert h.item("w").line.to == board.End { last: .Some(pixel.pt(600.0, 500.0)) } && h.sent() == 3
+            for _ in 0..3u64 { let _ = h.key("z", CMD) }
+            assert h.d.sync.base == h.d.sync.truth && h.calm()
+        }
     }
 }
 
 test "the middle bends an arrow, and so does pulling one that is held at both ends" {
-    for k in ZOOMS {
-        for x in [200.0f32, 170.0] {
-            let h = sit(joined(TIED), k)?
-            h.click(200.0, 30.0, NONE)
-            h.drag(x, 30.0, x, 90.0, NONE)
-            assert near(h.item("w").line.bend, 60.0) && h.sent() == 1
-            let w = h.d.sync.base.wire_of(h.item("w"))
-            h.drag(w.mid.x, w.mid.y, w.mid.x, 30.0 + 4.0 / k, NONE)
-            assert h.item("w").line.bend == 0.0
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for x in [200.0f32, 170.0] {
+                let h = sit(joined(TIED), k)?
+                h.click(200.0, 30.0, NONE)
+                h.drag(x, 30.0, x, 90.0, NONE)
+                assert near(h.item("w").line.bend, 60.0) && h.sent() == 1
+                let w = h.d.sync.base.wire_of(h.item("w"))
+                h.drag(w.mid.x, w.mid.y, w.mid.x, 30.0 + 4.0 / k, NONE)
+                assert h.item("w").line.bend == 0.0
+            }
         }
     }
 }
 
 test "a loose arrow is moved whole, and one with a loose end by that end" {
-    for k in ZOOMS {
-        let h = sit(joined("{\"id\":\"w\",\"kind\":\"arrow\",\"route\":\"straight\",\"from\":{\"x\":0,\"y\":300},\"to\":{\"x\":200,\"y\":300}},{\"id\":\"v\",\"kind\":\"arrow\",\"route\":\"straight\",\"from\":\"a\",\"to\":{\"x\":50,\"y\":200}}"), k)?
-        h.drag(60.0, 300.0, 70.0, 350.0, NONE)
-        assert h.item("w").line.from.last == Option.Some(pixel.pt(10.0, 350.0)) && h.item("w").line.to.last == Option.Some(pixel.pt(210.0, 350.0))
-        h.drag(50.0, 130.0, 90.0, 130.0, NONE)
-        assert h.item("v").line.from == board.End { id: "a" } && h.item("v").line.to.last == Option.Some(pixel.pt(90.0, 200.0))
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined("{\"id\":\"w\",\"kind\":\"arrow\",\"route\":\"straight\",\"from\":{\"x\":0,\"y\":300},\"to\":{\"x\":200,\"y\":300}},{\"id\":\"v\",\"kind\":\"arrow\",\"route\":\"straight\",\"from\":\"a\",\"to\":{\"x\":50,\"y\":200}}"), k)?
+            h.drag(60.0, 300.0, 70.0, 350.0, NONE)
+            assert h.item("w").line.from.last == Option.Some(pixel.pt(10.0, 350.0)) && h.item("w").line.to.last == Option.Some(pixel.pt(210.0, 350.0))
+            h.drag(50.0, 130.0, 90.0, 130.0, NONE)
+            assert h.item("v").line.from == board.End { id: "a" } && h.item("v").line.to.last == Option.Some(pixel.pt(90.0, 200.0))
+        }
     }
 }
 
 test "shift keeps a loose end to steps of 15 degrees" {
-    for k in ZOOMS {
-        let h = sit("", k)?
-        let _ = h.key("a", NONE)
-        h.drag(0.0, 0.0, 200.0, 12.0, SHIFT)
-        assert h.one().line.to.last is .Some(p) && near(p.y, 0.0) && p.x > 199.0
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit("", k)?
+            let _ = h.key("a", NONE)
+            h.drag(0.0, 0.0, 200.0, 12.0, SHIFT)
+            assert h.one().line.to.last is .Some(p) && near(p.y, 0.0) && p.x > 199.0
+        }
     }
 }
 
 test "an arrow can be tied to a frame by every line of its title" {
-    let h = sit(joined("{\"id\":\"f\",\"kind\":\"frame\",\"x\":0,\"y\":600,\"w\":200,\"h\":150,\"text\":\"One\\nTwo\\nThree\\nFour\"}"), 1.0)?
-    let title = h.item("f").words(h.box("f"), h.d.shown.measure)[0].box
-    for line in 0..4u64 {
-        let _ = h.key("a", NONE)
-        h.drag(50.0, 30.0, title.x + 10.0, title.y + title.h * (line.to_f32() + 0.5) / 4.0, NONE)
-        assert h.one().line.to.id == "f"
-        h.undo()
+    provide { std.sys.Clock.Test } {
+        let h = sit(joined("{\"id\":\"f\",\"kind\":\"frame\",\"x\":0,\"y\":600,\"w\":200,\"h\":150,\"text\":\"One\\nTwo\\nThree\\nFour\"}"), 1.0)?
+        let title = h.item("f").words(h.box("f"), h.d.shown.measure)[0].box
+        for line in 0..4u64 {
+            let _ = h.key("a", NONE)
+            h.drag(50.0, 30.0, title.x + 10.0, title.y + title.h * (line.to_f32() + 0.5) / 4.0, NONE)
+            assert h.one().line.to.id == "f"
+            h.undo()
+        }
     }
 }

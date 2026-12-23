@@ -51,7 +51,10 @@ fn World.reopen(mut w: World, i: u64) {
     w.opened += 1
     let old = w.desks[i].d.clone()
     if old.sync.pending.len() > 0 && w.log.len() > old.sync.n { w.note_undo_on_its_way(i) }
-    let d = Desk.new(w.truth.clone(), w.log.len(), old.sync.by, w.opened)
+    let d = open_page(w.truth, w.log.len(), old.sync.by, w.opened) catch { board.Bad { why } => {
+        w.wrong = "desk $i can't open: $why"
+        return
+    } }
     d.resume(old.unsent()) catch { board.Bad { why } => { w.wrong = "desk $i can't go on: $why" } }
     if d.take_asks().len() > 0 { w.wrong = "desk $i lost something when it was opened again" }
     let why = w.goes_on_as(old, d)
@@ -108,13 +111,13 @@ const START: str = r#"{"id":"a","x":0,"y":0,"w":120,"h":80,"text":"One","fill":"
 
 fn world(seed: u64) -> World fails { board.Bad } {
     let w = World { dice: Dice { at: seed }, desks: [], mail: [[], []], asked: [], truth: board_with(START)?, log: [], never: [], undos_on_their_way: [], past_undoing: Set.new(), opened: 2, bad: true, wrong: "" }
-    for (by, k) in [("me", 1u64), ("you", 2)] { w.desks.push(Hands { d: Desk.new(board_with(START)?, 0, by, seed * 1000 + k), t: 0.0 }) }
+    for (by, k) in [("me", 1u64), ("you", 2)] { w.desks.push(Hands { d: open_page(w.truth, 0, by, seed * 1000 + k)? }) }
     move w
 }
 
-fn World.turn(mut w: World) {
+fn World.turn(mut w: World) needs { std.sys.Clock } {
     for i in 0..2u64 {
-        if w.desks[i].d.next(w.desks[i].t) is .Some(c) { w.asked.push((i, c.entry().to_owned())) }
+        if w.desks[i].d.next() is .Some(c) { w.asked.push((i, c.entry().to_owned())) }
         if w.desks[i].d.wants() is .Some(n) && w.dice.roll(6) == 0 { for k in n..w.log.len() { w.mail[i].push(.News { n: k + 1 }) } }
     }
     if w.asked.len() > 0 && w.dice.roll(3) == 0 {
@@ -153,7 +156,7 @@ fn World.serve(mut w: World, who: u64, e: board.Entry) {
     w.post(who, if w.bad && w.dice.roll(12) == 0 { .Silence } else { .Took { key: e.key.clone(), n } })
 }
 
-fn World.hand_over(mut w: World, i: u64, m: Mail) {
+fn World.hand_over(mut w: World, i: u64, m: Mail) needs { std.sys.Clock } {
     match m {
         .News { n } => {
             if w.desks[i].d.sync.pending.len() > 0 { w.note_undo_on_its_way(i) }
@@ -161,11 +164,11 @@ fn World.hand_over(mut w: World, i: u64, m: Mail) {
         }
         .Took { key, n } => w.desks[i].d.taken(key, n, n)
         .No { key } => w.desks[i].d.refused(key, "no")
-        .Silence => w.desks[i].d.failed(w.desks[i].t)
+        .Silence => w.desks[i].d.failed()
     }
 }
 
-fn World.tell(mut w: World, i: u64, e: Event) {
+fn World.tell(mut w: World, i: u64, e: Event) needs { Watch } {
     let _ = w.desks[i].tell(e)
     w.turn()
 }
@@ -180,7 +183,7 @@ fn World.spot(mut w: World, i: u64) -> pixel.Pt {
     w.desks[i].d.on_page(at)
 }
 
-fn World.play(mut w: World, i: u64) {
+fn World.play(mut w: World, i: u64) needs { Watch } {
     match w.dice.roll(12) {
         0 | 1 => {
             let k = w.dice.roll(14)
@@ -209,9 +212,9 @@ fn World.play(mut w: World, i: u64) {
     w.turn()
 }
 
-fn World.gesture(mut w: World, i: u64) {
+fn World.gesture(mut w: World, i: u64) needs { Watch } {
     if w.dice.roll(3) == 0 { w.desks[i].d.view = pixel.View { cam: pixel.pt(-150.0, -150.0), k: [0.5f32, 1.0, 2.0][w.dice.roll(3)] } }
-    if w.dice.roll(3) > 0 { w.desks[i].t += 1000.0 }
+    if w.dice.roll(3) > 0 { wait(1000) }
     let by: Pointer = if w.dice.roll(6) == 0 { .Touch } else { .Mouse }
     let at = w.spot(i)
     let mods = w.dice.mods()
@@ -247,12 +250,12 @@ fn World.gesture(mut w: World, i: u64) {
     }
 }
 
-fn World.settle(mut w: World) {
+fn World.settle(mut w: World) needs { Watch } {
     for h in mut w.desks { for _ in 0..3u64 { let _ = h.key("Escape", NONE) } }
     w.bad = false
     for _ in 0..200_000u64 {
         if w.asked.len() == 0 && w.mail.all({ m => m.len() == 0 }) && w.desks.all({ h => h.sent() == 0 }) { break }
-        for h in mut w.desks { h.t += 1000.0 }
+        wait(1000)
         w.turn()
     }
     for h in mut w.desks { for e in w.log.slice(h.d.sync.n, w.log.len()) { h.d.heard(e) } }
@@ -303,7 +306,7 @@ fn World.wronged(w: World, id: str, past: Vec<Past>, start: board.Board, undid: 
     ""
 }
 
-fn play_out(seed: u64, steps: u64) -> (u64, str) fails { board.Bad } {
+fn play_out(seed: u64, steps: u64) -> (u64, str) needs { Watch } fails { board.Bad } {
     let w = world(seed)?
     for k in 0..steps {
         w.play(w.dice.roll(2))
@@ -330,13 +333,15 @@ fn play_out(seed: u64, steps: u64) -> (u64, str) fails { board.Bad } {
 }
 
 test "two desks end up with the log's board, and one undoing everything leaves the other's work" {
-    let made: u64 = 0
-    for seed in 1..=60u64 {
-        let (n, why) = play_out(seed, 60)?
-        assert why == ""
-        made += n
+    provide { std.sys.Clock.Test } {
+        let made: u64 = 0
+        for seed in 1..=60u64 {
+            let (n, why) = play_out(seed, 60)?
+            assert why == ""
+            made += n
+        }
+        assert made > 1000
     }
-    assert made > 1000
 }
 
 fn names(e: board.Entry, id: str) -> bool {

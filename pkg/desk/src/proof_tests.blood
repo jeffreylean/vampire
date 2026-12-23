@@ -171,7 +171,11 @@ fn person(by: str, deeds: [str], presses: u64, reopens: bool) -> Person fails { 
 
 fn wordless(items: str) -> board.Board fails { board.Bad } { board.Board.of(board.Canvas.read("{\"items\":[$items]}")?, pixel.Measure { light: [], heavy: [], ascent: 0.95, descent: 0.25, cap: 0.7 }) }
 
-fn plan(ann: Person, bob: Person, laws: Vec<Law>) -> Plan fails { board.Bad } { Plan { start: wordless(r#"{"id":"a","w":10,"h":10}"#)?, people: [ann.clone(), bob.clone()], laws: laws.clone() } }
+fn plan(ann: Person, bob: Person, laws: Vec<Law>) -> Plan fails { board.Bad } {
+    let start = wordless(r#"{"id":"a","w":10,"h":10}"#)?
+    let (first, second) = (open_page(start, 0, ann.by, 0)?, open_page(start, 0, bob.by, 1)?)
+    Plan { start: move start, people: [ann.clone(), bob.clone()], desks: [move first, move second], laws: laws.clone() }
+}
 
 const MOVE: str = r#"{"op":"set","id":"a","to":{"x":10,"y":10}}"#
 const MOVE_ON: str = r#"{"op":"set","id":"a","to":{"x":20}}"#

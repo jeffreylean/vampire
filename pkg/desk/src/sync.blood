@@ -32,6 +32,8 @@ pub struct Sync {
     redos: Vec<Turn>
 }
 
+fn now_ms() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1.0e6 }
+
 priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 fn short_name(n: u64) -> str {
@@ -39,9 +41,10 @@ fn short_name(n: u64) -> str {
     if n < 36 { out } else { "${short_name(n / 36)}$out" }
 }
 
-/// `seed` has to be new for every page that opens a canvas: ids start with it.
-fn Sync.new(move truth: board.Board, n: u64, by: str, seed: u64) -> Sync {
-    Sync { by: by.clone(), salt: short_name(seed), made: 0, n, pending: [], base: truth.clone(), apart: Set.new(), truth: move truth, post: .Rest, asked: "", asked_before: .None, early: [], deeds: Map.new(), undoes: Map.new(), undoing: Map.new(), undos: [], redos: [] }
+priv const SALTS: u64 = 0x10_0000_0000_0000
+
+fn Sync.new(move truth: board.Board, n: u64, by: str) -> Sync needs { std.sys.Random } fails { std.os.Errno } {
+    Sync { by: by.clone(), salt: short_name(std.rand.below(SALTS)?), made: 0, n, pending: [], base: truth.clone(), apart: Set.new(), truth: move truth, post: .Rest, asked: "", asked_before: .None, early: [], deeds: Map.new(), undoes: Map.new(), undoing: Map.new(), undos: [], redos: [] }
 }
 
 fn Sync.fresh(mut s: Sync) -> str {
@@ -166,11 +169,11 @@ priv fn Sync.drop_empty_first(mut s: Sync) -> bool {
     true
 }
 
-fn Sync.next(mut s: Sync, now: f64) -> Option<board.Checked> {
+fn Sync.next(mut s: Sync) -> Option<board.Checked> needs { std.sys.Clock } {
     let tries: u64 = match s.post {
         .Rest => 0
         .Out { tries: _ } => return .None
-        .Wait { tries, until } => if now < until { return .None } else { tries }
+        .Wait { tries, until } => if now_ms() < until { return .None } else { tries }
     }
     while s.drop_empty_first() {}
     if s.pending.len() == 0 { return .None }
@@ -230,7 +233,7 @@ fn Sync.refused(mut s: Sync, key: str) -> Vec<str> {
     s.rebase([])
 }
 
-fn Sync.failed(mut s: Sync, now: f64) {
+fn Sync.failed(mut s: Sync) needs { std.sys.Clock } {
     let tries: u64 = if s.post is .Out { tries } { tries } else { 0 }
-    s.post = .Wait { tries: pixel.least(tries + 1, 5), until: now + 500.0 * (1u64 << tries.to_u32()).to_f64() }
+    s.post = .Wait { tries: pixel.least(tries + 1, 5), until: now_ms() + 500.0 * (1u64 << tries.to_u32()).to_f64() }
 }

@@ -1,6 +1,16 @@
 namespace desk
 
-struct Hands { d: Desk, t: f64 }
+struct Hands { d: Desk }
+
+bundle Watch = { std.sys.Clock, std.sys.Clock.TestControl }
+
+layer Salted(opened: u64): std.sys.Random { fn bytes(n: u64) -> Vec<u8> { std.rand.stream_bytes(opened, n) } }
+
+fn open_page(on: board.Board, n: u64, by: str, opened: u64) -> Desk fails { board.Bad } {
+    provide { Salted(opened) } { Desk.new(on.clone(), n, by) catch { std.os.Errno { .. } => fail board.Bad { why: "nothing to make ids from" } } }
+}
+
+fn wait(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.millis(ms)) }
 
 const NONE: Mods = Mods { shift: false, alt: false, cmd: false }
 const SHIFT: Mods = Mods { shift: true, alt: false, cmd: false }
@@ -11,67 +21,67 @@ const ZOOMS: [f32; 2] = [0.5, 2.0]
 
 fn board_with(items: str) -> board.Board fails { board.Bad } { board.Board.of(board.Canvas.read("{\"items\":[$items]}")?, pixel.Measure.even()) }
 
-fn sit(items: str, k: f32) -> Hands fails { board.Bad } {
-    let h = Hands { d: Desk.new(board_with(items)?, 0, "me", 7), t: 10_000.0 }
-    let _ = h.d.feed(.Size { w: 1600.0 * k, h: 1400.0 * k, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }, h.t)
+fn sit(items: str, k: f32) -> Hands needs { std.sys.Clock } fails { board.Bad } {
+    let h = Hands { d: open_page(board_with(items)?, 0, "me", 7)? }
+    let _ = h.d.feed(.Size { w: 1600.0 * k, h: 1400.0 * k, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 })
     h.d.view = pixel.View { cam: pixel.pt(-200.0, -200.0), k }
     h.d.snap = false
     move h
 }
 
-fn Hands.tell(mut h: Hands, e: Event) -> bool {
-    h.t += 16.0
-    h.d.feed(e, h.t)
+fn Hands.tell(mut h: Hands, e: Event) -> bool needs { Watch } {
+    wait(16)
+    h.d.feed(e)
 }
 
-fn Hands.press(mut h: Hands, x: f32, y: f32, mods: Mods) {
+fn Hands.press(mut h: Hands, x: f32, y: f32, mods: Mods) needs { Watch } {
     let at = h.d.on_page(pixel.pt(x, y))
     let _ = h.tell(.Move { id: 1, at, press: 0.0, mods })
     let _ = h.tell(.Down { id: 1, by: .Mouse, button: 0, at, press: 0.5, mods })
 }
 
-fn Hands.go(mut h: Hands, x: f32, y: f32, mods: Mods) {
+fn Hands.go(mut h: Hands, x: f32, y: f32, mods: Mods) needs { Watch } {
     let (from, to) = (h.d.hand.at, h.d.on_page(pixel.pt(x, y)))
     for i in 1..=4u64 { let _ = h.tell(.Move { id: 1, at: board.plus(from, board.from_to(from, to), i.to_f32() / 4.0), press: 0.5, mods }) }
 }
 
-fn Hands.lift(mut h: Hands, mods: Mods) {
+fn Hands.lift(mut h: Hands, mods: Mods) needs { Watch } {
     let _ = h.tell(.Up { id: 1, at: h.d.hand.at, mods })
 }
 
-fn Hands.drag(mut h: Hands, x: f32, y: f32, to_x: f32, to_y: f32, mods: Mods) {
-    h.t += 1000.0
+fn Hands.drag(mut h: Hands, x: f32, y: f32, to_x: f32, to_y: f32, mods: Mods) needs { Watch } {
+    wait(1000)
     h.press(x, y, mods)
     h.go(to_x, to_y, mods)
     h.lift(mods)
 }
 
-fn Hands.click(mut h: Hands, x: f32, y: f32, mods: Mods) {
-    h.t += 1000.0
+fn Hands.click(mut h: Hands, x: f32, y: f32, mods: Mods) needs { Watch } {
+    wait(1000)
     h.press(x, y, mods)
     h.lift(mods)
 }
 
-fn Hands.double(mut h: Hands, x: f32, y: f32) {
+fn Hands.double(mut h: Hands, x: f32, y: f32) needs { Watch } {
     h.click(x, y, NONE)
     h.press(x, y, NONE)
     h.lift(NONE)
 }
 
-fn Hands.key(mut h: Hands, key: str, mods: Mods) -> bool { h.tell(.Key { key: key.clone(), code: "", mods }) }
+fn Hands.key(mut h: Hands, key: str, mods: Mods) -> bool needs { Watch } { h.tell(.Key { key: key.clone(), code: "", mods }) }
 
-fn Hands.keys(mut h: Hands, key: str, times: u64, mods: Mods) {
+fn Hands.keys(mut h: Hands, key: str, times: u64, mods: Mods) needs { Watch } {
     for _ in 0..times { let _ = h.key(key, mods) }
     let _ = h.tell(.KeyUp { key: key.clone(), mods: NONE })
 }
 
-fn Hands.glide(mut h: Hands) {
+fn Hands.glide(mut h: Hands) needs { Watch } {
     let _ = h.tell(.Tick)
-    h.t += 1000.0
+    wait(1000)
     let _ = h.tell(.Tick)
 }
 
-fn Hands.words(mut h: Hands, text: str) { let _ = h.tell(.Words { text: text.clone() }) }
+fn Hands.words(mut h: Hands, text: str) needs { Watch } { let _ = h.tell(.Words { text: text.clone() }) }
 
 fn Hands.item(h: Hands, id: str) -> board.Item { h.d.sync.base.copy_of(id) ?? board.Item.new("missing", .Rect) }
 

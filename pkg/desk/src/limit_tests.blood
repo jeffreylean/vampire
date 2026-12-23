@@ -1,8 +1,8 @@
 namespace desk
 
-fn Hands.answers(mut h: Hands) -> Vec<str> {
+fn Hands.answers(mut h: Hands) -> Vec<str> needs { std.sys.Clock } {
     let out: Vec<str> = []
-    while h.d.next(h.t) is .Some(c) {
+    while h.d.next() is .Some(c) {
         let e = c.entry()
         let text = std.bytes.Bytes.new()
         e.write(mut text)
@@ -23,65 +23,77 @@ fn Hands.told(mut h: Hands) -> u64 {
 }
 
 test "words past the limit are cut while they are typed, and the person is told once" {
-    let h = sit(PAIR, 1.0)?
-    h.double(50.0, 30.0)
-    let most = "a".repeat(99_998)
-    h.words(most)
-    assert h.told() == 0
-    h.words("${most}é")
-    assert h.told() == 0
-    h.words("${most}aé and more")
-    h.words("${most}aé and more still")
-    assert h.told() == 1 && h.d.editing() is .Some(e) && e.text == "${most}a"
-    let _ = h.key("Escape", NONE)
-    h.drag(350.0, 30.0, 380.0, 90.0, NONE)
-    assert h.answers() == ["", ""] && h.item("a").text == "${most}a" && h.box("b").x == 330.0
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.double(50.0, 30.0)
+        let most = "a".repeat(99_998)
+        h.words(most)
+        assert h.told() == 0
+        h.words("${most}é")
+        assert h.told() == 0
+        h.words("${most}aé and more")
+        h.words("${most}aé and more still")
+        assert h.told() == 1 && h.d.editing() is .Some(e) && e.text == "${most}a"
+        let _ = h.key("Escape", NONE)
+        h.drag(350.0, 30.0, 380.0, 90.0, NONE)
+        assert h.answers() == ["", ""] && h.item("a").text == "${most}a" && h.box("b").x == 330.0
+    }
 }
 
 test "a title is cut at its limit, and a link that is too long isn't made" {
-    let h = sit(PAIR, 1.0)?
-    h.d.rename("議".repeat(67))
-    assert h.d.shown.title == "議".repeat(66) && h.told() == 1
-    h.click(50.0, 30.0, NONE)
-    h.d.set_link("a.b/${"x".repeat(2000)}", "")
-    assert h.item("a").link == "" && h.told() == 1 && h.sent() == 1
-    h.d.set_link("a.b/${"x".repeat(1900)}", "")
-    assert h.item("a").link.len() == 1912 && h.told() == 0 && h.answers() == ["", ""]
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.d.rename("議".repeat(67))
+        assert h.d.shown.title == "議".repeat(66) && h.told() == 1
+        h.click(50.0, 30.0, NONE)
+        h.d.set_link("a.b/${"x".repeat(2000)}", "")
+        assert h.item("a").link == "" && h.told() == 1 && h.sent() == 1
+        h.d.set_link("a.b/${"x".repeat(1900)}", "")
+        assert h.item("a").link.len() == 1912 && h.told() == 0 && h.answers() == ["", ""]
+    }
 }
 
 test "a text that is pasted is cut at the limit, and the person is told" {
-    let h = sit(PAIR, 1.0)?
-    h.d.paste("2026-12-24 a line of a log\n".repeat(5000))
-    assert h.one().text.len() == 100_000 && h.told() == 1 && h.answers() == [""]
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.d.paste("2026-12-24 a line of a log\n".repeat(5000))
+        assert h.one().text.len() == 100_000 && h.told() == 1 && h.answers() == [""]
+    }
 }
 
 test "what is pasted arrives whole, however deep its groups are" {
-    let h = sit(PAIR, 1.0)?
-    let path = "g0"
-    for k in 1..24u64 { path.push("/g$k") }
-    let deep = "a"
-    for _ in 1..128u64 { deep.push("/a") }
-    h.d.paste("{\"items\":[{\"id\":\"p\",\"group\":\"$path\"},{\"id\":\"q\",\"group\":\"$path\"},{\"id\":\"r\",\"group\":\"g0/other\"},{\"id\":\"s\",\"group\":\"$deep\"}]}")
-    assert h.d.picked.len() == 4 && h.answers() == [""]
-    let groups = [h.item(id).group.clone() for id in h.d.picked.items()]
-    assert groups[0] == groups[1] && groups[0].split("/").len() == 24 && groups[2].split("/").len() == 2
-    assert groups[2].split("/")[0] == groups[0].split("/")[0] && groups[3].split("/")[0] != groups[0].split("/")[0]
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let path = "g0"
+        for k in 1..24u64 { path.push("/g$k") }
+        let deep = "a"
+        for _ in 1..128u64 { deep.push("/a") }
+        h.d.paste("{\"items\":[{\"id\":\"p\",\"group\":\"$path\"},{\"id\":\"q\",\"group\":\"$path\"},{\"id\":\"r\",\"group\":\"g0/other\"},{\"id\":\"s\",\"group\":\"$deep\"}]}")
+        assert h.d.picked.len() == 4 && h.answers() == [""]
+        let groups = [h.item(id).group.clone() for id in h.d.picked.items()]
+        assert groups[0] == groups[1] && groups[0].split("/").len() == 24 && groups[2].split("/").len() == 2
+        assert groups[2].split("/")[0] == groups[0].split("/")[0] && groups[3].split("/")[0] != groups[0].split("/")[0]
+    }
 }
 
 test "a copy of what is in no group is in none" {
-    let h = sit(PAIR, 1.0)?
-    h.click(50.0, 30.0, NONE)
-    h.d.act(.Duplicate)
-    assert h.one().id != "a" && h.one().group == ""
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.click(50.0, 30.0, NONE)
+        h.d.act(.Duplicate)
+        assert h.one().id != "a" && h.one().group == ""
+    }
 }
 
 test "grouping deeper than a group can go changes nothing, and the person is told" {
-    let deep = "a"
-    for _ in 1..128u64 { deep.push("/a") }
-    let h = sit("{\"id\":\"a\",\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"$deep\"},{\"id\":\"b\",\"x\":100,\"w\":50,\"h\":50}", 1.0)?
-    h.d.act(.SelectAll)
-    h.d.act(.Group)
-    assert h.item("a").group == deep && h.item("b").group == "" && h.sent() == 0 && h.told() == 1
+    provide { std.sys.Clock.Test } {
+        let deep = "a"
+        for _ in 1..128u64 { deep.push("/a") }
+        let h = sit("{\"id\":\"a\",\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"$deep\"},{\"id\":\"b\",\"x\":100,\"w\":50,\"h\":50}", 1.0)?
+        h.d.act(.SelectAll)
+        h.d.act(.Group)
+        assert h.item("a").group == deep && h.item("b").group == "" && h.sent() == 0 && h.told() == 1
+    }
 }
 
 fn long_strokes(n: u64) -> board.Board {
@@ -93,41 +105,45 @@ fn long_strokes(n: u64) -> board.Board {
     move b
 }
 
-fn sit_on(b: board.Board) -> Hands { Hands { d: Desk.new(b.clone(), 0, "me", 7), t: 10_000.0 } }
+fn sit_on(b: board.Board) -> Hands fails { board.Bad } { Hands { d: open_page(b, 0, "me", 7)? } }
 
 test "what is more than one request holds goes in several, and is undone and redone as one" {
-    let b = long_strokes(50)
-    let h = sit_on(b)
-    h.d.act(.SelectAll)
-    let all = h.d.copy_text()
-    h.d.act(.Delete)
-    assert h.d.shown.len() == 0 && h.answers() == [""]
-    h.undo()
-    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
-    let _ = h.key("y", CMD)
-    assert h.d.shown.len() == 0 && h.answers() == ["", ""] && h.d.sync.truth.len() == 0
-    h.undo()
-    h.d.paste(all)
-    assert h.d.shown.len() == 100 && h.answers() == ["", "", "", ""] && h.d.sync.truth == h.d.shown
-    h.undo()
-    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+    provide { std.sys.Clock.Test } {
+        let b = long_strokes(50)
+        let h = sit_on(b)?
+        h.d.act(.SelectAll)
+        let all = h.d.copy_text()
+        h.d.act(.Delete)
+        assert h.d.shown.len() == 0 && h.answers() == [""]
+        h.undo()
+        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+        let _ = h.key("y", CMD)
+        assert h.d.shown.len() == 0 && h.answers() == ["", ""] && h.d.sync.truth.len() == 0
+        h.undo()
+        h.d.paste(all)
+        assert h.d.shown.len() == 100 && h.answers() == ["", "", "", ""] && h.d.sync.truth == h.d.shown
+        h.undo()
+        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+    }
 }
 
 test "an undo that waits takes more requests when there is more to bring back" {
-    let b = long_strokes(50)
-    let h = sit_on(b)
-    h.d.act(.SelectAll)
-    h.d.act(.Delete)
-    assert h.answers() == [""]
-    let (back, gone): (Vec<board.Op>, Vec<board.Op>) = ([], [])
-    for i in 0..40u64 {
-        back.push(.Put { item: board.Item.new("i$i", .Rect), top: false })
-        gone.push(.Del { id: "i$i" })
+    provide { std.sys.Clock.Test } {
+        let b = long_strokes(50)
+        let h = sit_on(b)?
+        h.d.act(.SelectAll)
+        h.d.act(.Delete)
+        assert h.answers() == [""]
+        let (back, gone): (Vec<board.Op>, Vec<board.Op>) = ([], [])
+        for i in 0..40u64 {
+            back.push(.Put { item: board.Item.new("i$i", .Rect), top: false })
+            gone.push(.Del { id: "i$i" })
+        }
+        h.d.heard(board.Entry { n: 2, t: 2, by: "you", turn: "y", key: "y2", ops: move back })
+        h.undo()
+        h.d.heard(board.Entry { n: 3, t: 3, by: "you", turn: "y", key: "y3", ops: move gone })
+        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+        let _ = h.key("y", CMD)
+        assert h.d.shown.len() == 0
     }
-    h.d.heard(board.Entry { n: 2, t: 2, by: "you", turn: "y", key: "y2", ops: move back })
-    h.undo()
-    h.d.heard(board.Entry { n: 3, t: 3, by: "you", turn: "y", key: "y3", ops: move gone })
-    assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
-    let _ = h.key("y", CMD)
-    assert h.d.shown.len() == 0
 }

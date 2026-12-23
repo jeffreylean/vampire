@@ -1,6 +1,6 @@
 namespace desk
 
-fn crowd(n: u64, picked: u64) -> Desk {
+fn crowd(n: u64, picked: u64) -> Desk needs { std.sys.Clock } fails { board.Bad } {
     let b = board.Board.new(pixel.Measure.even())
     let solid = n - n / 4
     let ops: Vec<board.Op> = []
@@ -20,32 +20,34 @@ fn crowd(n: u64, picked: u64) -> Desk {
         ops.push(.Put { item: move i, top: false })
     }
     let _ = b.apply(ops)
-    let d = Desk.new(move b, 0, "me", 1)
-    let _ = d.feed(.Size { w: 1600.0, h: 1000.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }, 0.0)
+    let d = open_page(b, 0, "me", 1)?
+    let _ = d.feed(.Size { w: 1600.0, h: 1000.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 })
     d.pick([("item-$k") for k in 0..picked])
     move d
 }
 
 const CARD: pixel.Pt = pixel.Pt { x: 90.0, y: 80.0 }
 
-fn pressed(move d: Desk) -> Desk {
-    let _ = d.feed(.Move { id: 1, at: CARD, press: 0.0, mods: Mods {} }, 1.0)
-    let _ = d.feed(.Down { id: 1, by: .Mouse, button: 0, at: CARD, press: 0.5, mods: Mods {} }, 2.0)
+fn pressed(move d: Desk) -> Desk needs { std.sys.Clock } {
+    let _ = d.feed(.Move { id: 1, at: CARD, press: 0.0, mods: Mods {} })
+    let _ = d.feed(.Down { id: 1, by: .Mouse, button: 0, at: CARD, press: 0.5, mods: Mods {} })
     move d
 }
 
-fn Desk.wander(mut d: Desk, k: u64) -> u64 {
-    let _ = d.feed(.Move { id: 1, at: pixel.pt(400.0 + (k * 37 % 211).to_f32(), 300.0 + (k * 23 % 113).to_f32()), press: 0.5, mods: Mods {} }, 3.0)
+fn Desk.wander(mut d: Desk, k: u64) -> u64 needs { std.sys.Clock } {
+    let _ = d.feed(.Move { id: 1, at: pixel.pt(400.0 + (k * 37 % 211).to_f32(), 300.0 + (k * 23 % 113).to_f32()), press: 0.5, mods: Mods {} })
     d.take_changed().len()
 }
 
 test "each step the bench takes moves everything selected" {
-    let d = pressed(crowd(2000, 300))
-    for k in 1..50u64 { assert d.wander(k) >= 300 && d.over.len() == 300 }
+    provide { std.sys.Clock.Test } {
+        let d = pressed(crowd(2000, 300)?)
+        for k in 1..50u64 { assert d.wander(k) >= 300 && d.over.len() == 300 }
+    }
 }
 
-priv fn bench_move(mut b: std.perf.Bencher, picked: u64) -> u64 {
-    let d = pressed(crowd(2000, picked))
+priv fn bench_move(mut b: std.perf.Bencher, picked: u64) -> u64 needs { std.sys.Clock } fails { board.Bad } {
+    let d = pressed(crowd(2000, picked)?)
     let sum: u64 = 0
     let k: u64 = 0
     while b.step() {
@@ -55,18 +57,20 @@ priv fn bench_move(mut b: std.perf.Bencher, picked: u64) -> u64 {
     sum
 }
 
-pub fn bench_move_300_of_2000(mut b: std.perf.Bencher) -> u64 { bench_move(mut b, 300) }
+pub fn bench_move_300_of_2000(mut b: std.perf.Bencher) -> u64 { provide { std.sys.Clock.Fixed } { bench_move(mut b, 300) ?? 0 } }
 
-pub fn bench_move_1_of_2000(mut b: std.perf.Bencher) -> u64 { bench_move(mut b, 1) }
+pub fn bench_move_1_of_2000(mut b: std.perf.Bencher) -> u64 { provide { std.sys.Clock.Fixed } { bench_move(mut b, 1) ?? 0 } }
 
-pub fn bench_hover_2000(mut b: std.perf.Bencher) -> u64 {
-    let d = crowd(2000, 300)
+priv fn bench_hover(mut b: std.perf.Bencher) -> u64 needs { std.sys.Clock } fails { board.Bad } {
+    let d = crowd(2000, 300)?
     let sum: u64 = 0
     let k: u64 = 0
     while b.step() {
         k += 1
-        let _ = d.feed(.Move { id: 1, at: pixel.pt(100.0 + (k % 700).to_f32(), 400.0), press: 0.0, mods: Mods {} }, 1.0)
+        let _ = d.feed(.Move { id: 1, at: pixel.pt(100.0 + (k % 700).to_f32(), 400.0), press: 0.0, mods: Mods {} })
         sum += d.overlay().ports.len()
     }
     sum
 }
+
+pub fn bench_hover_2000(mut b: std.perf.Bencher) -> u64 { provide { std.sys.Clock.Fixed } { bench_hover(mut b) ?? 0 } }

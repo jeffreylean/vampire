@@ -1,7 +1,7 @@
 namespace desk
 
 fn Hands.open_again(h: Hands, on: board.Board, n: u64) -> Hands fails { board.Bad } {
-    let next = Hands { d: Desk.new(on.clone(), n, "me", 100 + h.d.sync.made), t: h.t }
+    let next = Hands { d: open_page(on, n, "me", 100 + h.d.sync.made)? }
     next.d.resume(h.d.unsent())?
     move next
 }
@@ -13,78 +13,90 @@ fn Hands.with(h: Hands, ops: Vec<board.Op>) -> board.Board {
 }
 
 test "undo and redo go on where they were when the page is opened again" {
-    let h = sit(PAIR, 1.0)?
-    h.drag(50.0, 30.0, 60.0, 30.0, NONE)
-    h.drag(350.0, 30.0, 360.0, 30.0, NONE)
-    h.undo()
-    for _ in 0..2u64 {
-        h = h.open_again(h.d.sync.truth, 0)?
-        assert h.box("a").x == 10.0 && h.box("b").x == 300.0
-        let _ = h.key("y", CMD)
-        assert h.box("b").x == 310.0 && !h.d.can(.Redo)
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.drag(350.0, 30.0, 360.0, 30.0, NONE)
         h.undo()
-        h.undo()
-        assert h.box("a").x == 0.0 && h.box("b").x == 300.0 && !h.d.can(.Undo)
-        let _ = h.key("y", CMD)
+        for _ in 0..2u64 {
+            h = h.open_again(h.d.sync.truth, 0)?
+            assert h.box("a").x == 10.0 && h.box("b").x == 300.0
+            let _ = h.key("y", CMD)
+            assert h.box("b").x == 310.0 && !h.d.can(.Redo)
+            h.undo()
+            h.undo()
+            assert h.box("a").x == 0.0 && h.box("b").x == 300.0 && !h.d.can(.Undo)
+            let _ = h.key("y", CMD)
+        }
+        let _ = h.answers()
+        assert h.box("a").x == 10.0 && h.d.shown == h.d.sync.truth
     }
-    let _ = h.answers()
-    assert h.box("a").x == 10.0 && h.d.shown == h.d.sync.truth
 }
 
 test "an undo that waits while the page is closed leaves what others do in the meantime" {
-    let h = sit(PAIR, 1.0)?
-    h.drag(50.0, 30.0, 60.0, 40.0, NONE)
-    let _ = h.serve()
-    h.undo()
-    h = h.open_again(h.with(other(2, r#"{"op":"set","id":"a","to":{"x":77}}"#)?.ops), 2)?
-    assert h.box("a").x == 77.0 && h.box("a").y == 0.0
-    assert h.answers() == [""] && h.d.sync.truth == h.d.shown
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 40.0, NONE)
+        let _ = h.serve()
+        h.undo()
+        h = h.open_again(h.with(other(2, r#"{"op":"set","id":"a","to":{"x":77}}"#)?.ops), 2)?
+        assert h.box("a").x == 77.0 && h.box("a").y == 0.0
+        assert h.answers() == [""] && h.d.sync.truth == h.d.shown
+    }
 }
 
 test "an undo still works when the server had the change before the page was closed, and never said" {
-    let h = sit(PAIR, 1.0)?
-    h.drag(50.0, 30.0, 60.0, 40.0, NONE)
-    let on = h.with(h.d.asks_for(h.t).ops)
-    let _ = on.apply(other(2, r#"{"op":"set","id":"a","to":{"x":77}}"#)?.ops)
-    h.undo()
-    for _ in 0..2u64 { h = h.open_again(on, 2)? }
-    let key = h.d.asks_for(h.t).key
-    h.d.taken(key, 1, 1)
-    assert h.box("a").x == 77.0 && h.box("a").y == 0.0
-    let _ = h.key("y", CMD)
-    assert h.box("a").x == 77.0 && h.box("a").y == 10.0
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 40.0, NONE)
+        let on = h.with(h.d.asks_for().ops)
+        let _ = on.apply(other(2, r#"{"op":"set","id":"a","to":{"x":77}}"#)?.ops)
+        h.undo()
+        for _ in 0..2u64 { h = h.open_again(on, 2)? }
+        let key = h.d.asks_for().key
+        h.d.taken(key, 1, 1)
+        assert h.box("a").x == 77.0 && h.box("a").y == 0.0
+        let _ = h.key("y", CMD)
+        assert h.box("a").x == 77.0 && h.box("a").y == 10.0
+    }
 }
 
 test "a change that took several requests is undone as one after the page is opened again" {
-    let h = sit(PAIR, 1.0)?
-    let ops: Vec<board.Op> = [.Title { to: "Half" } for _ in 0..board.OPS_MAX]
-    ops.push(.Set { to: board.Patch.of(board.Item { x: 10.0, ..h.item("a") }, [.X]) })
-    h.d.commit(move ops)
-    let _ = h.serve()
-    h = h.open_again(h.d.sync.truth, 1)?
-    assert h.d.shown.title == "Half" && h.box("a").x == 10.0
-    h.undo()
-    assert h.d.shown.title == "" && h.box("a").x == 0.0 && !h.d.can(.Undo)
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let ops: Vec<board.Op> = [.Title { to: "Half" } for _ in 0..board.OPS_MAX]
+        ops.push(.Set { to: board.Patch.of(board.Item { x: 10.0, ..h.item("a") }, [.X]) })
+        h.d.commit(move ops)
+        let _ = h.serve()
+        h = h.open_again(h.d.sync.truth, 1)?
+        assert h.d.shown.title == "Half" && h.box("a").x == 10.0
+        h.undo()
+        assert h.d.shown.title == "" && h.box("a").x == 0.0 && !h.d.can(.Undo)
+    }
 }
 
 test "a change that can't be read again costs none of the others, and the person is told" {
-    let h = sit(PAIR, 1.0)?
-    h.drag(50.0, 30.0, 60.0, 30.0, NONE)
-    h.drag(350.0, 30.0, 360.0, 30.0, NONE)
-    h.drag(350.0, 30.0, 360.0, 90.0, NONE)
-    let next = Hands { d: Desk.new(h.d.sync.truth.clone(), 0, "me", 8), t: h.t }
-    next.d.resume(h.d.unsent().replace("\"x\":10", "\"x\":\"far\""))?
-    assert next.box("a").x == 0.0 && next.box("b").x == 320.0 && next.box("b").y == 60.0 && next.told() == 1
-    next.undo()
-    next.undo()
-    assert next.box("b").x == 300.0 && !next.d.can(.Undo) && next.answers().all({ why => why.is_empty() })
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+        h.drag(350.0, 30.0, 360.0, 90.0, NONE)
+        let next = Hands { d: open_page(h.d.sync.truth, 0, "me", 8)? }
+        next.d.resume(h.d.unsent().replace("\"x\":10", "\"x\":\"far\""))?
+        assert next.box("a").x == 0.0 && next.box("b").x == 320.0 && next.box("b").y == 60.0 && next.told() == 1
+        next.undo()
+        next.undo()
+        assert next.box("b").x == 300.0 && !next.d.can(.Undo) && next.answers().all({ why => why.is_empty() })
+    }
 }
 
 test "a page with nothing to send has nothing to keep" {
-    let h = sit(PAIR, 1.0)?
-    assert h.d.unsent() == ""
-    h.drag(50.0, 30.0, 60.0, 30.0, NONE)
-    let _ = h.answers()
-    assert h.d.unsent() == ""
-    h.d.resume("")?
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        assert h.d.unsent() == ""
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        let _ = h.answers()
+        assert h.d.unsent() == ""
+        h.d.resume("")?
+    }
 }

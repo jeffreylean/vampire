@@ -27,7 +27,7 @@ callback along by hand.
 | Outside | Service | In the browser | In `vampire` | In tests |
 |---|---|---|---|---|
 | time | `std.sys.Clock` | a layer in `pkg/page` over `performance.now` and `Date.now` | `Clock.Live` | `Clock.Test`, moved by hand |
-| chance | `std.sys.Random` | a layer in `pkg/page` over `crypto.getRandomValues` | `Random.Live` | `Random.Fixed` |
+| chance | `std.sys.Random` | a layer in `pkg/page` over `crypto.getRandomValues` | `Random.Live` | `Random.Fixed`, or a layer of its own for each desk where there are two, since their ids must differ |
 | disk | `std.sys.Fs` | none | `Fs.Live` | a temporary folder, or `MemFs` |
 | the browser: requests, clipboard, links, storage | `page.Browser` | `Browser.Live`, over an `extern service` | none | `Browser.Memory`, which keeps what it was asked |
 

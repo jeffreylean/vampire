@@ -1,253 +1,287 @@
 namespace desk
 
 test "a shape is drawn where it is dragged, selected, and the tool put down" {
-    for k in ZOOMS {
-        for q in [("r", board.Kind.Rect), ("2", .Rect), ("o", .Ellipse), ("3", .Ellipse), ("d", .Diamond), ("4", .Diamond), ("f", .Frame)] {
-            let h = sit("", k)?
-            assert h.key(q.0, NONE)
-            h.press(10.0, 20.0, NONE)
-            h.go(210.0, 120.0, NONE)
-            assert h.sent() == 0 && h.d.shown.len() == 1 && h.d.sync.base.len() == 0
-            h.lift(NONE)
-            let i = h.one()
-            assert i.kind == q.1 && is_box(h.box(i.id), 10.0, 20.0, 200.0, 100.0) && i.by == "me"
-            assert h.sent() == 1 && h.d.tool is .Select && h.calm()
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for q in [("r", board.Kind.Rect), ("2", .Rect), ("o", .Ellipse), ("3", .Ellipse), ("d", .Diamond), ("4", .Diamond), ("f", .Frame)] {
+                let h = sit("", k)?
+                assert h.key(q.0, NONE)
+                h.press(10.0, 20.0, NONE)
+                h.go(210.0, 120.0, NONE)
+                assert h.sent() == 0 && h.d.shown.len() == 1 && h.d.sync.base.len() == 0
+                h.lift(NONE)
+                let i = h.one()
+                assert i.kind == q.1 && is_box(h.box(i.id), 10.0, 20.0, 200.0, 100.0) && i.by == "me"
+                assert h.sent() == 1 && h.d.tool is .Select && h.calm()
+            }
         }
     }
 }
 
 test "cards and notes go straight to typing" {
-    for k in ZOOMS {
-        for q in [("c", board.Kind.Card), ("5", .Card), ("n", .Note), ("9", .Note)] {
-            let h = sit("", k)?
-            let _ = h.key(q.0, NONE)
-            h.drag(200.0, 200.0, 0.0, 0.0, NONE)
-            let id = h.one().id.clone()
-            assert h.one().kind == q.1 && is_box(h.box(id), 0.0, 0.0, 200.0, 200.0) && h.sent() == 1
-            assert h.d.editing() is .Some(e) && e.id == id
-            h.words("Hello")
-            assert h.key("Escape", NONE) && h.item(id).text == "Hello" && h.sent() == 2 && h.calm() && h.picked() == id
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for q in [("c", board.Kind.Card), ("5", .Card), ("n", .Note), ("9", .Note)] {
+                let h = sit("", k)?
+                let _ = h.key(q.0, NONE)
+                h.drag(200.0, 200.0, 0.0, 0.0, NONE)
+                let id = h.one().id.clone()
+                assert h.one().kind == q.1 && is_box(h.box(id), 0.0, 0.0, 200.0, 200.0) && h.sent() == 1
+                assert h.d.editing() is .Some(e) && e.id == id
+                h.words("Hello")
+                assert h.key("Escape", NONE) && h.item(id).text == "Hello" && h.sent() == 2 && h.calm() && h.picked() == id
+            }
         }
     }
 }
 
 test "a click puts down a sensible size around the pointer" {
-    for k in ZOOMS {
-        for q in [("r", 120.0f32, 56.0f32), ("o", 120.0, 72.0), ("d", 130.0, 84.0), ("n", 140.0, 72.0), ("f", 480.0, 320.0)] {
-            let h = sit("", k)?
-            let _ = h.key(q.0, NONE)
-            h.click(400.0, 400.0, NONE)
-            assert is_box(h.box(h.one().id), 400.0 - q.1 * 0.5, 400.0 - q.2 * 0.5, q.1, q.2)
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for q in [("r", 120.0f32, 56.0f32), ("o", 120.0, 72.0), ("d", 130.0, 84.0), ("n", 140.0, 72.0), ("f", 480.0, 320.0)] {
+                let h = sit("", k)?
+                let _ = h.key(q.0, NONE)
+                h.click(400.0, 400.0, NONE)
+                assert is_box(h.box(h.one().id), 400.0 - q.1 * 0.5, 400.0 - q.2 * 0.5, q.1, q.2)
+            }
         }
     }
 }
 
 test "shift draws a square and option from the middle" {
-    for k in ZOOMS {
-        let h = sit("", k)?
-        let _ = h.key("r", NONE)
-        h.drag(100.0, 100.0, 60.0, 0.0, SHIFT)
-        assert is_box(h.box(h.one().id), 0.0, 0.0, 100.0, 100.0)
-        let _ = h.key("2", NONE)
-        h.drag(500.0, 500.0, 540.0, 520.0, ALT)
-        assert is_box(h.box(h.one().id), 460.0, 480.0, 80.0, 40.0)
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit("", k)?
+            let _ = h.key("r", NONE)
+            h.drag(100.0, 100.0, 60.0, 0.0, SHIFT)
+            assert is_box(h.box(h.one().id), 0.0, 0.0, 100.0, 100.0)
+            let _ = h.key("2", NONE)
+            h.drag(500.0, 500.0, 540.0, 520.0, ALT)
+            assert is_box(h.box(h.one().id), 460.0, 480.0, 80.0, 40.0)
+        }
     }
 }
 
 test "a locked tool stays in hand" {
-    let h = sit("", 1.0)?
-    let _ = h.key("q", NONE)
-    let _ = h.key("r", NONE)
-    for i in 0..3u64 { h.drag(i.to_f32() * 100.0, 0.0, i.to_f32() * 100.0 + 50.0, 50.0, NONE) }
-    assert h.d.tool is .Rect && h.d.sync.base.len() == 3 && h.sent() == 3
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        let _ = h.key("q", NONE)
+        let _ = h.key("r", NONE)
+        for i in 0..3u64 { h.drag(i.to_f32() * 100.0, 0.0, i.to_f32() * 100.0 + 50.0, 50.0, NONE) }
+        assert h.d.tool is .Rect && h.d.sync.base.len() == 3 && h.sent() == 3
+    }
 }
 
 test "escape drops what is being drawn, and leaves nothing" {
-    for k in ZOOMS {
-        for key in ["r", "a", "p", "f", "t", "n"] {
-            let h = sit(PAIR, k)?
-            let before = h.d.shown.clone()
-            let _ = h.key(key, NONE)
-            h.press(500.0, 500.0, NONE)
-            h.go(620.0, 580.0, NONE)
-            assert h.key("Escape", NONE)
-            h.go(700.0, 700.0, NONE)
-            h.lift(NONE)
-            assert h.d.shown == before && h.sent() == 0 && h.calm()
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for key in ["r", "a", "p", "f", "t", "n"] {
+                let h = sit(PAIR, k)?
+                let before = h.d.shown.clone()
+                let _ = h.key(key, NONE)
+                h.press(500.0, 500.0, NONE)
+                h.go(620.0, 580.0, NONE)
+                assert h.key("Escape", NONE)
+                h.go(700.0, 700.0, NONE)
+                h.lift(NONE)
+                assert h.d.shown == before && h.sent() == 0 && h.calm()
+            }
         }
     }
 }
 
 test "the style chosen for one thing is used for the next" {
-    let h = sit("", 1.0)?
-    let _ = h.key("r", NONE)
-    h.drag(0.0, 0.0, 100.0, 100.0, NONE)
-    let red = board.Item.new("", .Rect)
-    red.hue = .Red
-    red.width = 4.0
-    h.d.restyle(board.Patch.of(red.clone(), [.Hue, .Width]), true)
-    assert h.one().hue is .Red && h.sent() == 2
-    let _ = h.key("6", NONE)
-    assert h.d.look().item.hue is .Red
-    h.drag(300.0, 300.0, 400.0, 400.0, NONE)
-    assert h.one().kind is .Arrow && h.one().hue is .Red && h.one().width == 4.0
-    h.keys("Escape", 2, NONE)
-    let _ = h.key("m", NONE)
-    assert h.d.look().item.hue is .Yellow && h.d.look().item.width == 18.0
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        let _ = h.key("r", NONE)
+        h.drag(0.0, 0.0, 100.0, 100.0, NONE)
+        let red = board.Item.new("", .Rect)
+        red.hue = .Red
+        red.width = 4.0
+        h.d.restyle(board.Patch.of(red.clone(), [.Hue, .Width]), true)
+        assert h.one().hue is .Red && h.sent() == 2
+        let _ = h.key("6", NONE)
+        assert h.d.look().item.hue is .Red
+        h.drag(300.0, 300.0, 400.0, 400.0, NONE)
+        assert h.one().kind is .Arrow && h.one().hue is .Red && h.one().width == 4.0
+        h.keys("Escape", 2, NONE)
+        let _ = h.key("m", NONE)
+        assert h.d.look().item.hue is .Yellow && h.d.look().item.width == 18.0
+    }
 }
 
 test "pen and highlighter draw strokes and stay in hand" {
-    for k in ZOOMS {
-        for q in [("p", board.Nib.Pen), ("7", .Pen), ("m", .Marker)] {
-            let h = sit("", k)?
-            let _ = h.key(q.0, NONE)
-            h.press(10.0, 10.0, NONE)
-            h.go(50.0, 30.0, NONE)
-            h.go(90.0, 10.0, NONE)
-            h.lift(NONE)
-            let i = h.d.sync.base.slots[0].item
-            assert i.kind is .Ink && i.ink.nib == q.1 && i.ink.pts.len() == 27 && i.x == 10.0
-            let p = i.stroke()
-            assert near_pt(p[4], 50.0, 30.0) && near_pt(p[8], 90.0, 10.0)
-            assert h.sent() == 1 && h.calm() && !(h.d.tool is .Select) && h.d.picked.len() == 0
-            h.click(300.0, 300.0, NONE)
-            assert h.d.sync.base.len() == 2
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for q in [("p", board.Nib.Pen), ("7", .Pen), ("m", .Marker)] {
+                let h = sit("", k)?
+                let _ = h.key(q.0, NONE)
+                h.press(10.0, 10.0, NONE)
+                h.go(50.0, 30.0, NONE)
+                h.go(90.0, 10.0, NONE)
+                h.lift(NONE)
+                let i = h.d.sync.base.slots[0].item
+                assert i.kind is .Ink && i.ink.nib == q.1 && i.ink.pts.len() == 27 && i.x == 10.0
+                let p = i.stroke()
+                assert near_pt(p[4], 50.0, 30.0) && near_pt(p[8], 90.0, 10.0)
+                assert h.sent() == 1 && h.calm() && !(h.d.tool is .Select) && h.d.picked.len() == 0
+                h.click(300.0, 300.0, NONE)
+                assert h.d.sync.base.len() == 2
+            }
         }
     }
 }
 
 test "the eraser fades what it goes over and takes it away on release" {
-    for k in ZOOMS {
-        let h = sit(joined("{\"id\":\"c\",\"x\":300,\"y\":200,\"w\":50,\"h\":50,\"fill\":\"solid\",\"lock\":true},{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"c\"}"), k)?
-        let _ = h.key("e", NONE)
-        h.press(-50.0, 30.0, NONE)
-        h.go(50.0, 30.0, NONE)
-        assert h.d.overlay().fading == ["a"] && h.d.shown.len() == 4
-        h.lift(NONE)
-        assert h.d.sync.base.find("a") is .None && h.sent() == 1 && h.calm()
-        assert h.item("w").line.from.last is .Some(_)
-        h.drag(290.0, 225.0, 360.0, 225.0, NONE)
-        assert h.d.sync.base.find("c") is .Some(_)
-        h.press(290.0, 30.0, NONE)
-        h.go(350.0, 30.0, NONE)
-        let _ = h.key("Escape", NONE)
-        h.lift(NONE)
-        assert h.d.sync.base.find("b") is .Some(_) && h.d.overlay().fading.len() == 0
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined("{\"id\":\"c\",\"x\":300,\"y\":200,\"w\":50,\"h\":50,\"fill\":\"solid\",\"lock\":true},{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"c\"}"), k)?
+            let _ = h.key("e", NONE)
+            h.press(-50.0, 30.0, NONE)
+            h.go(50.0, 30.0, NONE)
+            assert h.d.overlay().fading == ["a"] && h.d.shown.len() == 4
+            h.lift(NONE)
+            assert h.d.sync.base.find("a") is .None && h.sent() == 1 && h.calm()
+            assert h.item("w").line.from.last is .Some(_)
+            h.drag(290.0, 225.0, 360.0, 225.0, NONE)
+            assert h.d.sync.base.find("c") is .Some(_)
+            h.press(290.0, 30.0, NONE)
+            h.go(350.0, 30.0, NONE)
+            let _ = h.key("Escape", NONE)
+            h.lift(NONE)
+            assert h.d.sync.base.find("b") is .Some(_) && h.d.overlay().fading.len() == 0
+        }
     }
 }
 
 test "the lasso takes what it goes around" {
-    for k in ZOOMS {
-        let h = sit(PAIR, k)?
-        let _ = h.key("l", NONE)
-        h.press(-20.0, -20.0, NONE)
-        for p in [(120.0f32, -20.0f32), (120.0, 90.0), (-20.0, 90.0)] { h.go(p.0, p.1, NONE) }
-        assert h.d.overlay().lasso.len() > 8
-        h.lift(NONE)
-        assert h.picked() == "a" && h.sent() == 0 && h.calm()
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            let _ = h.key("l", NONE)
+            h.press(-20.0, -20.0, NONE)
+            for p in [(120.0f32, -20.0f32), (120.0, 90.0), (-20.0, 90.0)] { h.go(p.0, p.1, NONE) }
+            assert h.d.overlay().lasso.len() > 8
+            h.lift(NONE)
+            assert h.picked() == "a" && h.sent() == 0 && h.calm()
+        }
     }
 }
 
 test "the laser leaves a trail that fades, and no entry" {
-    let h = sit(PAIR, 1.0)?
-    let _ = h.key("k", NONE)
-    h.drag(0.0, 0.0, 100.0, 100.0, NONE)
-    assert h.d.overlay().laser.len() == 5 && h.d.is_busy() && h.sent() == 0
-    h.t += 500.0
-    let _ = h.tell(.Tick)
-    assert h.d.overlay().laser[0].1 < 0.5
-    h.t += 1000.0
-    let _ = h.tell(.Tick)
-    assert h.d.overlay().laser.len() == 0 && !h.d.is_busy()
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let _ = h.key("k", NONE)
+        h.drag(0.0, 0.0, 100.0, 100.0, NONE)
+        assert h.d.overlay().laser.len() == 5 && h.d.is_busy() && h.sent() == 0
+        wait(500)
+        let _ = h.tell(.Tick)
+        assert h.d.overlay().laser[0].1 < 0.5
+        wait(1000)
+        let _ = h.tell(.Tick)
+        assert h.d.overlay().laser.len() == 0 && !h.d.is_busy()
+    }
 }
 
 test "the hand pans, and so do space, the middle button and the right one" {
-    for k in ZOOMS {
-        for way in 0..4u64 {
-            let h = sit(PAIR, k)?
-            let button: u32 = [0u32, 0, 1, 2][way]
-            if way == 0 { let _ = h.key("h", NONE) }
-            if way == 1 { let _ = h.key(" ", NONE) }
-            let at = h.d.on_page(pixel.pt(50.0, 30.0))
-            let _ = h.tell(.Down { id: 1, by: .Mouse, button, at, press: 0.5, mods: NONE })
-            h.go(80.0, 50.0, NONE)
-            assert h.d.cursor() is .Grabbing
-            h.lift(NONE)
-            assert near_pt(h.d.on_page(pixel.pt(50.0, 30.0)), h.d.hand.at.x, h.d.hand.at.y) && h.sent() == 0 && h.d.take_asks().len() == 0
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for way in 0..4u64 {
+                let h = sit(PAIR, k)?
+                let button: u32 = [0u32, 0, 1, 2][way]
+                if way == 0 { let _ = h.key("h", NONE) }
+                if way == 1 { let _ = h.key(" ", NONE) }
+                let at = h.d.on_page(pixel.pt(50.0, 30.0))
+                let _ = h.tell(.Down { id: 1, by: .Mouse, button, at, press: 0.5, mods: NONE })
+                h.go(80.0, 50.0, NONE)
+                assert h.d.cursor() is .Grabbing
+                h.lift(NONE)
+                assert near_pt(h.d.on_page(pixel.pt(50.0, 30.0)), h.d.hand.at.x, h.d.hand.at.y) && h.sent() == 0 && h.d.take_asks().len() == 0
+            }
         }
     }
 }
 
 test "every tool has its keys, and no key asks for two things" {
-    for q in [("v", Tool.Select), ("1", .Select), ("h", .Hand), ("r", .Rect), ("c", .Card), ("a", .Arrow), ("t", .Text), ("8", .Text), ("0", .Eraser), ("e", .Eraser), ("m", .Highlighter), ("l", .Lasso), ("k", .Laser), ("f", .Frame)] {
-        let h = sit("", 1.0)?
-        let _ = h.key(q.0, NONE)
-        assert h.d.tool == q.1 && h.d.is_on(.Use { tool: q.1 })
-    }
-    let all: Set<str> = Set.new()
-    for i in 0..ACTS.len() {
-        assert ACTS[i].act.row() == i
-        for k in ACTS[i].keys.split(" ") { assert k.is_empty() || all.insert(k.clone()) }
+    provide { std.sys.Clock.Test } {
+        for q in [("v", Tool.Select), ("1", .Select), ("h", .Hand), ("r", .Rect), ("c", .Card), ("a", .Arrow), ("t", .Text), ("8", .Text), ("0", .Eraser), ("e", .Eraser), ("m", .Highlighter), ("l", .Lasso), ("k", .Laser), ("f", .Frame)] {
+            let h = sit("", 1.0)?
+            let _ = h.key(q.0, NONE)
+            assert h.d.tool == q.1 && h.d.is_on(.Use { tool: q.1 })
+        }
+        let all: Set<str> = Set.new()
+        for i in 0..ACTS.len() {
+            assert ACTS[i].act.row() == i
+            for k in ACTS[i].keys.split(" ") { assert k.is_empty() || all.insert(k.clone()) }
+        }
     }
 }
 
 test "option and other layouts still find their act" {
-    let h = sit("", 1.0)?
-    assert h.d.snap == false
-    assert h.tell(.Key { key: "ß", code: "KeyS", mods: ALT }) && h.d.snap
-    assert h.tell(.Key { key: "&", code: "Digit1", mods: NONE }) && h.d.tool is .Select
-    assert h.tell(.Key { key: "é", code: "Digit2", mods: NONE }) && h.d.tool is .Rect
-    assert h.tell(.Key { key: "Í", code: "KeyS", mods: Mods { shift: true, alt: true, cmd: false } }) && h.d.grid_snap
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        assert h.d.snap == false
+        assert h.tell(.Key { key: "ß", code: "KeyS", mods: ALT }) && h.d.snap
+        assert h.tell(.Key { key: "&", code: "Digit1", mods: NONE }) && h.d.tool is .Select
+        assert h.tell(.Key { key: "é", code: "Digit2", mods: NONE }) && h.d.tool is .Rect
+        assert h.tell(.Key { key: "Í", code: "KeyS", mods: Mods { shift: true, alt: true, cmd: false } }) && h.d.grid_snap
+    }
 }
 
 test "a drag too fast for a move in between ends where the pointer is lifted" {
-    let h = sit(PAIR, 1.0)?
-    h.t += 1000.0
-    h.press(50.0, 30.0, NONE)
-    let _ = h.tell(.Up { id: 1, at: h.d.on_page(pixel.pt(90.0, 80.0)), mods: NONE })
-    assert h.box("a").x == 40.0 && h.box("a").y == 50.0 && h.sent() == 1
-    let _ = h.key("p", NONE)
-    h.t += 1000.0
-    h.press(500.0, 500.0, NONE)
-    h.go(550.0, 500.0, NONE)
-    let _ = h.tell(.Up { id: 1, at: h.d.on_page(pixel.pt(600.0, 540.0)), mods: NONE })
-    let i = h.d.shown.slots[h.d.shown.order[2]].item
-    let n = i.ink.pts.len()
-    assert i.x == 500.0 && i.ink.pts[n - 3] == 100.0 && i.ink.pts[n - 2] == 40.0
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        wait(1000)
+        h.press(50.0, 30.0, NONE)
+        let _ = h.tell(.Up { id: 1, at: h.d.on_page(pixel.pt(90.0, 80.0)), mods: NONE })
+        assert h.box("a").x == 40.0 && h.box("a").y == 50.0 && h.sent() == 1
+        let _ = h.key("p", NONE)
+        wait(1000)
+        h.press(500.0, 500.0, NONE)
+        h.go(550.0, 500.0, NONE)
+        let _ = h.tell(.Up { id: 1, at: h.d.on_page(pixel.pt(600.0, 540.0)), mods: NONE })
+        let i = h.d.shown.slots[h.d.shown.order[2]].item
+        let n = i.ink.pts.len()
+        assert i.x == 500.0 && i.ink.pts[n - 3] == 100.0 && i.ink.pts[n - 2] == 40.0
+    }
 }
 
 test "a stroke that is longer than one item holds goes on in the next, and is one step to undo" {
-    let h = sit("", 1.0)?
-    let _ = h.key("p", NONE)
-    h.press(0.0, 0.0, NONE)
-    let long = h.d.styled(.Ink)
-    for i in 0..board.INK_MAX - 2 { for v in [(i % 500).to_f32() * 2.0, (i / 500).to_f32() * 20.0, 0.5] { long.ink.pts.push(v) } }
-    h.d.doing = .Stroke { items: [move long] }
-    h.go(400.0, 900.0, NONE)
-    h.lift(NONE)
-    assert h.d.shown.len() == 2 && h.sent() == 1 && h.answers() == [""]
-    let (one, two) = (h.d.shown.slots[h.d.shown.order[0]].item.clone(), h.d.shown.slots[h.d.shown.order[1]].item.clone())
-    let (n, m) = (one.ink.pts.len(), two.ink.pts.len())
-    assert n == board.INK_MAX * 3 && near(one.ink.pts[n - 3], two.x) && near(one.ink.pts[n - 2], two.y)
-    assert near(two.x + two.ink.pts[m - 3], 400.0) && near(two.y + two.ink.pts[m - 2], 900.0)
-    h.undo()
-    assert h.d.shown.len() == 0
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        let _ = h.key("p", NONE)
+        h.press(0.0, 0.0, NONE)
+        let long = h.d.styled(.Ink)
+        for i in 0..board.INK_MAX - 2 { for v in [(i % 500).to_f32() * 2.0, (i / 500).to_f32() * 20.0, 0.5] { long.ink.pts.push(v) } }
+        h.d.doing = .Stroke { items: [move long] }
+        h.go(400.0, 900.0, NONE)
+        h.lift(NONE)
+        assert h.d.shown.len() == 2 && h.sent() == 1 && h.answers() == [""]
+        let (one, two) = (h.d.shown.slots[h.d.shown.order[0]].item.clone(), h.d.shown.slots[h.d.shown.order[1]].item.clone())
+        let (n, m) = (one.ink.pts.len(), two.ink.pts.len())
+        assert n == board.INK_MAX * 3 && near(one.ink.pts[n - 3], two.x) && near(one.ink.pts[n - 2], two.y)
+        assert near(two.x + two.ink.pts[m - 3], 400.0) && near(two.y + two.ink.pts[m - 2], 900.0)
+        h.undo()
+        assert h.d.shown.len() == 0
+    }
 }
 
 fn Hands.lowest(h: Hands) -> str { h.d.shown.slots[h.d.shown.order[0]].item.id.clone() }
 
 test "what is made while something is on the highest layer goes over it" {
-    let h = sit("{\"id\":\"top\",\"w\":100,\"h\":60,\"fill\":\"solid\",\"text\":\"Top\",\"z\":1000000}", 1.0)?
-    let _ = h.key("2", NONE)
-    h.drag(20.0, 20.0, 80.0, 50.0, NONE)
-    assert h.d.shown.len() == 2 && h.lowest() == "top"
-    let _ = h.key("p", NONE)
-    h.drag(10.0, 10.0, 90.0, 20.0, NONE)
-    assert h.d.shown.len() == 3 && h.lowest() == "top"
-    h.d.paste("Words")
-    let _ = h.key("Escape", NONE)
-    assert h.d.shown.len() == 4 && h.lowest() == "top"
-    h.drag(50.0, 5.0, 60.0, 5.0, ALT)
-    let _ = h.key("d", CMD)
-    assert h.d.shown.len() == 6 && h.answers().all({ why => why.is_empty() }) && h.d.shown == h.d.sync.truth
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"top\",\"w\":100,\"h\":60,\"fill\":\"solid\",\"text\":\"Top\",\"z\":1000000}", 1.0)?
+        let _ = h.key("2", NONE)
+        h.drag(20.0, 20.0, 80.0, 50.0, NONE)
+        assert h.d.shown.len() == 2 && h.lowest() == "top"
+        let _ = h.key("p", NONE)
+        h.drag(10.0, 10.0, 90.0, 20.0, NONE)
+        assert h.d.shown.len() == 3 && h.lowest() == "top"
+        h.d.paste("Words")
+        let _ = h.key("Escape", NONE)
+        assert h.d.shown.len() == 4 && h.lowest() == "top"
+        h.drag(50.0, 5.0, 60.0, 5.0, ALT)
+        let _ = h.key("d", CMD)
+        assert h.d.shown.len() == 6 && h.answers().all({ why => why.is_empty() }) && h.d.shown == h.d.sync.truth
+    }
 }

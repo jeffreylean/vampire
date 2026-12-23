@@ -1,162 +1,180 @@
 namespace desk
 
-fn Hands.finger(mut h: Hands, id: u32, x: f32, y: f32) { let _ = h.tell(.Down { id, by: .Touch, button: 0, at: pixel.pt(x, y), press: 0.5, mods: NONE }) }
+fn Hands.finger(mut h: Hands, id: u32, x: f32, y: f32) needs { Watch } { let _ = h.tell(.Down { id, by: .Touch, button: 0, at: pixel.pt(x, y), press: 0.5, mods: NONE }) }
 
-fn Hands.slide(mut h: Hands, id: u32, x: f32, y: f32) { let _ = h.tell(.Move { id, at: pixel.pt(x, y), press: 0.5, mods: NONE }) }
+fn Hands.slide(mut h: Hands, id: u32, x: f32, y: f32) needs { Watch } { let _ = h.tell(.Move { id, at: pixel.pt(x, y), press: 0.5, mods: NONE }) }
 
-fn Hands.off(mut h: Hands, id: u32, x: f32, y: f32) { let _ = h.tell(.Up { id, at: pixel.pt(x, y), mods: NONE }) }
+fn Hands.off(mut h: Hands, id: u32, x: f32, y: f32) needs { Watch } { let _ = h.tell(.Up { id, at: pixel.pt(x, y), mods: NONE }) }
 
 test "the wheel pans, and with command zooms about the pointer between 5 and 800 percent" {
-    for k in ZOOMS {
-        let h = sit(PAIR, k)?
-        let at = pixel.pt(300.0, 200.0)
-        let was = h.d.plane(at)
-        let _ = h.tell(.Wheel { at, dx: 10.0, dy: 20.0, mods: NONE })
-        assert near_pt(h.d.plane(at), was.x + 10.0 / k, was.y + 20.0 / k)
-        let _ = h.tell(.Wheel { at, dx: 0.0, dy: 20.0, mods: SHIFT })
-        assert near_pt(h.d.plane(at), was.x + 30.0 / k, was.y + 20.0 / k)
-        let p = h.d.plane(at)
-        for _ in 0..40u64 { let _ = h.tell(.Wheel { at, dx: 0.0, dy: -30.0, mods: CMD }) }
-        assert h.d.view.k == 8.0 && near_pt(h.d.plane(at), p.x, p.y)
-        for _ in 0..40u64 { let _ = h.tell(.Wheel { at, dx: 0.0, dy: 30.0, mods: CMD }) }
-        assert h.d.view.k == 0.05 && board.far(board.from_to(h.d.plane(at), p)) < 1.0
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            let at = pixel.pt(300.0, 200.0)
+            let was = h.d.plane(at)
+            let _ = h.tell(.Wheel { at, dx: 10.0, dy: 20.0, mods: NONE })
+            assert near_pt(h.d.plane(at), was.x + 10.0 / k, was.y + 20.0 / k)
+            let _ = h.tell(.Wheel { at, dx: 0.0, dy: 20.0, mods: SHIFT })
+            assert near_pt(h.d.plane(at), was.x + 30.0 / k, was.y + 20.0 / k)
+            let p = h.d.plane(at)
+            for _ in 0..40u64 { let _ = h.tell(.Wheel { at, dx: 0.0, dy: -30.0, mods: CMD }) }
+            assert h.d.view.k == 8.0 && near_pt(h.d.plane(at), p.x, p.y)
+            for _ in 0..40u64 { let _ = h.tell(.Wheel { at, dx: 0.0, dy: 30.0, mods: CMD }) }
+            assert h.d.view.k == 0.05 && board.far(board.from_to(h.d.plane(at), p)) < 1.0
+        }
     }
 }
 
 test "scrolling in the middle of a drag takes what is dragged along" {
-    let h = sit(PAIR, 1.0)?
-    h.press(50.0, 30.0, NONE)
-    h.go(60.0, 30.0, NONE)
-    let _ = h.tell(.Wheel { at: h.d.hand.at, dx: 100.0, dy: 0.0, mods: NONE })
-    assert h.d.shown.box_of("a") is .Some(b) && b.x == 110.0
-    h.lift(NONE)
-    assert h.box("a").x == 110.0
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.press(50.0, 30.0, NONE)
+        h.go(60.0, 30.0, NONE)
+        let _ = h.tell(.Wheel { at: h.d.hand.at, dx: 100.0, dy: 0.0, mods: NONE })
+        assert h.d.shown.box_of("a") is .Some(b) && b.x == 110.0
+        h.lift(NONE)
+        assert h.box("a").x == 110.0
+    }
 }
 
 test "two fingers pinch, and take back what the first had begun" {
-    for tool in ["v", "r", "p", "a", "e"] {
-        let h = sit(PAIR, 1.0)?
-        let _ = h.key(tool, NONE)
-        let before = h.d.shown.clone()
-        h.finger(1, 250.0, 230.0)
-        h.slide(1, 280.0, 250.0)
-        h.slide(1, 300.0, 300.0)
-        h.finger(2, 500.0, 300.0)
-        assert h.d.shown == before && h.picked() == ""
-        let a = h.d.plane(pixel.pt(300.0, 300.0))
-        h.slide(1, 200.0, 300.0)
-        h.slide(2, 600.0, 300.0)
-        assert near(h.d.view.k, 2.0) && near_pt(h.d.plane(pixel.pt(200.0, 300.0)), a.x, a.y)
-        h.off(1, 200.0, 300.0)
-        h.slide(2, 700.0, 500.0)
-        h.off(2, 700.0, 500.0)
-        assert h.d.shown == before && h.sent() == 0 && h.calm()
+    provide { std.sys.Clock.Test } {
+        for tool in ["v", "r", "p", "a", "e"] {
+            let h = sit(PAIR, 1.0)?
+            let _ = h.key(tool, NONE)
+            let before = h.d.shown.clone()
+            h.finger(1, 250.0, 230.0)
+            h.slide(1, 280.0, 250.0)
+            h.slide(1, 300.0, 300.0)
+            h.finger(2, 500.0, 300.0)
+            assert h.d.shown == before && h.picked() == ""
+            let a = h.d.plane(pixel.pt(300.0, 300.0))
+            h.slide(1, 200.0, 300.0)
+            h.slide(2, 600.0, 300.0)
+            assert near(h.d.view.k, 2.0) && near_pt(h.d.plane(pixel.pt(200.0, 300.0)), a.x, a.y)
+            h.off(1, 200.0, 300.0)
+            h.slide(2, 700.0, 500.0)
+            h.off(2, 700.0, 500.0)
+            assert h.d.shown == before && h.sent() == 0 && h.calm()
+        }
     }
 }
 
 test "one finger picks, moves, and pans where there is nothing" {
-    let h = sit(PAIR, 1.0)?
-    h.finger(1, 250.0, 230.0)
-    h.off(1, 250.0, 230.0)
-    assert h.picked() == "a"
-    h.t += 1000.0
-    h.finger(1, 250.0, 230.0)
-    h.slide(1, 260.0, 270.0)
-    h.off(1, 260.0, 270.0)
-    assert is_box(h.box("a"), 10.0, 40.0, 100.0, 60.0)
-    h.t += 1000.0
-    h.finger(1, 800.0, 800.0)
-    h.slide(1, 850.0, 780.0)
-    h.off(1, 850.0, 780.0)
-    assert near_pt(h.d.view.cam, -250.0, -180.0) && h.picked() == "a"
-    h.t += 1000.0
-    h.finger(1, 800.0, 800.0)
-    h.off(1, 800.0, 800.0)
-    assert h.picked() == "" && h.sent() == 1
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.finger(1, 250.0, 230.0)
+        h.off(1, 250.0, 230.0)
+        assert h.picked() == "a"
+        wait(1000)
+        h.finger(1, 250.0, 230.0)
+        h.slide(1, 260.0, 270.0)
+        h.off(1, 260.0, 270.0)
+        assert is_box(h.box("a"), 10.0, 40.0, 100.0, 60.0)
+        wait(1000)
+        h.finger(1, 800.0, 800.0)
+        h.slide(1, 850.0, 780.0)
+        h.off(1, 850.0, 780.0)
+        assert near_pt(h.d.view.cam, -250.0, -180.0) && h.picked() == "a"
+        wait(1000)
+        h.finger(1, 800.0, 800.0)
+        h.off(1, 800.0, 800.0)
+        assert h.picked() == "" && h.sent() == 1
+    }
 }
 
 test "a finger held still opens the menu, and taps with two and three undo and redo" {
-    let h = sit(PAIR, 1.0)?
-    h.finger(1, 250.0, 230.0)
-    assert h.d.is_busy()
-    h.t += 600.0
-    let _ = h.tell(.Tick)
-    assert h.d.take_asks() == [Ask.Menu { at: pixel.pt(250.0, 230.0) }] && h.picked() == "a"
-    h.slide(1, 300.0, 300.0)
-    h.off(1, 300.0, 300.0)
-    assert h.sent() == 0 && h.box("a").x == 0.0
-    let _ = h.key("Delete", NONE)
-    for ids in [[1u32, 2, 2], [1, 2, 3]] {
-        h.t += 1000.0
-        for i in 0..3u64 { if i < 2 || ids[2] == 3 { h.finger(ids[i], 100.0 * i.to_f32(), 0.0) } }
-        for i in 0..3u64 { if i < 2 || ids[2] == 3 { h.off(ids[i], 100.0 * i.to_f32(), 0.0) } }
-        assert h.d.sync.base.find("a") is .Some(_) == (ids[2] == 2)
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.finger(1, 250.0, 230.0)
+        assert h.d.is_busy()
+        wait(600)
+        let _ = h.tell(.Tick)
+        assert h.d.take_asks() == [Ask.Menu { at: pixel.pt(250.0, 230.0) }] && h.picked() == "a"
+        h.slide(1, 300.0, 300.0)
+        h.off(1, 300.0, 300.0)
+        assert h.sent() == 0 && h.box("a").x == 0.0
+        let _ = h.key("Delete", NONE)
+        for ids in [[1u32, 2, 2], [1, 2, 3]] {
+            wait(1000)
+            for i in 0..3u64 { if i < 2 || ids[2] == 3 { h.finger(ids[i], 100.0 * i.to_f32(), 0.0) } }
+            for i in 0..3u64 { if i < 2 || ids[2] == 3 { h.off(ids[i], 100.0 * i.to_f32(), 0.0) } }
+            assert h.d.sync.base.find("a") is .Some(_) == (ids[2] == 2)
+        }
     }
 }
 
 test "a stylus draws while a finger pans, and a hand resting on the glass does nothing" {
-    let h = sit("", 1.0)?
-    let _ = h.key("p", NONE)
-    let _ = h.tell(.Down { id: 9, by: .Stylus, button: 0, at: pixel.pt(300.0, 300.0), press: 0.2, mods: NONE })
-    h.finger(1, 600.0, 600.0)
-    let _ = h.tell(.Move { id: 9, at: pixel.pt(400.0, 300.0), press: 0.9, mods: NONE })
-    h.slide(1, 700.0, 700.0)
-    h.off(1, 700.0, 700.0)
-    let _ = h.tell(.Up { id: 9, at: pixel.pt(400.0, 300.0), mods: NONE })
-    assert h.sent() == 1 && h.d.view.cam.x == -200.0
-    let i = h.d.sync.base.slots[0].item
-    assert i.ink.pts.len() == 6 && i.ink.pts[2] == 0.2 && i.ink.pts[5] == 0.9
-    h.finger(1, 600.0, 600.0)
-    h.slide(1, 700.0, 650.0)
-    h.off(1, 700.0, 650.0)
-    assert h.sent() == 1 && near_pt(h.d.view.cam, -300.0, -250.0)
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        let _ = h.key("p", NONE)
+        let _ = h.tell(.Down { id: 9, by: .Stylus, button: 0, at: pixel.pt(300.0, 300.0), press: 0.2, mods: NONE })
+        h.finger(1, 600.0, 600.0)
+        let _ = h.tell(.Move { id: 9, at: pixel.pt(400.0, 300.0), press: 0.9, mods: NONE })
+        h.slide(1, 700.0, 700.0)
+        h.off(1, 700.0, 700.0)
+        let _ = h.tell(.Up { id: 9, at: pixel.pt(400.0, 300.0), mods: NONE })
+        assert h.sent() == 1 && h.d.view.cam.x == -200.0
+        let i = h.d.sync.base.slots[0].item
+        assert i.ink.pts.len() == 6 && i.ink.pts[2] == 0.2 && i.ink.pts[5] == 0.9
+        h.finger(1, 600.0, 600.0)
+        h.slide(1, 700.0, 650.0)
+        h.off(1, 700.0, 650.0)
+        assert h.sent() == 1 && near_pt(h.d.view.cam, -300.0, -250.0)
+    }
 }
 
 test "fit, zoom to the selection and 100 percent move smoothly" {
-    let h = sit(joined("{\"id\":\"far\",\"x\":4000,\"y\":3000,\"w\":100,\"h\":60}"), 1.0)?
-    let _ = h.d.feed(.Size { w: 1000.0, h: 800.0, top: 100.0, right: 0.0, bottom: 0.0, left: 200.0 }, h.t)
-    assert h.key("!", SHIFT) == false
-    assert h.tell(.Key { key: "!", code: "Digit1", mods: SHIFT }) && h.d.is_busy()
-    let was = h.d.view.k
-    let _ = h.tell(.Tick)
-    let _ = h.tell(.Tick)
-    assert h.d.view.k < was && h.d.view.k > 0.2
-    h.glide()
-    let (a, b) = (h.d.on_page(pixel.pt(0.0, 0.0)), h.d.on_page(pixel.pt(4100.0, 3060.0)))
-    assert a.x >= 200.0 && a.y >= 100.0 && b.x <= 1000.0 && b.y <= 800.0 && !h.d.is_busy()
-    h.d.pick(["far"])
-    h.d.act(.ZoomPicked)
-    h.glide()
-    assert h.d.view.k == 2.0 && near_pt(h.d.on_page(pixel.pt(4050.0, 3030.0)), 600.0, 450.0)
-    let _ = h.key("=", CMD)
-    let _ = h.key("=", CMD)
-    h.glide()
-    assert near(h.d.view.k, 3.125) && near_pt(h.d.on_page(pixel.pt(4050.0, 3030.0)), 600.0, 450.0)
-    let _ = h.key("0", CMD)
-    h.d.fit()
-    assert h.d.view.k < 0.3 && !h.d.is_busy()
+    provide { std.sys.Clock.Test } {
+        let h = sit(joined("{\"id\":\"far\",\"x\":4000,\"y\":3000,\"w\":100,\"h\":60}"), 1.0)?
+        let _ = h.d.feed(.Size { w: 1000.0, h: 800.0, top: 100.0, right: 0.0, bottom: 0.0, left: 200.0 })
+        assert h.key("!", SHIFT) == false
+        assert h.tell(.Key { key: "!", code: "Digit1", mods: SHIFT }) && h.d.is_busy()
+        let was = h.d.view.k
+        let _ = h.tell(.Tick)
+        let _ = h.tell(.Tick)
+        assert h.d.view.k < was && h.d.view.k > 0.2
+        h.glide()
+        let (a, b) = (h.d.on_page(pixel.pt(0.0, 0.0)), h.d.on_page(pixel.pt(4100.0, 3060.0)))
+        assert a.x >= 200.0 && a.y >= 100.0 && b.x <= 1000.0 && b.y <= 800.0 && !h.d.is_busy()
+        h.d.pick(["far"])
+        h.d.act(.ZoomPicked)
+        h.glide()
+        assert h.d.view.k == 2.0 && near_pt(h.d.on_page(pixel.pt(4050.0, 3030.0)), 600.0, 450.0)
+        let _ = h.key("=", CMD)
+        let _ = h.key("=", CMD)
+        h.glide()
+        assert near(h.d.view.k, 3.125) && near_pt(h.d.on_page(pixel.pt(4050.0, 3030.0)), 600.0, 450.0)
+        let _ = h.key("0", CMD)
+        h.d.fit()
+        assert h.d.view.k < 0.3 && !h.d.is_busy()
+    }
 }
 
 test "a zoom asked for long after the last event moves as smoothly as any" {
-    let h = sit(PAIR, 1.0)?
-    h.d.pick(["a"])
-    h.t += 5000.0
-    h.d.act(.ZoomPicked)
-    let _ = h.tell(.Tick)
-    let _ = h.tell(.Tick)
-    assert h.d.view.k > 1.0 && h.d.view.k < 1.5
-    h.glide()
-    assert h.d.view.k == 2.0 && !h.d.is_busy()
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.d.pick(["a"])
+        wait(5000)
+        h.d.act(.ZoomPicked)
+        let _ = h.tell(.Tick)
+        let _ = h.tell(.Tick)
+        assert h.d.view.k > 1.0 && h.d.view.k < 1.5
+        h.glide()
+        assert h.d.view.k == 2.0 && !h.d.is_busy()
+    }
 }
 
 test "holding something at the edge of the page moves the view" {
-    let h = sit(PAIR, 1.0)?
-    h.press(50.0, 30.0, NONE)
-    h.go(1398.0, 30.0, NONE)
-    assert h.d.is_busy()
-    for _ in 0..10u64 { let _ = h.tell(.Tick) }
-    assert h.d.view.cam.x > -190.0
-    let x = h.d.plane(h.d.hand.at).x
-    h.lift(NONE)
-    assert near(h.box("a").x, x - 50.0) && !h.d.is_busy()
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.press(50.0, 30.0, NONE)
+        h.go(1398.0, 30.0, NONE)
+        assert h.d.is_busy()
+        for _ in 0..10u64 { let _ = h.tell(.Tick) }
+        assert h.d.view.cam.x > -190.0
+        let x = h.d.plane(h.d.hand.at).x
+        h.lift(NONE)
+        assert near(h.box("a").x, x - 50.0) && !h.d.is_busy()
+    }
 }
