@@ -49,7 +49,7 @@ fn World.reply(mut w: World, move url: str, move body: str) -> (u32, str) needs 
     let .Some(log) = w.logs.lookup(name) else { return (404, "{\"error\":\"none\"}") }
     let out = std.bytes.Bytes.new()
     if parts.len() == 2 {
-        w.board(name).write(name, log.len(), mut out)
+        w.board(name).write(name, log.len(), last_t(log), mut out)
         return (200, out.to_str() ?? "")
     }
     if parts[2] == "ops" {
@@ -82,7 +82,12 @@ fn World.listen(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Ran
     }
 }
 
-fn World.greet(mut w: World) needs { Browser, std.sys.Clock, std.sys.Random } { let _ = w.p.tell(.Stream { event: "at", text: "{\"n\":${(w.logs.get(w.live) ?? []).len()}}" }) }
+fn last_t(log: Vec<board.Entry>) -> u64 { if log.is_empty() { 0 } else { log[log.len() - 1].t } }
+
+fn World.greet(mut w: World) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let log = w.logs.get(w.live) ?? []
+    let _ = w.p.tell(.Stream { event: "at", text: "{\"n\":${log.len()},\"t\":${last_t(log)}}" })
+}
 
 /// What pages that are gone kept, as the browser hands it in.
 fn World.hand_in(mut w: World, stem: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {

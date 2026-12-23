@@ -29,9 +29,6 @@ priv const PAUSE_MAX: f64 = 4000.0
 @derive(Copy, std.Json)
 priv struct Taken { n: u64, t: u64 }
 
-@derive(Copy, std.Json)
-priv struct At { n: u64 }
-
 @derive(std.Json)
 priv struct Named { name: str, title: str }
 
@@ -102,7 +99,7 @@ fn Page.streamed(mut p: Page, event: str, text: str) needs { Browser, std.sys.Cl
     match event {
         "at" => {
             p.net.live = .Open
-            let n = (std.json.decode<At>(text) ?? At { n: 0 }).n
+            let n = (std.json.decode<Taken>(text) ?? Taken { n: 0, t: 0 }).n
             if !p.seats[0].ready { return }
             if n > p.seats[0].desk.sync.n { p.seats[0].behind = true }
             p.seats[0].again = t
