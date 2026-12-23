@@ -118,9 +118,9 @@ test "drawing only the part that changed gives the frame that drawing all of it 
         ] {
             let c = b.apply(ops_in(step)?)
             p.update(b, c)
-            let .Some(part) = p.changed() else { fail board.Bad { why: "nothing changed" } }
-            assert part.w * part.h < 90000.0
-            p.touch_up(mut s, b, v, part, mut t)
+            let parts = p.changed()
+            assert parts.len() > 0 && parts.all({ q => q.w * q.h < 90000.0 })
+            for q in parts { p.touch_up(mut s, b, v, q, mut t) }
             let whole = pixel.Surface.new(W, H)
             p.touch_up(mut whole, b, v, pixel.Box { x: 0.0, y: 0.0, w: 999.0, h: 999.0 }, mut t)
             for y in 0..H { for x in 0..W { assert contrast(color_at(s.px, x, y), color_at(whole.px, x, y)) < 1.03 } }
@@ -129,7 +129,7 @@ test "drawing only the part that changed gives the frame that drawing all of it 
         p = Plates.of(b, false)
         let _ = p.changed()
     }
-    assert p.changed() is .None
+    assert p.changed().len() == 0
 }
 
 test "a frame slid along and filled in at its edges is the frame from there" {

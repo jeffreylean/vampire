@@ -13,7 +13,7 @@ pub fn plate_of(b: board.Board, slot: u64, p: Palette, part: Part) -> pixel.Plat
     let words = i.words(box, b.measure)
     if b.label(i.id) is .Some(l) { words.push(l) }
     let lines: Vec<Line> = []
-    for k in 0..words.len() { lines.append_move(lines_of(i, words[k], i.shade(p, k), b.measure)) }
+    for k in 0..words.len() { lines.append_move(lines_of(i, words[k], p.words(i, k), b.measure)) }
     if part != .Words {
         let clear = [pixel.Box { x: l.box.x - 5.0, y: l.box.y, w: l.box.w + 10.0, h: l.box.h } for l in lines]
         match i.kind {
@@ -36,7 +36,7 @@ pub fn plate_of(b: board.Board, slot: u64, p: Palette, part: Part) -> pixel.Plat
 }
 
 /// The colour of an item's words; a card has its title first and its body second.
-priv fn board.Item.shade(i: board.Item, p: Palette, nth: u64) -> u32 {
+pub fn Palette.words(p: Palette, i: board.Item, nth: u64) -> u32 {
     let d = p.dye(i.hue)
     match i.kind {
         .Card => if nth == 0 { p.text } else { blend(p.text, p.muted, 0.7) }

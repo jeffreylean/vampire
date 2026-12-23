@@ -100,7 +100,7 @@ pub fn bench_frame(handle: u64, k: f32, by: f32, how: u32) -> u32 {
     let view = pixel.View { cam: if how == 3 { pixel.pt(0.0, 0.0) } else { pixel.pt(by, by) }, k }
     let (w, h) = (b.s.w.to_f32() / k, b.s.h.to_f32() / k)
     let parts: Vec<pixel.Box> = [pixel.Box { x: view.cam.x, y: view.cam.y, w, h }]
-    if how == 3 && changed is .Some(c) { parts = [c] }
+    if how == 3 { parts = move changed }
     if how == 4 {
         b.s.scroll(-8, -8)
         parts = [pixel.Box { x: view.cam.x + w - 8.0 / k, y: view.cam.y, w: 8.0 / k, h }, pixel.Box { x: view.cam.x, y: view.cam.y + h - 8.0 / k, w, h: 8.0 / k }]

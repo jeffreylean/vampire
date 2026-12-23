@@ -21,13 +21,14 @@ pub struct Plates {
     layers: Vec<Layer>
     /// The words that show again above a marker.
     lifted: Vec<Kept>
-    /// The part of the plane that looks different since `changed` was last asked.
-    stale: Option<pixel.Box> = .None
+    /// The parts of the plane that look different since `changed` was last asked.
+    stale: Vec<pixel.Box> = []
 }
 
 /// What a frame shows. `dpr` is the pixels to a CSS pixel; `bare` is the item whose words are left out
-/// because they are being edited, and `faint` those about to be erased.
-pub struct Scene { view: pixel.View, dpr: f32, bare: str = "", faint: Set<str> = Set.new() }
+/// because they are being edited, and `faint` those about to be erased. With a `grid`, lines that far
+/// apart take the place of the dots.
+pub struct Scene { view: pixel.View, dpr: f32, bare: str = "", faint: Set<str> = Set.new(), grid: f32 = 0.0 }
 
 pub fn Plates.new(dark: bool) -> Plates { Plates { palette: Palette.of(dark), looks: [], at: Map.new(), layers: [], lifted: [] } }
 
@@ -37,12 +38,8 @@ pub fn Plates.of(b: board.Board, dark: bool) -> Plates {
     move p
 }
 
-/// The part of the plane to draw again for the updates since the last call.
-pub fn Plates.changed(mut p: Plates) -> Option<pixel.Box> {
-    let out = p.stale
-    p.stale = .None
-    out
-}
+/// The parts of the plane to draw again for the updates since the last call. They may overlap.
+pub fn Plates.changed(mut p: Plates) -> Vec<pixel.Box> { std.mem.take(mut p.stale) }
 
 /// All that is drawn for an item is inside this.
 pub fn Plates.reach(p: Plates, id: str) -> Option<pixel.Box> {
@@ -52,20 +49,17 @@ pub fn Plates.reach(p: Plates, id: str) -> Option<pixel.Box> {
     .Some(out)
 }
 
-priv fn Plates.soil(mut p: Plates, b: Option<pixel.Box>) {
-    let .Some(b) = b else { return }
-    p.stale = .Some(if p.stale is .Some(a) { board.both(a, b) } else { b })
-}
+/// Have what is drawn for an item drawn again.
+pub fn Plates.soil(mut p: Plates, id: str) { if p.reach(id) is .Some(b) { p.stale.push(b) } }
 
 priv fn Plates.soil_lifted(mut p: Plates) {
-    let .Some(a) = p.stale else { return }
-    for k in 0..p.lifted.len() { if board.meets(p.lifted[k].reach, a) { p.soil(.Some(p.lifted[k].reach)) } }
+    for k in 0..p.lifted.len() { if p.stale.any({ a => board.meets(p.lifted[k].reach, a) }) { p.stale.push(p.lifted[k].reach) } }
 }
 
 /// Make the plates again for the ids that `Board.apply` answered.
 pub fn Plates.update(mut p: Plates, b: board.Board, ids: Vec<str>) {
     if ids.len() == 0 { return }
-    for id in ids { p.soil(p.reach(id)) }
+    for id in ids { p.soil(id) }
     p.soil_lifted()
     for id in ids {
         let had = p.at.lookup(id)
@@ -84,7 +78,7 @@ pub fn Plates.update(mut p: Plates, b: board.Board, ids: Vec<str>) {
             p.at.insert(id.clone(), p.looks.len())
             p.looks.push(move it)
         }
-        p.soil(p.reach(id))
+        p.soil(id)
     }
     p.stack(b)
     p.soil_lifted()
@@ -174,7 +168,7 @@ priv fn Kept.draw(mut k: Kept, mut s: pixel.Surface, v: pixel.View, seen: pixel.
 /// sight from the lowest up.
 pub fn Plates.frame(mut p: Plates, mut s: pixel.Surface, b: board.Board, it: Scene, mut t: pixel.Type, pics: pixel.Pictures) {
     s.clear(pixel.rgb(p.palette.ground))
-    dots(mut s, it.view, it.dpr, p.palette.dot)
+    if it.grid > 0.0 { lines(mut s, it, p.palette) } else { dots(mut s, it.view, it.dpr, p.palette.dot) }
     let c = s.clip
     let seen = pixel.Box { x: it.view.cam.x + c.x0.to_f32() / it.view.k, y: it.view.cam.y + c.y0.to_f32() / it.view.k, w: (c.x1 - c.x0).to_f32() / it.view.k, h: (c.y1 - c.y0).to_f32() / it.view.k }
     for l in p.layers {
@@ -207,5 +201,26 @@ priv fn dots(mut s: pixel.Surface, v: pixel.View, dpr: f32, color: u32) {
             i += 1.0
         }
         j += 1.0
+    }
+}
+
+/// The grid as lines, every fifth of them stronger, and only those when they are close together.
+priv fn lines(mut s: pixel.Surface, it: Scene, p: Palette) {
+    let v = it.view
+    let wide = pixel.most(it.dpr.round().to_u64(), 1)
+    for strong in [false, true] {
+        let step = if strong { it.grid * 5.0 } else { it.grid }
+        if step * v.k < 7.0 * it.dpr { continue }
+        let c = pixel.rgb(if strong { p.dot } else { blend(p.ground, p.dot, 0.5) })
+        let i = (v.cam.x / step).floor()
+        while (i * step - v.cam.x) * v.k < s.w.to_f32() {
+            s.bar((i * step - v.cam.x) * v.k, 0.0, wide, s.h, c)
+            i += 1.0
+        }
+        let j = (v.cam.y / step).floor()
+        while (j * step - v.cam.y) * v.k < s.h.to_f32() {
+            s.bar(0.0, (j * step - v.cam.y) * v.k, s.w, wide, c)
+            j += 1.0
+        }
     }
 }
