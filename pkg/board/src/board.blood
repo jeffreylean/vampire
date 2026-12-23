@@ -69,11 +69,6 @@ pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
     b.settle(move moved)
 }
 
-fn Board.above(b: Board) -> f32 {
-    if b.order.len() == 0 { return 0.0 }
-    tidy((b.slots[b.order[b.order.len() - 1]].item.z.to_f64() + 1.0).floor().min(FAR), 3)
-}
-
 /// The layer above everything. When the highest there can be is taken, all are numbered from 0 again.
 priv fn Board.free_layer(mut b: Board, mut moved: Set<str>) -> f32 {
     let n = b.order.len()
@@ -318,17 +313,5 @@ pub fn Board.reset_to(mut b: Board, truth: Board, ids: Vec<str>) -> Vec<str> {
         if !done.insert(id.clone()) { continue }
         back.push(if truth.copy_of(id) is .Some(i) { .Put { item: move i, top: false } } else { .Del { id: id.clone() } })
     }
-    b.apply(back)
-}
-
-/// Make this board, which is `truth` with other ops on top, `truth` again, given all the ops the two
-/// may differ by. For the page's copy: when an entry comes in, apply it to `truth`, `follow` with
-/// the entry's ops and the pending ones, and apply the pending ones again.
-pub fn Board.follow(mut b: Board, truth: Board, ops: Vec<Op>) -> Vec<str> {
-    let back: Vec<Op> = []
-    for id in named(ops).items_view() {
-        back.push(if truth.copy_of(id) is .Some(i) { .Put { item: move i, top: false } } else { .Del { id: id.clone() } })
-    }
-    back.push(.Title { to: truth.title.clone() })
     b.apply(back)
 }
