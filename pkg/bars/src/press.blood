@@ -106,7 +106,7 @@ fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d
     b.over = .Some(b.panes[on].name)
     b.hover = if tap is .Some(t) { .Some(t.does.clone()) } else { .None }
     b.here.held = .Some(Held { id, from: at, at, moved: false, touch, grab: grab.clone() })
-    if grab is .Slide { field, box: k } { b.slide(field, k, at.x, false, mut d) }
+    if !touch && grab is .Slide { field, box: k } { b.slide(field, k, at.x, false, mut d) }
     b.in_front() { mut f => f.on = .None }
     b.stale = true
     true
@@ -141,13 +141,12 @@ priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { 
         b.stale = true
         let shown = b.tip is .Some(h) && h.up
         b.tip = if hinted && b.hover is .Some(h) { .Some(Hint { does: h.clone(), since: b.now, up: shown }) } else { .None }
-        if line && b.is_list() {
-            let is_beside_a_list = b.has_side() && !b.round_menu()
+        if b.is_list() {
+            let changes_side = line && (sub is .Some(_) || b.has_side() && !b.round_menu())
             let now = b.now
             b.in_front() { mut f =>
-                f.on = .None
-                f.soon = if sub is .Some(m) && f.sub != sub { .Some((m, now)) } else { .None }
-                if is_beside_a_list && sub is .None { f.sub = .None }
+                if line { f.on = .None }
+                f.soon = if changes_side && f.sub != sub { .Some((sub, now)) } else { .None }
             }
         }
     }
@@ -169,13 +168,13 @@ priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
     let far = board.far(board.from_to(h.from, at)) > SHAKE
     if !h.moved && far {
         h.moved = true
-        if h.touch && h.grab is .Tap { .. } | .Nothing && b.pane_at(h.from) is .Some(i) && b.panes[i].roll is .Some(_) {
-            h.grab = .Roll { pane: b.panes[i].name }
-        }
+        let is_across = (at.x - h.from.x).abs() > (at.y - h.from.y).abs()
+        let rolls = h.grab is .Tap { .. } | .Nothing || h.grab is .Slide { .. } && !is_across
+        if h.touch && rolls && b.pane_at(h.from) is .Some(i) && b.panes[i].roll is .Some(_) { h.grab = .Roll { pane: b.panes[i].name } }
     }
     if h.touch && h.grab is .Roll { pane: .Shelf } && b.pane_at(at) is .None && b.tap_at(h.from) is .Some(t) && t.does is .Take { id } { h.grab = .Thing { id: id.clone() } }
     match h.grab {
-        .Slide { field, box: k } => b.slide(field, k, at.x, false, mut d)
+        .Slide { field, box: k } => if h.moved || !h.touch { b.slide(field, k, at.x, false, mut d) }
         .Roll { pane } => if h.moved { b.scroll(pane, -step) }
         .Tap { does: .Show { open: .List(.Wheel) }, .. } => if h.moved && b.showing_disc() { b.flick(h.from, at) }
         .Tap { does, box: k } => {
@@ -256,10 +255,10 @@ fn Bars.wheel(mut b: Bars, at: pixel.Pt, dy: f32, mods: desk.Mods) -> bool {
     true
 }
 
-fn Bars.open_beside(mut b: Bars, m: Menu) {
+fn Bars.open_beside(mut b: Bars, m: Option<Menu>) {
     b.rolls[roll_of(.Sub)] = 0.0
     b.in_front() { mut f =>
-        f.sub = .Some(m)
+        f.sub = m
         f.soon = .None
     }
 }
@@ -347,7 +346,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         .Show { open } => {
             if b.is_open(open) { b.shut(mut d) } else { b.show(open, mut d) }
         }
-        .Beside { menu } => b.open_beside(menu)
+        .Beside { menu } => b.open_beside(.Some(menu))
         .Back => b.in_front() { mut f => f.sub = .None }
         .Close => if b.is_open(.Link) { b.drop_front() } else { b.shut(mut d) }
         .Light => {
@@ -425,7 +424,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         .Some { picked } => b.some = picked
         .Night { dark } => b.night = dark
         .Save => {
-            b.wishes.push(.Save { as: b.file, picked: b.of_picked(d), dark: b.night })
+            b.wishes.push(.Save { as: b.file, picked: b.only_picked(d), dark: b.night })
             b.shut(mut d)
         }
         .SaveAs { file, picked } => {
@@ -434,7 +433,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         }
         .CopyPicture => {
             let sheet = b.is_open(.Export)
-            b.wishes.push(if sheet { .CopyPicture { picked: b.of_picked(d), dark: b.night } } else { .CopyPicture { picked: d.picked.len() > 0, dark: b.facts.dark } })
+            b.wishes.push(if sheet { .CopyPicture { picked: b.only_picked(d), dark: b.night } } else { .CopyPicture { picked: d.picked.len() > 0, dark: b.facts.dark } })
             b.shut(mut d)
         }
     }

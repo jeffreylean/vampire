@@ -75,3 +75,19 @@ test "an address is kept by a click elsewhere, and only Escape drops it" {
         assert n.key("ArrowDown", NONE) && n.key("Enter", NONE) && n.item("a").link == "https://example.com" && n.undos() == 1
     }
 }
+
+test "a field that nobody typed in leaves what others wrote meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        assert s.press("Canvases") && s.press("What to do with Bats") && s.press("Rename") && s.field() == "rename"
+        s.hear(.Title { to: "Owls" })
+        s.click(pixel.pt(900.0, 900.0), 0)
+        assert s.front() is .None && s.d.shown.title == "Owls" && s.undos() == 0
+        let l = sit(r#"{"id":"a","kind":"rect","x":400,"y":300,"link":"https://example.com/old"}"#, 1280.0, 1000.0)?
+        l.d.pick(["a"])
+        assert !l.key("k", CMD) && l.field() == "link"
+        l.hear(.Set { to: board.Patch.of(board.Item { link: "https://example.com/new", ..l.item("a") }, [.Link]) })
+        l.click(pixel.pt(900.0, 900.0), 0)
+        assert l.front() is .None && l.item("a").link == "https://example.com/new" && l.undos() == 0
+    }
+}

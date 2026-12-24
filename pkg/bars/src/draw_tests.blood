@@ -141,6 +141,15 @@ test "nothing is drawn again when nothing changed, nor while an item is dragged"
     }
 }
 
+test "a new title from someone else is shown at once" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.frame(16) is .None
+        s.hear(.Title { to: "Owls" })
+        assert s.frame(16) is .Some(_) && s.frame(16) is .None
+    }
+}
+
 test "a small change has little drawn again" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?

@@ -88,6 +88,9 @@ fn Seat.key(mut s: Seat, key: str, mods: desk.Mods) -> bool needs { std.sys.Cloc
 
 fn Seat.type(mut s: Seat, words: str) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } { s.tell(.Words { text: words.clone() }) }
 
+/// Someone else does something to the canvas as it was at first.
+fn Seat.hear(mut s: Seat, move op: board.Op) { s.d.heard(board.Entry { n: 1, t: 1, by: "you", turn: "t", key: "k", ops: [move op] }) }
+
 fn Seat.over(s: Seat, id: str) -> pixel.Pt { if s.d.shown.box_of(id) is .Some(k) { s.d.on_page(board.center(k)) } else { pixel.pt(-50.0, -50.0) } }
 
 fn Seat.item(s: Seat, id: str) -> board.Item { s.d.shown.copy_of(id) ?? board.Item.new("missing", .Rect) }
@@ -102,8 +105,8 @@ const SHEETS: [(Open, Option<Menu>); 15] = [
 fn Seat.open(mut s: Seat, what: (Open, Option<Menu>)) needs { std.sys.Clock, std.sys.Clock.TestControl } {
     s.b.show(what.0, mut s.d)
     let _ = s.frame(16)
-    if what.1 is .Some(m) {
-        s.b.open_beside(m)
+    if what.1 is .Some(_) {
+        s.b.open_beside(what.1)
         let _ = s.frame(16)
     }
 }

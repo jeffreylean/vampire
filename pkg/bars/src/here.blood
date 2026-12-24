@@ -8,10 +8,13 @@ struct Front {
     at: Option<pixel.Pt>
     wheel_key: bool = false
     sub: Option<Menu>
-    soon: Option<(Menu, f64)>
+    /// What is to be beside in place of `sub`, and since when the pointer has been on the line that says so.
+    soon: Option<(Option<Menu>, f64)>
     field: Option<Blank>
     on: Option<Spot>
     words: str
+    /// `words` as they were when the field opened.
+    began: str
     row: str
     going: bool
 }
@@ -65,7 +68,7 @@ fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
     b.shut(mut d)
     b.hush()
     if !d.is_dragging() { d.finish() }
-    let f = Front { what, at: .None, sub: .None, soon: .None, field: .None, on: .None, words: "", row: "", going: false }
+    let f = Front { what, at: .None, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", going: false }
     let field: Option<Blank> = if b.facts.touch && !(what is .Link) { .None } else { what.field() }
     b.rolls[roll_of(.Pop)] = 0.0
     b.stale = true
@@ -82,6 +85,7 @@ fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
         .Keys | .List { .. } => {}
     }
     f.field = field
+    f.began = f.words.clone()
     b.here.front = .Some(move f)
 }
 
@@ -102,9 +106,10 @@ fn Bars.drop_front(mut b: Bars) {
 
 priv fn Bars.settle(b: Bars, mut d: desk.Desk) {
     let .Some(f) = b.here.front else { return }
+    if f.words == f.began { return }
     let words = f.words.trim()
     if f.field is .Some(.Rename) { if !words.is_empty() && words != d.shown.title { d.rename(words) } } else if f.what is .Link && desk.read_link(words) is .Link { to, .. } {
-        if d.only_picked() is .Some(i) && (i.link == "$to" || i.link == words) { return }
+        if d.only_picked() is .Some(i) && i.link == "$to" { return }
         d.set_link(words, words)
     }
 }
@@ -117,7 +122,10 @@ fn Bars.type_in(mut b: Bars, to: Option<Blank>, mut d: desk.Desk) {
     if from is .Some(.Rename) { b.settle(mut d) }
     b.in_front() { mut f =>
         f.field = to
-        if words is .Some(w) { f.words = w.clone() }
+        if words is .Some(w) {
+            f.words = w.clone()
+            f.began = w.clone()
+        }
         if renames { f.row = "" }
     }
 }

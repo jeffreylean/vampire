@@ -63,6 +63,40 @@ test "crossing another command on the way to a list leaves the list open" {
     }
 }
 
+/// Go straight to a place as a hand does, a step each frame, and rest there.
+fn Seat.glide(mut s: Seat, from: pixel.Pt, to: pixel.Pt) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let steps = (board.far(board.from_to(from, to)) / 10.0).ceil().max(1.0)
+    for k in 1..=steps.to_u64() { let _ = s.point(board.plus(from, board.from_to(from, to), k.to_f32() / steps)) }
+    let _ = s.frame(200)
+}
+
+test "a mouse gets straight to every line of a menu that opened beside, and does there what the line says" {
+    provide { std.sys.Clock.Test } {
+        for (w, h) in [(1280.0f32, 800.0f32), (900.0, 320.0), (600.0, 310.0), (430.0, 480.0)] {
+            let s = sit(r#"{"id":"a","kind":"rect","x":200,"y":120,"w":120,"h":80,"link":"https://example.com"}"#, w, h)?
+            for menu in ["Arrange", "Flip", "Style", "Link", "Export"] {
+                let at: u64 = 0
+                loop {
+                    s.b.shut(mut s.d)
+                    s.d.pick(["a"])
+                    s.b.ask(.Menu { at: pixel.pt(w * 0.5, h * 0.5) }, mut s.d)
+                    let _ = s.frame(16)
+                    let opens = [board.center(x.box) for x in s.b.buttons() if x.label == menu && x.depth is .Front]
+                    s.click(opens[0], 0)
+                    let side = s.b.panes.find_index({ p => p.name is .Sub }) ?? s.b.panes.find_index({ p => p.name is .Pop }) ?? 0
+                    let pane = s.b.panes[side]
+                    if at == pane.taps.len() { break }
+                    let (tap, box) = (pane.taps[at].clone(), pane.seen(pane.taps[at]))
+                    at += 1
+                    if !s.on_page(box) || box.h < 1.0 { continue }
+                    s.glide(opens[0], board.center(box))
+                    assert "$w $h $menu ${tap.label} ${s.b.hover == .Some(tap.does.clone())}" == "$w $h $menu ${tap.label} true"
+                }
+            }
+        }
+    }
+}
+
 test "the arc and each petal have a name and do the same by hand, key and screen reader" {
     provide { std.sys.Clock.Test } {
         let views: Vec<Option<(Open, Option<Menu>)>> = [.None, .Some((.List(.Wheel), .None)), .Some((.List(.Thing), .None))]

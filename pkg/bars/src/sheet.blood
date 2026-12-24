@@ -213,7 +213,7 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
 
 const FILES: [(File, str); 3] = [(.Png, "PNG"), (.Svg, "SVG"), (.Pdf, "PDF")]
 
-fn Bars.of_picked(b: Bars, d: desk.Desk) -> bool { b.some && d.picked.len() > 0 }
+fn Bars.only_picked(b: Bars, d: desk.Desk) -> bool { b.some && d.picked.len() > 0 }
 
 priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     let p = Pane.new(.Pop)
@@ -222,7 +222,7 @@ priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     let top = (b.page.y - 299.0).min(80.0).max(EDGE)
     let y = top + pad
     let inner = w - pad * 2.0
-    let some = b.of_picked(d)
+    let some = b.only_picked(d)
     let parts: Vec<(str, Vec<(Do, str, bool, bool)>)> = [
         ("Save as", [(.As { file: f.0 }, f.1.clone(), b.file == f.0, false) for f in FILES])
         ("Of", [(.Some { picked: false }, "Everything", !some, false), (.Some { picked: true }, "Selection", some, d.picked.len() == 0)])

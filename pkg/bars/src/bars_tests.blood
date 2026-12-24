@@ -184,7 +184,7 @@ test "a menu near any corner is all on the page, and so is the one beside it" {
                     s.b.ask(.Menu { at }, mut s.d)
                     let _ = s.frame(16)
                     for m in [Menu.Arrange, .Export, .Link] {
-                        s.b.open_beside(m)
+                        s.b.open_beside(.Some(m))
                         let _ = s.frame(16)
                         for p in s.b.panes { if p.name is .Pop | .Sub { assert s.on_page(p.box) } }
                     }
@@ -302,6 +302,23 @@ test "a finger scrolls what doesn't fit, without pressing what it began on" {
         assert s.item("a").hue is .Ink && s.b.rolls[0] == 80.0
         let _ = s.tell(.Wheel { at: from, dx: 0.0, dy: 9000.0, mods: NONE })
         assert s.press("Delete") && s.d.shown.find("a") is .None
+    }
+}
+
+test "a finger that starts on a slider moves it sideways, scrolls up and down, and a tap sets it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 390.0, 640.0)?
+        s.b.facts.touch = true
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Style")
+        let from = board.plus(s.at("Width"), pixel.pt(40.0, 0.0), 1.0)
+        assert s.b.rolls[0] == 0.0 && s.down(from, 0) && s.drag(from, pixel.pt(from.x + 4.0, from.y - 60.0)) && s.up(pixel.pt(from.x + 4.0, from.y - 60.0))
+        assert s.item("a").width == 2.0 && s.undos() == 0 && s.b.rolls[0] == 60.0
+        let at = board.plus(s.at("Width"), pixel.pt(40.0, 0.0), 1.0)
+        assert s.down(at, 0) && s.item("a").width == 2.0 && s.up(at) && s.item("a").width > 6.0 && s.undos() == 1
+        let to = pixel.pt(at.x - 90.0, at.y - 30.0)
+        assert s.down(at, 0) && s.drag(at, to) && s.item("a").width < 6.0 && s.up(to) && s.undos() == 2 && s.b.rolls[0] == 60.0
     }
 }
 

@@ -45,7 +45,7 @@ pub fn Bars.push(mut b: Bars, at: Spot, mut d: desk.Desk) {
     if b.panes[i].taps[k].off { return }
     if !(at.pane is .Pop | .Sub || at.does is .Show { .. }) { b.shut(mut d) }
     if at.does is .Beside { menu } {
-        b.open_beside(menu)
+        b.open_beside(.Some(menu))
         b.light_first(mut d)
         return
     }
