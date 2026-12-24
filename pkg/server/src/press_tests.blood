@@ -30,7 +30,7 @@ test "a damaged glyph is passed over, and the next page that has the letter mend
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
         defer tmp.close()?
         let (dir, font) = (tmp.path().clone(), inter()?)
-        for head in ["{\"c\":9786,\"size\":32,\"w\":2,\"h\":3}", "{", "", "{\"c\":9786,\"size\":32,\"w\":4611686018427387904,\"h\":4611686018427387904}"] {
+        for head in ["{\"c\":9786,\"size\":32,\"w\":2,\"h\":3}", "{\"c\":9786,\"size\":0,\"w\":2,\"h\":2}", "{\"c\":9786,\"size\":4294967295,\"w\":2,\"h\":2}", "{", "", "{\"c\":9786,\"size\":32,\"w\":4611686018427387904,\"h\":4611686018427387904}"] {
             std.sys.Fs.write("$dir/0-9786", std.bytes.of_str("$head\n0123456789abcdef"))?
             assert !has_glyph(dir)?
             keep_glyph(dir, font)?
