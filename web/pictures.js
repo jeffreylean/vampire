@@ -3,6 +3,8 @@ import { call, tell } from './wasm.js'
 import { find } from './store.js'
 
 export const trouble = why => tell({ Trouble: { why } })
+/** What a file is called where something is said of it: between “ and ”, so it has none of its own. */
+export const name_of = file => file.name.replace(/[“”]/g, '"')
 
 export const draw = (w, h, how) => {
   const c = new OffscreenCanvas(w, h), g = c.getContext('2d', how)
@@ -49,12 +51,12 @@ export async function place(files, at) {
   let nth = 0
   for (const f of files) {
     if (f.type && !f.type.startsWith('image/')) {
-      trouble(`“${f.name}” isn’t a picture. Only pictures can be put on a canvas.`)
+      trouble(`“${name_of(f)}” isn’t a picture. Only pictures can be put on a canvas.`)
       continue
     }
     let got
     try { got = await fit(f) } catch {
-      trouble(`${f.name ? `“${f.name}”` : 'That picture'} can’t be read.`)
+      trouble(`${f.name ? `“${name_of(f)}”` : 'That picture'} can’t be read.`)
       continue
     }
     call('place', to, got.w, got.h, at ? 1 : 0, at?.[0] ?? 0, at?.[1] ?? 0, nth++, got.bytes)

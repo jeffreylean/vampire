@@ -1,6 +1,6 @@
 // Files that are saved, and canvases as files: Blood has the canvas, and its pictures are put in and taken
 // out here.
-import { fit, trouble } from './pictures.js'
+import { fit, name_of, trouble } from './pictures.js'
 import { find } from './store.js'
 import { call } from './wasm.js'
 
@@ -70,7 +70,7 @@ export async function unpack(files) {
     }
     try {
       const all = new Uint8Array(await new Blob(there).arrayBuffer())
-      call('unpack', f.name, typeof vampire === 'number' ? vampire : NaN, +whole, JSON.stringify(canvas) ?? '', JSON.stringify(packed), all)
-    } catch { trouble(`“${f.name}” is too large to open here.`) }
+      call('unpack', name_of(f), typeof vampire === 'number' ? vampire : NaN, +whole, JSON.stringify(canvas) ?? '', JSON.stringify(packed), all)
+    } catch { trouble(`“${name_of(f)}” is too large to open here.`) }
   }
 }

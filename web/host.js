@@ -56,7 +56,7 @@ let to_say = []
 function say(text, quiet) {
   const p = document.createElement('p')
   // A name can be longer than the page is wide. Its end may be all that tells it from another.
-  p.textContent = text.replace(/“([^”]{25})[^”]+([^”]{15})”/gu, '“$1…$2”')
+  p.textContent = text.replace(/“([^”]{16})[^”]+([^”]{14})”/gu, '“$1…$2”')
   p.className = quiet ? 'quiet' : ''
   p.onclick = () => over(p)
   // The same once more is no other message.
@@ -78,13 +78,14 @@ function say_next() {
   }
 }
 // Only the time counts in which the page is seen.
+const STEP = 200
 function hold(p) {
-  let left = Math.max(6, p.textContent.length / 20)
+  let left = Math.max(6000, p.textContent.length * 50) + STEP
   clearInterval(p.turn)
   p.turn = setInterval(() => {
     if (!p.isConnected) clearInterval(p.turn)
-    else if (!document.hidden && --left <= 0) over(p)
-  }, 1000)
+    else if (!document.hidden && (left -= STEP) <= 0) over(p)
+  }, STEP)
 }
 function over(p) {
   p.remove()

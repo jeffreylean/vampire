@@ -71,9 +71,10 @@ export function listen(canvas) {
   addEventListener('blur', () => tell('Blur'))
 
   document.addEventListener('visibilitychange', () => tell({ Seen: { on: !document.hidden } }))
-  // The browser asks the person whether to go when something would be lost. What waits for a canvas to be read counts too.
+  // The browser asks the person whether to go when something would be lost. What waits for a canvas to be read may be that
+  // too. But who stays is to go on where they were, so the page is told only when nothing else is a reason to ask.
   addEventListener('beforeunload', e => {
-    tell('Leave')
+    if (can_leave()) tell('Leave')
     if (!can_leave()) e.preventDefault()
   })
   addEventListener('pagehide', () => {

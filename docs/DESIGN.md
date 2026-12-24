@@ -294,12 +294,15 @@ and looks whether it is alone. It does so as it opens and after everything that 
 time the trash is emptied, so it isn't removed for a time that came meanwhile. A browser without Web Locks keeps the
 pictures.
 
-A page that finds a picture nowhere asks the others for it. One that still has it in its memory keeps it for all, once
-there is room. When none has it, there is a blank box until the picture's file is put down, on any canvas.
+A page that finds a picture nowhere, when something it hands over names it or when it is looked at, asks the others for it.
+One that still has it in its memory hands it over. From then on the page that asked has it, and keeps it with what names
+it or, when that is kept already, by itself as soon as there is room. When no page has it, there is a blank box until the
+picture's file is put down, on any canvas.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its beginning is
 worse than none, so whatever comes for a canvas in `gone/` is dropped. Its name is never given to another. What was left
-in `localStorage` for it goes with it.
+in `localStorage` for it goes with it. When `localStorage` has no room for the name, the canvas stays in the trash and the
+person is told.
 
 An append says which entry was the last its page had `heard`. When the log has more of that canvas by then, the
 page couldn't know what they make together, so the row isn't `sure`.
@@ -325,8 +328,9 @@ work never comes after newer. What got there after all is passed over by its key
 
 `localStorage` takes about 5 million characters from all pages together, and no pictures. When more than a million are
 under way in one, or a picture is, or something couldn't be kept, `beforeunload` has the browser ask the person
-whether to go. So up to five pages that go at once have room for what they leave. The page is told `Leave` before the
-question too, so what waits for a canvas to be read counts.
+whether to go. So up to five pages that go at once have room for what they leave. When there is no such reason the page is
+told `Leave` before that already, since what waits for a canvas to be read may be one. Otherwise it isn't, so who stays
+goes on typing or dragging.
 
 ### A canvas as a file
 
@@ -487,8 +491,9 @@ is, or until the page goes.
 
 **What the page tells a person** (`Browser.say`) is above the arc of tools for as long as it takes to read, at least six
 seconds in which the page is seen. Up to three messages are up at once, each below those before it, or fewer where they
-would reach the bars at the top. The others wait for a place. A press on one takes it away. What is said again while it is
-up is said once, and a name of more than 40 characters lacks its middle.
+would reach the bars at the top. The others wait for a place. One that is too long for the page by itself scrolls. A press
+on one takes it away. What is said again while it is up is said once, and a name of more than 30 characters lacks its
+middle.
 
 **Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
 ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The

@@ -54,9 +54,7 @@ pub fn Page.unpack(mut p: Page, file: str, version: f64, whole: bool, canvas: st
     }
     let _ = p.open_new(on.title, [board.Item { src: names.get(i.src) ?? "", ..i.clone() } for i in from_below(on)])
     let lost = shown.len() - names.len() + lost_on(on)
-    let says: Vec<str> = []
-    if !whole { says.push("“$file” isn’t as Vampire saved it. Look over the canvas it opened.") }
-    if lost > 0 { says.push("${if lost == 1 { "A picture in “$file” is" } else { "$lost pictures in “$file” are" }} missing or damaged. The canvas is without ${if lost == 1 { "it" } else { "them" }}.") }
-    if !says.is_empty() { Browser.say(std.text.join(says, " "), false) }
+    let gone = if lost == 1 { "a picture in it is missing or damaged" } else { "$lost pictures in it are missing or damaged" }
+    if !whole { Browser.say("“$file” isn’t as Vampire saved it${if lost > 0 { ", and $gone" } else { "" }}. Look over the canvas it opened.", false) } else if lost > 0 { Browser.say("“$file” was opened, but $gone.", false) }
     p.rouse()
 }

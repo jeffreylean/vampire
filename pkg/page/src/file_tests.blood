@@ -72,9 +72,9 @@ test "a canvas opens without the pictures that aren't in its file, also when thi
         w.store.pics.insert(here.clone())
         w.unpack(1.0, true, "{\"title\":\"Bats\",\"items\":[${image("a", here)},${image("b", "b.png")},${image("c", here)}]}", [("b.png", png(2))])
         assert w.open_board().title == "Bats" && shown_on(w.open_board()) == ["", name_of(png(2)) ?? "", ""]
-        assert w.heard("say A picture in “Bats.vampire” is missing or damaged. The canvas is without it.")
+        assert w.heard("say “Bats.vampire” was opened, but a picture in it is missing or damaged.")
         w.unpack(1.0, true, "{\"items\":[${image("a", "a.png")},${image("b", "b.png")}]}", [("b.png", [])])
-        assert shown_on(w.open_board()) == ["", ""] && w.heard("say 2 pictures in “Bats.vampire” are missing or damaged. The canvas is without them.")
+        assert shown_on(w.open_board()) == ["", ""] && w.heard("say “Bats.vampire” was opened, but 2 pictures in it are missing or damaged.")
     }
 }
 
@@ -88,7 +88,7 @@ test "a picture that was missing once is missing in every file of the canvas fro
         let file = starting(w.take_said(), "save ")[0].clone()
         assert file.starts_with("save Canvas.vampire 1 [\"${name_of(png(2)) ?? ""}\"] $head")
         w.unpack(1.0, true, file[(file.find(head) ?? 0) + head.len()..], [(name_of(png(2)) ?? "", png(2))])
-        assert shown_on(w.open_board()) == ["", name_of(png(2)) ?? ""] && w.heard("say A picture in “Bats.vampire” is missing or damaged. The canvas is without it.")
+        assert shown_on(w.open_board()) == ["", name_of(png(2)) ?? ""] && w.heard("say “Bats.vampire” was opened, but a picture in it is missing or damaged.")
     }
 }
 
@@ -99,7 +99,7 @@ test "a file that has changed since it was saved opens as far as it can be read,
         w.unpack(1.0, false, "{\"title\":\"Bats\",\"items\":[${image("a", "a.png")}]}", [("a.png", png(1))])
         assert w.open_board().title == "Bats" && w.is_even() && w.said.contains(says)
         w.unpack(1.0, false, "{\"items\":[${image("a", "a.png")}]}", [])
-        assert w.said.contains("$says A picture in “Bats.vampire” is missing or damaged. The canvas is without it.")
+        assert w.said.contains("say “Bats.vampire” isn’t as Vampire saved it, and a picture in it is missing or damaged. Look over the canvas it opened.")
         w.unpack(1.0, false, "{\"items\":[", [])
         assert w.heard("say “Bats.vampire” can’t be opened. It isn’t a Vampire canvas, or it is damaged.")
     }

@@ -62,7 +62,7 @@ const enter = () => navigator.locks?.request(DOOR, { mode: 'shared' }, () => new
 // it couldn't keep, or has copied it. This one has them from then on, so nothing that it ever showed is missing here.
 // `LITTER` is there as long as there may be such.
 const LITTER = 'litter'
-const litters = () => { try { localStorage.setItem(LITTER, crypto.randomUUID()) } catch {} }
+const litters = () => localStorage.setItem(LITTER, crypto.randomUUID())
 async function sweep() {
   try {
     const which = localStorage.getItem(LITTER)
@@ -87,21 +87,33 @@ async function each_loose(into, does) {
   loose.forEach(does)
 }
 
-// The pictures that only this page has.
+// The pictures that the database hasn't got from this page yet, or hasn't any more.
 const given = new Map()
 export const own = (src, bytes) => given.set(src, new Blob([bytes]))
-/** Look for a picture. When it is nowhere, another page may be the only one that has it, and is asked to share it. */
+// Those that were nowhere when they were looked for, and those that came for them and aren't kept yet.
+const missed = new Set(), owed = new Set()
+/** Look for a picture. When it is nowhere, another page may still have it, and is asked for it. */
 export async function find(src) {
   const file = given.get(src) ?? (db && await done(db.transaction('pictures').objectStore('pictures').get(src)))
-  if (!file) tabs.postMessage({ wants: src })
+  if (!file) {
+    missed.add(src)
+    tabs.postMessage({ wants: src })
+  }
   return file
 }
-/** What another page says: something was kept, or it wants a picture. */
+/** What another page says: that something was kept, that it wants a picture, or here it is. */
 export function hear(said) {
-  if (!said.wants) return tell({ Stirred: said })
-  if (!db || !given.has(said.wants)) return
-  litters()
-  ask({ canvas: '', shares: said.wants })
+  if (said.wants) {
+    if (given.has(said.wants)) tabs.postMessage({ shares: said.wants, file: given.get(said.wants) })
+  } else if (!said.shares) tell({ Stirred: said })
+  else if (missed.delete(said.shares)) {
+    given.set(said.shares, said.file)
+    tell({ Stirred: { canvas: '', pictured: true } })
+    // What names it may be kept already.
+    if (!db) return
+    owed.add(said.shares)
+    ask({ canvas: '', picture: said.shares })
+  }
 }
 
 const srcs = text => Array.from(text.matchAll(/"src":"(.*?)"/g), m => m[1])
@@ -128,7 +140,7 @@ async function write(all) {
   let pictured = false
   await at_once(async into => {
     const there = new Set(await done(into('canvases').getAllKeys()))
-    for (const { canvas, row, heard, entries = [], board, trash, shares } of all) {
+    for (const { canvas, row, heard, entries = [], board, trash, picture } of all) {
       if (is_gone(canvas) && !there.has(canvas)) continue
       // A page that hasn't heard all there is can't be sure of the row.
       if (row) into('log').index('of').getKey(IDBKeyRange.bound([canvas, heard], [canvas, Infinity], true)).onsuccess = e => {
@@ -142,7 +154,9 @@ async function write(all) {
           e.stopPropagation()
         }
       }
-      for (const src of shares ? [shares] : srcs_of({ entries })) if (given.has(src)) into('pictures').getKey(src).onsuccess = e => {
+      // Nothing may name it any more, once there is room. But that is no reason to keep nothing.
+      if (picture && given.has(picture)) try { litters() } catch {}
+      for (const src of picture ? [picture] : srcs_of({ entries })) if (given.has(src)) into('pictures').getKey(src).onsuccess = e => {
         kept.add(src)
         if (e.target.result !== undefined) return
         into('pictures').put(given.get(src), src)
@@ -153,25 +167,25 @@ async function write(all) {
       if (trash === false) into('trash').delete(canvas)
     }
   })
-  for (const src of kept) given.delete(src)
+  for (const src of kept) { given.delete(src); owed.delete(src) }
   return pictured
 }
 
 // Delete canvases for good, each `known` by which time it was thrown away. What pages left for them goes as well.
-// Answers what is new.
+// Answers what is new. When there is no room to remember that they are gone, they stay.
 async function clear({ known }) {
-  litters()
   const gone = await at_once(async into => {
     const [names, all] = await Promise.all([into('trash').getAllKeys(), into('trash').getAll()].map(done))
     const gone = names.filter((_, i) => known.includes(thrown(all[i]).id))
+    litters()
     for (const canvas of gone) {
-      try { localStorage.setItem(GONE + canvas, '') } catch {}
+      localStorage.removeItem(`view/${canvas}`)
+      localStorage.setItem(GONE + canvas, '')
       for (const { n } of await log_of(into, canvas)) into('log').delete(n)
       for (const name of ['canvases', 'boards', 'trash']) into(name).delete(canvas)
     }
     return gone
   })
-  for (const canvas of gone) localStorage.removeItem(`view/${canvas}`)
   for (const name of left()) {
     const all = left_in(name), stay = all.filter(c => !gone.includes(c.canvas))
     if (!stay.length) localStorage.removeItem(name); else if (stay.length < all.length) localStorage.setItem(name, JSON.stringify(stay))
@@ -253,7 +267,7 @@ async function keep() {
     for (const c of lost) if (c.entries.length) failed.add(c.canvas)
     for (const canvas of new Set(lost.map(c => c.canvas))) tell({ Unkept: { canvas } })
     if (now.some(c => 'trash' in c || c.known)) tell({ Trouble: { why: 'This browser didn’t let the page change what is in the trash.' } })
-    for (const c of now) if (c.shares) setTimeout(ask, 5000, c)
+    for (const c of now) if (owed.has(c.picture)) setTimeout(ask, 5000, c)
     return
   }
   tell_all(news)
@@ -262,7 +276,11 @@ async function keep() {
   navigator.storage?.persist?.()
 }
 
-export const append = ({ canvas, title, changed, items, ...rest }) => ask({ canvas, row: { title, changed, items }, ...rest })
+export function append({ canvas, title, changed, items, ...rest }) {
+  ask({ canvas, row: { title, changed, items }, ...rest })
+  // One that is nowhere is to come from another page now, while that is there, and not only once somebody looks at it.
+  for (const src of srcs_of(rest)) find(src).catch(() => {})
+}
 export const board = (canvas, n, text) => ask({ canvas, board: { n, text } })
 export const trash = (canvas, on) => ask({ canvas, trash: on })
 export const empty_trash = known => ask({ known })
@@ -281,7 +299,7 @@ export function leave() {
 addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) take_up() })
 
 /** Whether the page can go without losing anything: pictures can't be left. */
-export const can_leave = () => !failed.size && !under_way().flatMap(srcs_of).some(src => given.has(src)) && waiting().length < ROOM
+export const can_leave = () => !failed.size && !owed.size && !under_way().flatMap(srcs_of).some(src => given.has(src)) && waiting().length < ROOM
 
 /** Tell the page of all canvases, once what was asked for before is through. */
 export async function list() {
