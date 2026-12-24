@@ -181,3 +181,14 @@ test "a deed that was written down can still be undone, and only as far as nobod
         assert b.inverse(Deed.read(out)?) == b.inverse(deed)
     }
 }
+
+test "a link leads to the web, to a mail address or to a canvas, and to nothing else" {
+    for q in [
+        ("", true), ("https://example.com/a?b=c", true), ("http://localhost:3000/x", true), ("mailto:me@example.com?subject=a", true), ("canvas:notes-1.2", true)
+        ("example.com", false), ("javascript:x", false), ("file:///x", false), ("data:text/html,x", false), ("//example.com", false), ("canvas:", false), ("canvas:a b", false), (" mailto:me@example.com", false)
+    ] {
+        let i = Item.new("i", .Rect)
+        i.link = q.0.clone()
+        assert why_not(asked([.Put { item: move i, top: true }]), blank()).is_empty() == q.1
+    }
+}

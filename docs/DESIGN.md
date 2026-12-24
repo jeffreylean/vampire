@@ -56,7 +56,7 @@ them, so an agent's typo never passes silently.
 | `bold` | with text | false |
 | `align` | with text | `left` `center` `right`; `center` in shapes |
 | `group` | all | `""`. Nested groups are a path, outermost first: `"g1/g2"` |
-| `link` | all | `""`, a web address, or `canvas:<name>` |
+| `link` | all | `""`, a web address, a mail address after `mailto:`, or `canvas:<name>` |
 | `lock` | all | false |
 | `by` | all | who made it; `board.stamp` fills in the entry's `by` when it is left out |
 | `from` `to` | arrow | an end, below |

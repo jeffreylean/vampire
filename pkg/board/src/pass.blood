@@ -98,7 +98,7 @@ priv fn Form.can(f: Form, most: u64) -> str {
     let what = match f {
         .Any => "a text"
         .Path => "names of a-z A-Z 0-9 _ - . with / between them"
-        .Link => "\"\", an address that starts with http:// or https://, or canvas:<name>"
+        .Link => "\"\", an address that starts with https://, http:// or mailto:, or canvas:<name>"
         .File => "a file's name of a-z A-Z 0-9 _ - . that doesn't start with a dot"
     }
     "$what, at most $most bytes"
@@ -108,7 +108,7 @@ priv fn Form.fits(f: Form, s: str) -> bool {
     match f {
         .Any => true
         .Path => is_path(s)
-        .Link => s.starts_with("https://") || s.starts_with("http://") || s.starts_with("canvas:") && is_name(s[7..])
+        .Link => s.starts_with("https://") || s.starts_with("http://") || s.starts_with("mailto:") || s.starts_with("canvas:") && is_name(s[7..])
         .File => is_name(s) && !s.starts_with(".")
     }
 }
