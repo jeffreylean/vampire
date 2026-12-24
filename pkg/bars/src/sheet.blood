@@ -131,7 +131,7 @@ priv fn Bars.trash(b: Bars, mut p: Pane, f: Front, x: f32, top: f32, w: f32) {
     }
     b.rule(mut p, box(x, y, w, 1.0))
     y += 4.0
-    if f.asks is .Some(.Trash { names }) { b.question(mut p, "Delete them for good?", .Empty { names: names.clone() }, "Delete", x, y, w) } else { let _ = b.worded(mut p, .DoubtAll, "Empty the trash", x + 4.0, y, TAP, .Quiet, false) }
+    if f.asks is .Some(.Trash { all }) { b.question(mut p, "Delete them for good?", .Empty { all: all.clone() }, "Delete", x, y, w) } else { let _ = b.worded(mut p, .DoubtAll, "Empty the trash", x + 4.0, y, TAP, .Quiet, false) }
 }
 
 priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {

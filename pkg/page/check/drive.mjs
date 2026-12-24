@@ -4,7 +4,8 @@
 // The parts run side by side, each with an address and so a storage of its own; the timed one runs after
 // them, alone. Only what is started here is stopped.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -106,6 +107,12 @@ async function red(t, w, h) {
     return btoa(new Uint8Array(await (await g.canvas.convertToBlob()).arrayBuffer()).reduce((all, b) => all + String.fromCharCode(b), ""))
   }, w, h), "base64")
   return file
+}
+
+/** The text of a canvas file as the page saves it: with a sum over all that is before that. */
+const sealed = made => {
+  const text = JSON.stringify(made).slice(0, -1)
+  return `${text},"sum":"${createHash("sha256").update(text).digest("hex")}"}`
 }
 
 /** How much room the browser has for a site, and that there is none. */
@@ -819,8 +826,9 @@ const parts = {
   async copied(s) {
     const { room, none } = quota(s)
     await room(2e6)
-    const { t, name } = await canvas(s, [], { title: "First" }), u = await s.tab(await s.make("Second"))
-    await t.drop(300, 500, await red(t, 200, 100))
+    const second = await s.make("Second"), { t, name } = await canvas(s, [], { title: "First" }), u = await s.tab(second)
+    const picture = await red(t, 200, 100)
+    await t.drop(300, 500, picture)
     const [{ src }] = await has(s, name, all => all.length === 1)
     await until("the picture", async () => await t.pixel(300, 500) === "e03050")
     // Even this takes some room, so it comes first, and the page isn't told.
@@ -837,6 +845,38 @@ const parts = {
     await room(2e6)
     await until("the page to be at ease", async () => !await warns(t))
     assert.deepEqual([(await s.list()).map(c => c.title).sort(), await s.pictures()], [["First copy", "Second"], [src]])
+
+    // It is copied, but pasted on a page that never had it when it is nowhere any more, and there is no room for that
+    // either. Its file is all it takes then.
+    await t.key("a", META)
+    const html = await t.eval(() => {
+      // The real clipboard is for the part `clipboard`, which runs meanwhile.
+      navigator.clipboard.write = async () => {}
+      const clipboardData = new DataTransfer()
+      document.dispatchEvent(new ClipboardEvent("copy", { clipboardData }))
+      return clipboardData.getData("text/html")
+    })
+    assert(html.includes(src))
+    await s.trash(await t.name())
+    await until("the list to have it", async () => /^Trash, 1$/m.test(await says(u)))
+    if (!/^Empty the trash$/m.test(await says(u))) await u.press("Trash, 1")
+    await u.press("Empty the trash")
+    await u.press("Delete")
+    await until("the picture to be gone again", async () => (await s.pictures()).length === 0)
+    await u.key("Escape")
+    await none()
+    await u.eval(html => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text/html", html)
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+    }, html)
+    await until("the page to say so", () => warns(u))
+    await u.drop(300, 500, picture)
+    await until("the picture", async () => await u.pixel(300, 500) === "e03050")
+    await room(2e6)
+    await until("the page to be at ease", async () => !await warns(u))
+    await has(s, second, all => all.length === 2 && all.every(i => i.src === src))
+    assert.deepEqual(await s.pictures(), [src])
   },
 
   // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:
@@ -1291,6 +1331,8 @@ const parts = {
     const was = await t.read()
     assert.deepEqual(saved.pictures, { [was.items.at(-1).src]: readFileSync(picture).toString("base64") })
     assert(!JSON.stringify(saved).includes(was.name), "nothing says which canvas it was here")
+    const { sum, ...rest } = saved
+    assert.equal(sealed(rest), readFileSync(file, "utf8"))
     await t.send("Storage.clearDataForOrigin", { origin: s.url, storageTypes: "all" })
     await t.reload()
     assert.deepEqual((await t.read()).items, [], "nothing is left")
@@ -1310,6 +1352,23 @@ const parts = {
     }))
     await t.still()
     await shots(t, "opened-canvas")
+    assert.doesNotMatch(await says(t), /vampire” is/)
+
+    // A picture that isn't in a file isn't in the next one either, and the person is told each time.
+    const without = join(to, "Without.vampire")
+    writeFileSync(without, sealed({ ...rest, canvas: { ...rest.canvas, title: "Without" }, pictures: {} }))
+    const opens = async file => {
+      const from = await t.name()
+      await t.drop(300, 300, file)
+      await until("the new canvas", async () => { const c = await t.read(); return c?.title === "Without" && c.name !== from })
+      await until("the page to say so", async () => (await says(t)).includes("vampire” is missing or damaged. The canvas is without it."))
+    }
+    await opens(without)
+    rmSync(without)
+    await t.do("save vampire")
+    await until("the page to say so", async () => (await says(t)).includes("A picture on this canvas can’t be found. The file is without it."))
+    await until("the next file", () => { try { return JSON.parse(readFileSync(without)) } catch {} })
+    await opens(without)
   },
 
   async opening(s) {
@@ -1317,7 +1376,7 @@ const parts = {
     const picture = await red(t, 200, 100), to = folder()
     const saved = (title, more) => {
       const file = join(to, `${title}.vampire`)
-      writeFileSync(file, JSON.stringify({ vampire: 1, canvas: { title, items: [{ id: "i", text: title }] }, pictures: {}, ...more }))
+      writeFileSync(file, sealed({ vampire: 1, canvas: { title, items: [{ id: "i", text: title }] }, pictures: {}, ...more }))
       return file
     }
     const titles = async () => (await s.list()).map(c => c.title).sort()
@@ -1345,6 +1404,21 @@ const parts = {
       await until("another canvas", async () => (await t.read())?.title !== title)
     }
     assert.equal((await s.pictures()).length, 2)
+
+    // Something in the file has changed since it was saved, and it can be read all the same: a number, a letter that
+    // is none any more, or something that is there twice.
+    for (const [title, from, to] of [["Far", `"x":123`, `"x":1e999`], ["Letter", "Letter!", Buffer.from([0x4c, 0xff])], ["Doubled", `"text"`, `"text":"Other","text"`]]) {
+      const file = saved(title, { canvas: { title, items: [{ id: "i", x: 123, text: `${title}!` }] } }), was = readFileSync(file), at = was.indexOf(from)
+      assert(at > 0)
+      writeFileSync(file, Buffer.concat([was.subarray(0, at), Buffer.from(to), was.subarray(at + from.length)]))
+      await t.drop(300, 300, file)
+      await until("the new canvas", async () => (await t.read())?.title === title)
+      await until("the page to say so", async () => (await says(t)).includes(`“${title}.vampire” isn’t as Vampire saved it. Look over what is on this canvas.`))
+      if (title === "Far") await shots(t, "changed-file")
+      await until("it to be kept", async () => (await s.list()).some(c => c.title === title))
+      await s.trash(await t.name())
+      await until("another canvas", async () => (await t.read())?.title !== title)
+    }
     await t.go(`${s.url}/#${name}`)
     await until("the canvas that was open before", async () => await t.name() === name)
 
@@ -1423,14 +1497,22 @@ const parts = {
     await t.press("Empty the trash")
     await shots(t, "trash-question")
     assert.equal((await s.log(old)).length > 0 && await u.name(), old)
-    // Another page throws one away after the person was asked.
-    const late = await s.make("Late")
+    // Another page throws one away after the person was asked, and has another one out of the trash for a while.
+    const late = await s.make("Late"), v = await s.tab(kept)
     await s.trash(late)
-    await until("the list to have it", async () => /^Trash, 3$/m.test(await says(t)))
+    await v.press("Canvases")
+    await v.press("Trash, 3")
+    await v.press("Bring back Worn")
+    await until("the canvas to be back", async () => await v.name() === worn && (await v.read())?.items.length === 2)
+    await box(v, 200)
+    await v.do("trash")
+    await until("the page to leave it", async () => await v.name() !== worn)
+    await v.close()
+    await until("the list to have both", async () => /^Trash, 3$/m.test(await says(t)))
     await t.press("Delete")
     await until("the other page to leave it", async () => await u.name() !== old)
-    assert.deepEqual([(await s.list()).map(c => c.title), await s.log(old), await s.log(worn), (await s.log(late)).length, await s.pictures()], [["Kept"], [], [], 1, [src]])
-    await until("only that in the trash", async () => /^Trash, 1$/m.test(await says(t)))
+    assert.deepEqual([(await s.list()).map(c => c.title), await s.log(old), (await s.log(worn)).length, (await s.log(late)).length, await s.pictures()], [["Kept"], [], 3, 1, [src]])
+    await until("only those in the trash", async () => /^Trash, 2$/m.test(await says(t)))
     await t.press("Empty the trash")
     await t.press("Delete")
     await until("the trash to be gone", async () => !/^Trash/m.test(await says(t)))

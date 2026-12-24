@@ -22,9 +22,8 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
             Browser.trash(name, false)
             p.go(name, true)
         }
-        .Empty { names } => {
-            for name in names { Browser.keep("view/$name", "") }
-            Browser.empty_trash(names)
+        .Empty { all } => {
+            Browser.empty_trash([Tossed { canvas: t.canvas.name.clone(), at: t.at } for t in all])
             Browser.list()
         }
         .List => Browser.list()

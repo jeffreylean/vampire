@@ -228,7 +228,7 @@ histories, and they ask for different things:
 
 ## What the browser keeps
 
-The database `vampire` in IndexedDB, version 2:
+The database `vampire` in IndexedDB, version 3:
 
 | Store | Key | Value |
 |---|---|---|
@@ -237,6 +237,9 @@ The database `vampire` in IndexedDB, version 2:
 | `log` | `n`, which the browser counts up | `{n, canvas, key, text}`, `text` as `Entry.write` writes it with an `n` of 0; no two have one `key` |
 | `boards` | name | `{n, text}`, the board after entry `n` as `Board.write` writes it |
 | `pictures` | `src` | the file, for all canvases |
+
+Version 2 had the same stores, and they stay as they are. Its pages didn't know that a canvas can be deleted for good
+and would put pictures back, so the new number has them close the database and ask to be loaded again.
 
 The browser puts the log in order. A page adds to its end at once, without reading it first or asking anybody,
 and every page reads what comes after the last entry it has. Transactions that write run one after the other
@@ -263,8 +266,9 @@ waits.
 | `append(Append)` | adds entries to the log and puts the row in place of the one before, all of it or nothing | `News.Stirred { canvas, pictured }` on every page, or `News.Unkept { canvas }` |
 | `board(canvas, n, text)` | keeps the board after entry `n` in place of the one before | |
 | `trash(canvas, on)` | puts a canvas in the trash, or takes it out | `News.Stirred` on every page |
-| `empty_trash(known)` | deletes those of the canvases `known` for good that are still in the trash | `News.Stirred` on every page, for each |
+| `empty_trash(known)` | deletes those of the canvases `known`, each `{canvas, at}`, for good that have been in the trash since `at` | `News.Stirred` on every page, for each |
 | `own(src, bytes)` | keeps a picture, together with the first append that names it | |
+| `save(name, head, pictures, lost)` | saves a canvas as a file, with the bytes of its pictures | `News.Trouble`, when some are missing |
 | `picture(src, side)` | loads a picture, at most `side` pixels long | `canvas_picture`, or `News.Lost { src, none }` |
 
 What is asked for in one go is one transaction, and one runs after the other. After entries that couldn't be
@@ -273,13 +277,15 @@ hasn't seen in the log. So an entry never gets there ahead of an earlier one.
 
 Emptying the trash is a transaction of its own that only deletes: the rows, logs and boards of the canvases in it,
 and each picture they name that no entry of another canvas does. So it works when there is no room. The page says in
-`known` which canvases were in the trash when the person was asked, so one that another page has thrown away since
-stays.
+`known` which canvases were in the trash when the person was asked, and since when. So one that another page has
+thrown away since stays, and so does one that was brought back, also when it is in the trash again.
 
 A picture goes in with the entries that name it, unless it is there. So the database has the pictures that its logs
 name, and no others. An entry that waits for room may name one that is there only for a canvas that another page then
-deletes. So from the moment an append names a picture until it is kept, JavaScript holds the file, and puts it in
-again if it is gone by then. It also holds those in what was copied or pasted last.
+deletes. So every append takes the files of the pictures it names along, wherever the page has them at that moment, and
+puts in again what is gone by then. Those of appends that couldn't be kept wait for the one that comes `again`.
+JavaScript also holds the files in what was copied or pasted last. A picture that is nowhere can still be named, by
+something pasted from another page. It is kept as soon as its file is put down, on any canvas.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its
 beginning is worse than none, so an `Append` says whether it `follows` others. One that does is dropped when there is
@@ -316,14 +322,16 @@ whether to go. So up to five pages that go at once have room for what they leave
 `<title>.vampire` has a canvas to keep outside the browser. It is JSON:
 
 ```json
-{"vampire": 1, "canvas": …, "pictures": {"<src>": "<base64>"}}
+{"vampire":1,"canvas":…,"pictures":{"<src>":"<base64>"},"sum":"<SHA-256>"}
 ```
 
 `vampire` is the version of the file, and `canvas` what `Board.write` writes: the canvas as it looks, without its
-log and without the name it has in this browser. `pictures` has every picture it shows, once.
+log and without the name it has in this browser. `pictures` has every picture it shows, once. `sum` is a hash, in 64
+hexadecimal digits, of all bytes before `,"sum"`, and nothing comes after it.
 
-Blood writes all but the pictures (`page.head_of`), and `file.js` puts those in as they are kept. One that can't be
-found is left out, and the person is told.
+Blood writes the canvas (`page.head_of`), and `file.js` puts in the pictures as they are kept, and the sum. A picture
+that can't be found is left out, and the person is told. So they are of one that was missing before, when the canvas
+came from a file without it.
 
 A file is opened by choosing it in the sheet of canvases or by dropping it on the page, and becomes a new canvas.
 `file.js` takes the JSON apart and reads each picture like one that is put down, so what isn't a picture is left out.
@@ -331,8 +339,9 @@ A file is opened by choosing it in the sheet of canvases or by dropping it on th
 it in that one call. `Canvas.read` checks the canvas as it checks a kept one. Each picture that the canvas shows is
 named by a hash of its bytes, and the items follow: what a file calls a picture counts only in the file. So a file
 can't put other bytes in place of a picture that is here, nor show one that is here without having it. When pictures
-are missing or damaged, the canvas opens without them, and the person is told. A file that has no canvas, one with two
-items of one id, or a newer version opens nothing and leaves nothing behind.
+are missing or damaged, the canvas opens without them, and the person is told. When the sum isn't right, something in
+the file has changed since it was saved. It opens as far as it can be read, and the person is told to look it over. A
+file that has no canvas, one with two items of one id, or a newer version opens nothing and leaves nothing behind.
 
 ## The page's copy
 
@@ -377,8 +386,9 @@ is sure. Once nothing more is to come, every page has all there is, the list it 
 warns any more. And that always comes, unless the browser never has room again.
 
 When a page empties the trash with a canvas in it that another works on, nothing of that canvas comes back, and both
-leave it. The pictures that are kept are those that the logs name, also when one was put on a second canvas while the
-first was deleted.
+leave it. One that another page has brought back since the person saw it in the trash isn't deleted. The pictures that
+are kept are those that the logs name, also when one was put on a second canvas while the first was deleted, or when one
+was pasted that is nowhere and its file is put down later.
 
 ## The page
 

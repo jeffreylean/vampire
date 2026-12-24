@@ -19,17 +19,25 @@ const base64 = blob => new Promise((yes, no) => {
   r.readAsDataURL(blob)
 })
 
-export async function save(name, head, pictures) {
+// The file ends with a sum over all that is before it, so that it shows when anything in it has changed.
+const end_of = async bytes => `,"sum":"${Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('')}"}`
+const END = 74
+const is_whole = async bytes => new TextDecoder().decode(bytes.subarray(-END)) === await end_of(bytes.subarray(0, -END))
+
+export async function save(name, head, pictures, lost) {
   const there = []
   for (const src of pictures) {
     try { there.push(`${JSON.stringify(src)}:"${await base64(await find(src))}"`) } catch {}
   }
-  let text
+  let whole
   // A text that is too long to make would be too long to read as well.
-  try { text = `${head},"pictures":{${there}}}` } catch { return trouble('The pictures on this canvas are too large to go in one file.') }
+  try {
+    const bytes = new TextEncoder().encode(`${head},"pictures":{${there}}`)
+    whole = new Blob([bytes, await end_of(bytes)])
+  } catch { return trouble('The pictures on this canvas are too large to go in one file.') }
   // A browser may put an ending of its own after the name when it knows the kind.
-  file(name, 'application/octet-stream', text)
-  const lost = pictures.length - there.length
+  file(name, 'application/octet-stream', whole)
+  lost += pictures.length - there.length
   if (lost) trouble(lost === 1 ? 'A picture on this canvas can’t be found. The file is without it.' : `${lost} pictures on this canvas can’t be found. The file is without them.`)
 }
 
@@ -46,8 +54,12 @@ function bytes_of(text) {
  *  that can't be read: it tells the person. */
 export async function unpack(files) {
   for (const f of files) {
-    let made
-    try { made = JSON.parse(await f.text()) } catch {}
+    let made, whole = false
+    try {
+      const bytes = new Uint8Array(await f.arrayBuffer())
+      made = JSON.parse(new TextDecoder().decode(bytes))
+      whole = await is_whole(bytes)
+    } catch {}
     const { vampire, canvas, pictures } = made ?? {}, there = [], packed = []
     for (const [src, text] of Object.entries(pictures ?? {})) {
       try {
@@ -58,7 +70,7 @@ export async function unpack(files) {
     }
     try {
       const all = new Uint8Array(await new Blob(there).arrayBuffer())
-      call('unpack', f.name, typeof vampire === 'number' ? vampire : NaN, JSON.stringify(canvas) ?? '', JSON.stringify(packed), all)
+      call('unpack', f.name, typeof vampire === 'number' ? vampire : NaN, +whole, JSON.stringify(canvas) ?? '', JSON.stringify(packed), all)
     } catch { trouble(`“${f.name}” is too large to open here.`) }
   }
 }

@@ -1,8 +1,8 @@
 /// A canvas as a file, to keep outside the browser and to open again.
 namespace page
 
-/// The file is JSON: `{"vampire":1,"canvas":…,"pictures":{"<src>":"<base64>"}}`. The canvas is as
-/// `board.Board.write` writes it, without what only this browser calls it.
+/// The file is JSON: `{"vampire":1,"canvas":…,"pictures":{"<src>":"<base64>"},"sum":"<SHA-256>"}`. The canvas is as
+/// `board.Board.write` writes it, without what only this browser calls it. The sum is over all that is before it.
 priv const VERSION: u64 = 1
 
 /// The file up to its pictures, which the browser puts in.
@@ -19,14 +19,18 @@ fn pictures_on(b: board.Board) -> Set<str> {
     move out
 }
 
+/// How many items are to show a picture and name none: it was missing when they were opened from a file.
+fn lost_on(b: board.Board) -> u64 { b.slots.count({ s => s.item.kind is .Image && s.item.src.is_empty() }) }
+
 /// A picture in a file: what it is called there, and how many bytes it has.
 @derive(std.Json)
 pub struct Packed { src: str, size: u64 }
 
-/// Open the canvas in a file as a new one. `bytes` has its pictures one after the other, in the order of `pictures`.
+/// Open the canvas in a file as a new one. `whole` is whether the file is as it was saved: if not, the person is told,
+/// for what is in it may have changed. `bytes` has its pictures one after the other, in the order of `pictures`.
 /// What a file calls a picture counts only there: here it is called by what is in it, like all others, and one whose
 /// bytes aren't in the file is none, whatever this browser has.
-pub fn Page.unpack(mut p: Page, file: str, version: f64, canvas: str, pictures: Vec<Packed>, bytes: [u8]) needs { Browser, std.sys.Clock, std.sys.Random } {
+pub fn Page.unpack(mut p: Page, file: str, version: f64, whole: bool, canvas: str, pictures: Vec<Packed>, bytes: [u8]) needs { Browser, std.sys.Clock, std.sys.Random } {
     if version > VERSION.to_f64() {
         Browser.say("“$file” was made by a newer Vampire. Load this page again, then open it once more.", false)
         return
@@ -49,7 +53,10 @@ pub fn Page.unpack(mut p: Page, file: str, version: f64, canvas: str, pictures: 
         }
     }
     let _ = p.open_new(on.title, [board.Item { src: names.get(i.src) ?? "", ..i.clone() } for i in from_below(on)])
-    let lost = shown.len() - names.len()
-    if lost > 0 { Browser.say("${if lost == 1 { "A picture in “$file” is" } else { "$lost pictures in “$file” are" }} missing or damaged. The canvas is without ${if lost == 1 { "it" } else { "them" }}.", false) }
+    let lost = shown.len() - names.len() + lost_on(on)
+    let says: Vec<str> = []
+    if !whole { says.push("“$file” isn’t as Vampire saved it. Look over what is on this canvas.") }
+    if lost > 0 { says.push("${if lost == 1 { "A picture in “$file” is" } else { "$lost pictures in “$file” are" }} missing or damaged. The canvas is without ${if lost == 1 { "it" } else { "them" }}.") }
+    if !says.is_empty() { Browser.say(std.text.join(says, " "), false) }
     p.rouse()
 }

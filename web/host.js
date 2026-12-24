@@ -136,7 +136,7 @@ const host = {
   host_picture: (s, sn, side) => picture(words(s, sn), side >>> 0),
   host_glyph: (c, face, size, t, tn, wide) => glyph(c >>> 0, face, size, words(t, tn), wide),
   host_file: (n, nn, k, kn, b, bn) => file(words(n, nn), words(k, kn), bytes(b, bn).slice()),
-  host_save: (n, nn, h, hn, p, pn) => void save(words(n, nn), words(h, hn), JSON.parse(words(p, pn))),
+  host_save: (n, nn, h, hn, p, pn, lost) => void save(words(n, nn), words(h, hn), JSON.parse(words(p, pn)), lost),
   host_art: (n, nn, px, pn, w) => art(words(n, nn), new Uint8ClampedArray(memory(), px >>> 0, (pn >>> 0) * 4).slice(), w),
 }
 

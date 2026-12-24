@@ -54,13 +54,14 @@ pub fn canvas_place(page: u64, canvas: [u8], w: f32, h: f32, dropped: u32, x: f3
     provide { Browser.Live, Browser.Clock, Browser.Random } { p.place(std.text.from_utf8_lossy(canvas), w, h, if dropped != 0 { .Some(pixel.pt(x, y)) } else { .None }, nth, bytes) }
 }
 
-/// A file with a canvas: `version` and `canvas` as they are there, and `pictures` as JSON of `Packed`, with their `bytes`.
+/// A file with a canvas: whether it is `whole`, `version` and `canvas` as they are there, and `pictures` as JSON of
+/// `Packed`, with their `bytes`.
 @export("canvas_unpack")
-pub fn canvas_unpack(page: u64, file: [u8], version: f64, canvas: [u8], pictures: [u8], bytes: [u8]) needs { Js } {
+pub fn canvas_unpack(page: u64, file: [u8], version: f64, whole: u32, canvas: [u8], pictures: [u8], bytes: [u8]) needs { Js } {
     let all = try { std.json.decode<Vec<Packed>>(std.text.from_utf8_lossy(pictures))? } catch { std.json.Bad { .. } => return }
     let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
     defer { std.hot.box_put<Page>(page, move p) }
-    provide { Browser.Live, Browser.Clock, Browser.Random } { p.unpack(std.text.from_utf8_lossy(file), version, std.text.from_utf8_lossy(canvas), all, bytes) }
+    provide { Browser.Live, Browser.Clock, Browser.Random } { p.unpack(std.text.from_utf8_lossy(file), version, whole != 0, std.text.from_utf8_lossy(canvas), all, bytes) }
 }
 
 @export("canvas_glyph")

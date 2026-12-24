@@ -18,9 +18,9 @@ pub shareable service Browser {
     fn board(canvas: str, n: u64, text: str);
     /// Put a canvas in the trash, or take it out.
     fn trash(canvas: str, on: bool);
-    /// Delete those of the canvases `known` for good that are still in the trash: with their logs, and the pictures
-    /// that no other canvas names.
-    fn empty_trash(known: Vec<str>);
+    /// Delete those of the canvases `known` for good that have been in the trash since then: with their logs, where the
+    /// person was on them, and the pictures that no other canvas names.
+    fn empty_trash(known: Vec<Tossed>);
     /// Keep a text beyond this page, or forget it with "".
     fn keep(key: str, value: str);
     fn kept(key: str) -> str;
@@ -51,8 +51,9 @@ pub shareable service Browser {
     fn glyph(l: pixel.Lack, text: str, wide: f32);
     /// Save a file, or a picture as a PNG; one without a name is for the clipboard.
     fn file(name: str, kind: str, bytes: Vec<u8>);
-    /// Save a canvas: `head` as `head_of` writes it, and with it the bytes of its pictures.
-    fn save(name: str, head: str, pictures: Vec<str>);
+    /// Save a canvas: `head` as `head_of` writes it, and with it the bytes of its pictures. The person is told of those
+    /// that can't be found, and of so many more that are `lost` already.
+    fn save(name: str, head: str, pictures: Vec<str>, lost: u64);
     fn art(name: str, s: pixel.Surface);
     /// Answer the script that asks for the canvas, while it waits in `News.Do`.
     fn told(text: str);
@@ -68,6 +69,10 @@ pub struct Append { canvas: str, title: str, changed: u64, items: u64, heard: u6
 /// An entry as `board.Entry.write` writes it. One whose key is there already is passed over.
 @derive(Eq, Show, std.Json)
 pub struct LogLine { key: str, text: str }
+
+/// A canvas in the trash, and when it got there: each time it does is another.
+@derive(Eq, Show, std.Json)
+pub struct Tossed { canvas: str, at: u64 }
 
 /// A real text field over words that are drawn, laid out in the units of the words and then put in
 /// place by the matrix `at`, as CSS writes it.
@@ -132,7 +137,7 @@ shareable extern service Js {
     fn picture(src: [u8], side: u32) = "host_picture";
     fn glyph(c: u32, face: u32, size: u32, text: [u8], wide: f32) = "host_glyph";
     fn file(name: [u8], kind: [u8], bytes: [u8]) = "host_file";
-    fn save(name: [u8], head: [u8], pictures: [u8]) = "host_save";
+    fn save(name: [u8], head: [u8], pictures: [u8], lost: u32) = "host_save";
     fn art(name: [u8], px: [u32], w: u32) = "host_art";
     fn told(text: [u8]) = "host_told";
 }
@@ -147,7 +152,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn append(a: Append) { Js.append(std.json.encode(a)) }
     fn board(canvas: str, n: u64, text: str) { Js.board(canvas, n.to_f64(), text) }
     fn trash(canvas: str, on: bool) { Js.trash(canvas, bit(on)) }
-    fn empty_trash(known: Vec<str>) { Js.empty_trash(std.json.encode(known)) }
+    fn empty_trash(known: Vec<Tossed>) { Js.empty_trash(std.json.encode(known)) }
     fn keep(key: str, value: str) { Js.keep(key, value) }
     fn kept(key: str) -> str {
         let out: Vec<u8> = Vec.filled(Js.kept(key).to_u64(), 0)
@@ -171,7 +176,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn picture(src: str, side: u32) { Js.picture(src, side) }
     fn glyph(l: pixel.Lack, text: str, wide: f32) { Js.glyph(l.c, l.face.to_u32(), l.size, text, wide) }
     fn file(name: str, kind: str, bytes: Vec<u8>) { Js.file(name, kind, bytes) }
-    fn save(name: str, head: str, pictures: Vec<str>) { Js.save(name, head, std.json.encode(pictures)) }
+    fn save(name: str, head: str, pictures: Vec<str>, lost: u64) { Js.save(name, head, std.json.encode(pictures), lost.to_u32()) }
     fn art(name: str, s: pixel.Surface) { Js.art(name, s.px, s.w.to_u32()) }
     fn told(text: str) { Js.told(text) }
 }
@@ -218,7 +223,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn append(a: Append) { note(m, "append ${std.json.encode(a)}") }
     fn board(canvas: str, n: u64, text: str) { note(m, "board $canvas $n $text") }
     fn trash(canvas: str, on: bool) { note(m, "trash $canvas $on") }
-    fn empty_trash(known: Vec<str>) { note(m, "empty ${std.json.encode(known)}") }
+    fn empty_trash(known: Vec<Tossed>) { note(m, "empty ${std.json.encode(known)}") }
     fn address(name: str, push: bool) { note(m, "address $name $push") }
     fn title(text: str) { note(m, "title $text") }
     fn say(text: str, _quiet: bool) { note(m, "say $text") }
@@ -236,7 +241,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn picture(src: str, side: u32) { note(m, "picture $src $side") }
     fn glyph(l: pixel.Lack, text: str, _wide: f32) { note(m, "glyph $text ${l.size}") }
     fn file(name: str, kind: str, bytes: Vec<u8>) { note(m, "file $name $kind ${bytes.len()}") }
-    fn save(name: str, head: str, pictures: Vec<str>) { note(m, "save $name ${std.json.encode(pictures)} $head") }
+    fn save(name: str, head: str, pictures: Vec<str>, lost: u64) { note(m, "save $name $lost ${std.json.encode(pictures)} $head") }
     fn art(name: str, s: pixel.Surface) { note(m, "art $name ${s.w} ${s.h}") }
     fn told(text: str) { note(m, "told $text") }
 }

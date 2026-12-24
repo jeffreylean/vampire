@@ -25,7 +25,7 @@ struct Front {
 
 /// What the person is asked first: whether `Front.row` is to go, or these, which were in the trash just then.
 @derive(Eq, Show)
-enum Ask { Row, Trash { names: Vec<str> } }
+enum Ask { Row, Trash { all: Vec<Thrown> } }
 
 @derive(Copy, Eq, Show)
 enum Open { Canvases, Export, Keys, Link, List { menu: Menu } }

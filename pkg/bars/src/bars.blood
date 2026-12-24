@@ -46,8 +46,8 @@ pub enum Wish {
     Trash { name: str }
     /// Take a canvas out of the trash and open it.
     BringBack { name: str }
-    /// Delete these for good, which the person saw in the trash.
-    Empty { names: Vec<str> }
+    /// Delete these for good, which the person saw in the trash. One that has been out of it since is to stay.
+    Empty { all: Vec<Thrown> }
     /// Read the list of canvases, and the shelf, again: they are about to be shown.
     List
     Shelf

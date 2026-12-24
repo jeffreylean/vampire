@@ -1,10 +1,10 @@
 namespace page
 
 /// A file as `web/file.js` hands it over, with pictures as they are called there and what is in them.
-fn World.unpack(mut w: World, version: f64, canvas: str, pictures: Vec<(str, Vec<u8>)>) needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
+fn World.unpack(mut w: World, version: f64, whole: bool, canvas: str, pictures: Vec<(str, Vec<u8>)>) needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
     let bytes: Vec<u8> = []
     for k in pictures { bytes.append_cloned(k.1) }
-    w.p.unpack("Bats.vampire", version, canvas, [Packed { src: k.0.clone(), size: k.1.len() } for k in pictures], bytes)
+    w.p.unpack("Bats.vampire", version, whole, canvas, [Packed { src: k.0.clone(), size: k.1.len() } for k in pictures], bytes)
     w.rest()
 }
 
@@ -28,7 +28,7 @@ test "a canvas is saved whole, whatever is selected, with each picture once and 
         let _ = w.p.tell(.Do { what: "save vampire" })
         w.frames(1)
         let said = starting(w.take_said(), "save ")
-        let start = "save Bats-Owls.vampire [\"$PICTURE\"] {\"vampire\":1,\"canvas\":"
+        let start = "save Bats-Owls.vampire 0 [\"$PICTURE\"] {\"vampire\":1,\"canvas\":"
         assert said.len() == 1 && said[0].starts_with(start) && !said[0].contains("secret")
         let on = board.Board.of(board.Canvas.read(said[0][start.len()..])?, pixel.Measure.even())
         assert on == w.board("secret")
@@ -46,7 +46,7 @@ test "a file opens as a new canvas like the one that was saved, and the one that
         w.frames(1)
         let file = starting(w.take_said(), "save ")[0].clone()
         let head = "{\"vampire\":1,\"canvas\":"
-        w.unpack(1.0, file[(file.find(head) ?? 0) + head.len()..], [(name_of(png(1)) ?? "", png(1))])
+        w.unpack(1.0, true, file[(file.find(head) ?? 0) + head.len()..], [(name_of(png(1)) ?? "", png(1))])
         assert w.name() != "a" && w.is_even() && w.board("a") == was && w.store.list() is .Canvases { all, .. } && all.len() == 2
         // Layers are counted anew; what lies on what is the same.
         let seen = [[board.Item { z: 0.0, ..i.clone() } for i in from_below(b)] for b in [was, w.open_board()]]
@@ -58,7 +58,7 @@ test "a picture from a file is called by what is in it, so none takes the place 
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new([])
         let (one, two) = (name_of(png(1)) ?? "", name_of(png(2)) ?? "")
-        w.unpack(1.0, "{\"items\":[${image("a", one)},${image("b", two)},${image("c", "old.png")}]}", [(one.clone(), png(2)), (two.clone(), png(1)), ("old.png", png(3)), ("unseen.png", png(4))])
+        w.unpack(1.0, true, "{\"items\":[${image("a", one)},${image("b", two)},${image("c", "old.png")}]}", [(one.clone(), png(2)), (two.clone(), png(1)), ("old.png", png(3)), ("unseen.png", png(4))])
         assert shown_on(w.open_board()) == [two, one, name_of(png(3)) ?? ""]
         assert w.store.pics.len() == 3 && !w.heard("say ")
     }
@@ -70,11 +70,38 @@ test "a canvas opens without the pictures that aren't in its file, also when thi
         let here = name_of(png(1)) ?? ""
         w.other("a", "k", [put("p", ",\"kind\":\"image\",\"src\":\"$here\"")?])
         w.store.pics.insert(here.clone())
-        w.unpack(1.0, "{\"title\":\"Bats\",\"items\":[${image("a", here)},${image("b", "b.png")},${image("c", here)}]}", [("b.png", png(2))])
+        w.unpack(1.0, true, "{\"title\":\"Bats\",\"items\":[${image("a", here)},${image("b", "b.png")},${image("c", here)}]}", [("b.png", png(2))])
         assert w.open_board().title == "Bats" && shown_on(w.open_board()) == ["", name_of(png(2)) ?? "", ""]
         assert w.heard("say A picture in “Bats.vampire” is missing or damaged. The canvas is without it.")
-        w.unpack(1.0, "{\"items\":[${image("a", "a.png")},${image("b", "b.png")}]}", [("b.png", [])])
+        w.unpack(1.0, true, "{\"items\":[${image("a", "a.png")},${image("b", "b.png")}]}", [("b.png", [])])
         assert shown_on(w.open_board()) == ["", ""] && w.heard("say 2 pictures in “Bats.vampire” are missing or damaged. The canvas is without them.")
+    }
+}
+
+test "a picture that was missing once is missing in every file of the canvas from then on, and the person is told each time" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new([])
+        w.unpack(1.0, true, "{\"items\":[${image("a", "a.png")},${image("b", "b.png")}]}", [("b.png", png(2))])
+        let _ = w.p.tell(.Do { what: "save vampire" })
+        w.frames(1)
+        let head = "{\"vampire\":1,\"canvas\":"
+        let file = starting(w.take_said(), "save ")[0].clone()
+        assert file.starts_with("save Canvas.vampire 1 [\"${name_of(png(2)) ?? ""}\"] $head")
+        w.unpack(1.0, true, file[(file.find(head) ?? 0) + head.len()..], [(name_of(png(2)) ?? "", png(2))])
+        assert shown_on(w.open_board()) == ["", name_of(png(2)) ?? ""] && w.heard("say A picture in “Bats.vampire” is missing or damaged. The canvas is without it.")
+    }
+}
+
+test "a file that has changed since it was saved opens as far as it can be read, and the person is told to look it over" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let says = "say “Bats.vampire” isn’t as Vampire saved it. Look over what is on this canvas."
+        let w = World.new([])
+        w.unpack(1.0, false, "{\"title\":\"Bats\",\"items\":[${image("a", "a.png")}]}", [("a.png", png(1))])
+        assert w.open_board().title == "Bats" && w.is_even() && w.said.contains(says)
+        w.unpack(1.0, false, "{\"items\":[${image("a", "a.png")}]}", [])
+        assert w.said.contains("$says A picture in “Bats.vampire” is missing or damaged. The canvas is without it.")
+        w.unpack(1.0, false, "{\"items\":[", [])
+        assert w.heard("say “Bats.vampire” can’t be opened. It isn’t a Vampire canvas, or it is damaged.")
     }
 }
 
@@ -85,7 +112,7 @@ test "what isn't a canvas, or is from a newer version, opens nothing and keeps n
             let w = World.new(["a"])
             w.open("a")
             w.rest()
-            w.unpack(version, text, [("a.png", png(1))])
+            w.unpack(version, true, text, [("a.png", png(1))])
             assert w.heard("say “Bats.vampire” ${if version > 1.0 { "was made by a newer Vampire" } else { "can’t be opened" }}") && w.name() == "a" && w.store.rows.len() == 1 && w.store.pics.len() == 0
         }
     }
@@ -95,7 +122,7 @@ test "a canvas larger than an entry may be opens whole" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new([])
         let n = board.OPS_MAX + 10
-        w.unpack(1.0, "{\"items\":[${std.text.join(["{\"id\":\"i$i\",\"x\":$i}" for i in 0..n], ",")}]}", [])
+        w.unpack(1.0, true, "{\"items\":[${std.text.join(["{\"id\":\"i$i\",\"x\":$i}" for i in 0..n], ",")}]}", [])
         assert w.is_even() && w.board(w.name()).len() == n && w.store.log.len() > 1
     }
 }

@@ -103,6 +103,6 @@ priv fn Page.finish(mut p: Page, j: Job) needs { Browser } {
         .File { as: .Png } => Browser.art("$name.png", look.picture(j.board, j.shot, mut p.glass.type, p.glass.pics))
         .File { as: .Svg } => Browser.file("$name.svg", "image/svg+xml", look.picture_svg(j.board, j.shot, p.glass.type, p.glass.pics))
         .File { as: .Pdf } => Browser.file("$name.pdf", "application/pdf", look.picture_pdf(j.board, j.shot, p.glass.type, p.glass.pics))
-        .File { as: .Vampire } => Browser.save("$name.vampire", head_of(j.board), pictures_on(j.board).items())
+        .File { as: .Vampire } => Browser.save("$name.vampire", head_of(j.board), pictures_on(j.board).items(), lost_on(j.board))
     }
 }

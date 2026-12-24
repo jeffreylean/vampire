@@ -7,25 +7,27 @@ namespace page
 /// at any time. With `lags` what another page left is taken up later than it is seen, and others may have it by
 /// then. With `boards` a page keeps a board after all that it reads. Canvas `a` has `start` on it. `on` are the
 /// canvases the pages open, each `a` if there are none. More than there are pages are there without being opened.
-/// With `behind` the row of `a` is of a page that knew nothing of what is on it.
-struct Plan { pages: Vec<Vec<Deed>>, on: Vec<str> = [], at_once: u64 = 2, start: Vec<str> = [], goes: bool = false, fills: bool = false, lags: bool = false, behind: bool = false, boards: bool = false, flaw: Flaw = .None }
+/// With `behind` the row of `a` is of a page that knew nothing of what is on it. With `thrown` it is in the trash at
+/// first.
+struct Plan { pages: Vec<Vec<Deed>>, on: Vec<str> = [], at_once: u64 = 2, start: Vec<str> = [], goes: bool = false, fills: bool = false, lags: bool = false, behind: bool = false, boards: bool = false, thrown: bool = false, flaw: Flaw = .None }
 
 /// `Stow` puts item `start` on the shelf, and `Drop` a new picture on the open canvas. `Return` is a page that comes
-/// back into sight. `List` shows the list of canvases. `Throw` puts the open one in the trash, and `Empty` does that
-/// with `a` and empties the trash.
+/// back into sight. `List` shows the list of canvases. `Throw` puts the open one in the trash, `Empty` deletes what
+/// the page showed in there when it last had the list, and `BringBack` takes `a` out.
 @derive(Eq)
-enum Deed { Do { ops: str }, Make, Stow, Drop, Return, List, Throw, Empty }
+enum Deed { Do { ops: str }, Make, Stow, Drop, Return, List, Throw, Empty, BringBack }
 
 /// `Kept`: what was done is in the log, or on its way there, or it waits and the person is told. `Once`:
 /// it is there once and in its order. `Same`: a page has what the log makes up to where it has read.
 /// `Whole`: so does a board that is kept. `Sure`: and a row that is sure. `Even`: once nothing more is to
 /// come, every page has read all, the list it shows says the same, and it warns of nothing. `Gone`: of a
-/// canvas that was deleted for good nothing is there. `Pictures`: those that what is kept names are kept, and no others.
+/// canvas that was deleted for good nothing is there. `Meant`: it was in the trash all the time since the person saw
+/// it there. `Pictures`: those that what is kept names are kept, unless the page that named them had none, and no others.
 @derive(Copy, Eq, Show)
-enum Law { Kept, Once, Same, Whole, Sure, Even, Gone, Pictures }
+enum Law { Kept, Once, Same, Whole, Sure, Even, Gone, Meant, Pictures }
 
 @derive(Copy, Eq, Show)
-enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast, LetsNewerAhead, BringsBackAPart, StaysOnWhatIsGone, ForgetsToTryAgain, DropsWhatIsInTheTrash, TrustsEveryRow, ListsWhatIsNotSure, WarnsForEver, TrustsThatAPictureStays, KeepsEveryPicture }
+enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast, LetsNewerAhead, BringsBackAPart, StaysOnWhatIsGone, ForgetsToTryAgain, DropsWhatIsInTheTrash, TrustsEveryRow, ListsWhatIsNotSure, WarnsForEver, TrustsThatAPictureStays, KeepsEveryPicture, LooksForAPictureOnce, KnowsThemByName }
 
 @derive(Copy, Eq)
 struct Step { who: u64, what: Act }
@@ -38,15 +40,18 @@ enum Act { Open, OpenFull, See, TakeUp, FailToTakeUp, List, Do, Go, Keep, Fail, 
 
 struct Reading { what: str, looked: bool, found: Option<Kept> }
 
-/// `asked`: it is to take up what is left. `seen` is that, once it has begun to.
-struct Tab { p: Page, nth: u64, draws: u64, did: u64, way: Way, reads: Vec<Reading>, stirs: Vec<str>, wakes: bool, warned: bool, asked: bool, seen: Option<Vec<Vec<Change>>> }
+/// `asked`: it is to take up what is left. `seen` is that, once it has begun to. `saw` is how often `a` had been brought
+/// back when the page last had the list, and `meant` that when the person had what is in the trash deleted.
+struct Tab { p: Page, nth: u64, draws: u64, did: u64, way: Way, reads: Vec<Reading>, stirs: Vec<str>, wakes: bool, warned: bool, asked: bool, seen: Option<Vec<Vec<Change>>>, saw: u64, meant: u64 }
 
 /// An entry by page `nth`.
 @derive(Eq)
 struct Done { nth: u64, canvas: str, key: str }
 
-/// `since`: how much had been done when a page last left something.
-struct Moment { tabs: Vec<Tab>, store: Store, left: Vec<Vec<Change>>, since: u64, stragglers: Vec<Vec<Change>>, opened: u64, done: Vec<Done>, broken: Vec<(Law, str)>, key: Vec<u8> }
+/// `since`: how much had been done when a page last left something. `blank` are the keys of what was pasted with a
+/// picture the page didn't have. `backs`: how often `a` was brought back. `gone` are the canvases that were deleted for
+/// good.
+struct Moment { tabs: Vec<Tab>, store: Store, left: Vec<Vec<Change>>, since: u64, stragglers: Vec<Vec<Change>>, opened: u64, done: Vec<Done>, blank: Vec<str>, backs: u64, gone: Vec<str>, broken: Vec<(Law, str)>, key: Vec<u8> }
 
 impl Eq for Moment { fn eq(a: Moment, b: Moment) -> bool { a.key == b.key } }
 
@@ -54,15 +59,16 @@ impl std.Hash for Moment { fn hash(m: Moment) -> u64 { m.key.hash() } }
 
 impl verify.Model<Moment, Step> for Plan {
     fn init(p: Plan, mut out: Vec<Moment>) {
-        let m = Moment { tabs: [], store: Store.new(), left: [], since: 0, stragglers: [], opened: 0, done: [], broken: [], key: [] }
+        let m = Moment { tabs: [], store: Store.new(), left: [], since: 0, stragglers: [], opened: 0, done: [], blank: [], backs: 0, gone: [], broken: [], key: [] }
         try {
             m.store.add("a", "first", [])
             for k in 0..p.start.len() { m.store.add("a", "start$k", ops(p.start[k])?) }
             if p.behind { m.store.rows.insert("a", Row { name: "a", title: "", changed: 0, items: 0, sure: false }) }
             m.store.pics = m.store.srcs()
-            for name in p.on { if !m.store.has(name) { m.store.add(name, "first of $name", []) } }
+            if p.thrown { m.store.throw("a") }
+            for name in p.on { if !m.store.rows.contains(name) { m.store.add(name, "first of $name", []) } }
         } catch { board.Bad { why } => m.broken.push((.Same, why)) }
-        m.name()
+        m.name(p)
         out.push(move m)
     }
 
@@ -92,13 +98,13 @@ impl verify.Model<Moment, Step> for Plan {
             .Keep => if !(p.flaw is .LetsNewerAhead) && m.tabs[who].way.appends() { m.keep_left() }
             .TakeUp => {
                 let all = m.tabs[who].seen.clone() ?? m.left.clone()
-                m.stir(m.store.keep(flat(all), Map.new()))
+                m.stir(m.store.keep(flat(all)))
                 m.left.retain { l => !all.contains(l) }
             }
             .Straggler { at } => if m.stragglers.try_remove(at) is .Some(all) {
                 // Nobody is told of it, but a page that is seen again reads it. Here that is taken as one.
-                if p.flaw is .KeepsKeysTwice { for c in all { if c is .Append { a: too } { for e in too.entries { m.store.push(too.canvas, e.key, e.text) } } } }
-                m.stir(m.store.keep(all, Map.new()))
+                if p.flaw is .KeepsKeysTwice { for c in all { if c is .Append { a: too, .. } { for e in too.entries { m.store.push(too.canvas, e.key, e.text) } } } }
+                m.stir(m.store.keep(all))
             }
             .Look { at } => {
                 m.tabs[who].reads[at].found = m.store.give(m.tabs[who].reads[at].what)
@@ -120,7 +126,8 @@ impl verify.Model<Moment, Step> for Plan {
             } else { m.tabs.insert(who, move t) catch { std.NotFound => m.broken.push((.Kept, "a page got lost")) } }
         }
         if p.flaw is .TrustsEveryRow { for name in m.store.rows.keys() { if m.store.rows.lookup(name) is .Some(r) { m.store.rows.insert(name.clone(), Row { sure: true, ..r.clone() }) } } }
-        m.name()
+        for name in was.store.rows.keys() { if !m.store.rows.contains(name) { m.gone.push(name.clone()) } }
+        m.name(p)
         .Some(move m)
     }
 
@@ -128,9 +135,10 @@ impl verify.Model<Moment, Step> for Plan {
         for b in m.broken { broken.push(b.0.broken(b.1)) }
         m.check_done(mut broken)
         if m.is_overtaken() { broken.push(Law.Once.broken("something is in the log before what a page had left before it was done")) }
-        if m.is_gone("a") && (m.store.rows.contains("a") || m.store.boards.contains("a") || m.store.log.any({ e => e.canvas == "a" })) { broken.push(Law.Gone.broken("a part of a canvas is there that was deleted for good")) }
-        if sorted(m.store.pics.items()) != sorted(m.store.srcs().items()) { broken.push(Law.Pictures.broken("a picture isn't kept that is on a canvas, or one is that is on none")) }
-        for t in m.tabs { for s in t.p.seats { if s.ready && !m.is_gone(s.name.text) && s.desk.sync.truth != m.store.up_to(s.name.text, s.desk.sync.n) { broken.push(Law.Same.broken("a page has something else than the log makes up to where it has read")) } } }
+        if m.gone.any({ name => m.store.rows.contains(name) || m.store.boards.contains(name) || m.store.log.any({ e => e.canvas == name }) }) { broken.push(Law.Gone.broken("a part of a canvas is there that was deleted for good")) }
+        let named = m.store.srcs()
+        if m.store.pics.items().any({ src => !named.contains(src) }) || m.store.log.any({ e => !m.blank.contains(e.key) && pictures_in([e.text.clone()]).items().any({ src => !m.store.pics.contains(src) }) }) { broken.push(Law.Pictures.broken("a picture isn't kept that is on a canvas, or one is that is on none")) }
+        for t in m.tabs { for s in t.p.seats { if s.ready && !m.gone.contains(s.name.text) && s.desk.sync.truth != m.store.up_to(s.name.text, s.desk.sync.n) { broken.push(Law.Same.broken("a page has something else than the log makes up to where it has read")) } } }
         for name in m.store.rows.keys() { if m.store.rows.lookup(name) is .Some(r) && r.sure && !m.store.is_right(name, r.title, r.items) { broken.push(Law.Sure.broken("a row counts as sure and says something else than the log makes")) } }
         for name in m.store.boards.keys() {
             let .Some((n, text)) = m.store.boards.lookup(name) else { continue }
@@ -146,10 +154,7 @@ impl verify.Model<Moment, Step> for Plan {
     }
 }
 
-/// Canvas `a` begins with an entry that is there for as long as the canvas is.
-fn Moment.is_gone(m: Moment, canvas: str) -> bool { canvas == "a" && !m.store.logs("first") }
-
-fn Moment.keep_left(mut m: Moment) { m.stir(m.store.keep(flat(std.mem.take(mut m.left)), Map.new())) }
+fn Moment.keep_left(mut m: Moment) { m.stir(m.store.keep(flat(std.mem.take(mut m.left)))) }
 
 fn flat(all: Vec<Vec<Change>>) -> Vec<Change> {
     let out: Vec<Change> = []
@@ -174,9 +179,11 @@ fn Moment.to_come(m: Moment, p: Plan, mut out: Vec<Step>) {
             out.push(Step { who, what: .Keep })
             if p.fills { out.push(Step { who, what: .Fail }) }
         }
-        for at in 0..t.reads.len() { out.push(Step { who, what: if t.reads[at].looked { .Give { at } } else { .Look { at } } }) }
+        // What a page reads is looked up once all that it asked for is through.
+        let through = t.way.now.is_empty()
+        for at in 0..t.reads.len() { if t.reads[at].looked { out.push(Step { who, what: .Give { at } }) } else if through { out.push(Step { who, what: .Look { at } }) } }
         if t.stirs.len() > 0 { out.push(Step { who, what: .Hear }) }
-        if t.way.lists { out.push(Step { who, what: .List }) }
+        if t.way.lists && through { out.push(Step { who, what: .List }) }
         if t.asked && t.seen is .None && p.lags { out.push(Step { who, what: .See }) } else if t.asked || t.seen is .Some(_) {
             out.push(Step { who, what: .TakeUp })
             if p.fills && !(t.seen ?? m.left).is_empty() { out.push(Step { who, what: .FailToTakeUp }) }
@@ -188,7 +195,7 @@ fn Moment.to_come(m: Moment, p: Plan, mut out: Vec<Step>) {
 fn Moment.check_done(m: Moment, mut broken: Vec<verify.FailureId>) {
     let last: Map<u64, u64> = Map.new()
     for d in m.done {
-        if m.is_gone(d.canvas) { continue }
+        if m.gone.contains(d.canvas) { continue }
         let there = [k for k in 0..m.store.log.len() if m.store.log[k].key == d.key]
         if there.len() > 1 { broken.push(Law.Once.broken("something is in the log twice")) }
         if there.len() > 0 {
@@ -200,7 +207,7 @@ fn Moment.check_done(m: Moment, mut broken: Vec<verify.FailureId>) {
 
 /// Whether something was kept that was done after a page had left what isn't kept yet.
 fn Moment.is_overtaken(m: Moment) -> bool {
-    flat(m.left).any({ c => c is .Append { a } && a.entries.any({ e => !m.store.logs(e.key) }) }) && m.done.slice(m.since, m.done.len()).any({ d => m.store.logs(d.key) })
+    flat(m.left).any({ c => c is .Append { a, .. } && a.entries.any({ e => !m.store.logs(e.key) }) }) && m.done.slice(m.since, m.done.len()).any({ d => m.store.logs(d.key) })
 }
 
 fn Store.logs(s: Store, key: str) -> bool { s.log.any({ e => e.key == key }) }
@@ -211,7 +218,7 @@ fn Tab.has(t: Tab, d: Done) -> bool {
     t.p.seats.any({ s => s.name.text == d.canvas && s.desk.sync.pending.find_index({ c => c.entry().key == d.key }) is .Some(i) && (i >= s.desk.sync.out || t.warned) })
 }
 
-fn has_entry(all: Vec<Change>, key: str) -> bool { all.any({ c => c is .Append { a } && a.entries.any({ e => e.key == key }) }) }
+fn has_entry(all: Vec<Change>, key: str) -> bool { all.any({ c => c is .Append { a, .. } && a.entries.any({ e => e.key == key }) }) }
 
 fn Moment.is_even(m: Moment) -> bool { m.tabs.all({ t => t.is_even(m.store) }) && (m.tabs.is_empty() || m.left.is_empty()) }
 
@@ -243,21 +250,21 @@ fn count_of(move n: std.sync.Shared<std.sync.Mutex<u64>>) -> u64 {
 fn Tab.new(nth: u64) -> Tab {
     let n = std.sync.Shared.new_mutex<u64>(nth * 1000)
     let p = provide { Drawn(n) } { Page.new() }
-    Tab { p: move p, nth, draws: count_of(move n), did: 0, way: Way.new(), reads: [], stirs: [], wakes: false, warned: false, asked: false, seen: .None }
+    Tab { p: move p, nth, draws: count_of(move n), did: 0, way: Way.new(), reads: [], stirs: [], wakes: false, warned: false, asked: false, seen: .None, saw: 0, meant: 0 }
 }
 
-/// Whether a person who sees what the page shows can do something. Nobody puts down a picture that isn't there.
+/// Whether a person who sees what the page shows can do something.
 fn Tab.can(t: Tab, d: Deed, store: Store) -> bool {
     let on = t.p.seats[0].clone()
     match d {
         .Do { ops: text } => {
-            if pictures_in([text.clone()]).items().any({ src => !store.pics.contains(src) }) { return false }
             on.desk.commit(ops(text) ?? [])
             !on.name.is_none() && on.desk.sync.pending.len() > t.p.seats[0].desk.sync.pending.len()
         }
         .Make | .Return | .List => true
         .Throw | .Drop => on.ready
-        .Empty => on.ready && on.name.text == "a"
+        .Empty => t.p.bars.facts.trashed.len() > 0
+        .BringBack => store.trash.contains("a")
         .Stow => on.ready && on.desk.shown.find("start") is .Some(_)
     }
 }
@@ -272,7 +279,7 @@ fn Moment.touch(mut m: Moment, p: Plan, mut t: Tab, what: Act) {
     provide { std.sys.Clock.Test, Drawn(n), Browser.Memory } {
         if what is .Wake { std.sys.Clock.Test.advance(std.time.millis(LONG.to_i64())) }
         m.go(p, mut t, what)
-        if t.listen(p, m.store) && m.done.any({ d => d.nth == t.nth && !m.is_gone(d.canvas) && !m.store.logs(d.key) }) { m.broken.push((.Kept, "the person is told that all is kept, and it isn't")) }
+        if t.listen(p, m.store) && m.done.any({ d => d.nth == t.nth && !m.gone.contains(d.canvas) && !m.store.logs(d.key) }) { m.broken.push((.Kept, "the person is told that all is kept, and it isn't")) }
     }
     t.draws = count_of(move n)
     // How the bars are laid out decides nothing here, and would be most of what there is to remember.
@@ -296,8 +303,11 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
             match p.pages[t.nth][t.did] {
                 .Do { ops: text } => {
                     t.p.seats[0].desk.commit(ops(text) catch { board.Bad { why } => return m.broken.push((.Kept, why)) })
-                    // The pictures among it were pasted.
-                    for src in pictures_in([text.clone()]).items() { t.way.given.insert(src.clone()) }
+                    // The pictures among it were pasted, and what is pasted is held on to.
+                    let pending = t.p.seats[0].desk.sync.pending.clone()
+                    for src in pictures_in([text.clone()]).items() {
+                        if t.way.has(m.store, src) { t.way.given.insert(src.clone()) } else { m.blank.push(pending[pending.len() - 1].entry().key.clone()) }
+                    }
                     t.p.rouse()
                 }
                 .Make => {
@@ -310,9 +320,10 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
                 }
                 .Drop => t.p.place(t.p.seats[0].name.text.clone(), 100.0, 50.0, .Some(pixel.pt(500.0, 300.0)), 0, red())
                 .Empty => {
-                    let _ = t.p.tell(.Do { what: "trash" })
-                    t.p.grant(.Empty { names: ["a"] })
+                    t.meant = t.saw
+                    t.p.grant(.Empty { all: t.p.bars.facts.trashed.clone() })
                 }
+                .BringBack => t.p.grant(.BringBack { name: "a" })
                 .Return => for on in [true, false] { let _ = t.p.tell(.Seen { on }) }
                 .Throw => { let _ = t.p.tell(.Do { what: "trash" }) }
                 .List => {
@@ -328,11 +339,18 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
         .Go => if p.flaw is .KeepsToItselfWhatWaits { t.p.rouse() } else { let _ = t.p.tell(.Leave) }
         .Keep => {
             if t.way.appends() { t.has_room() }
-            if p.flaw is .KeepsEveryPicture && t.way.appends() { for k in t.way.held.keys() { for src in (t.way.held.lookup(k) ?? Set.new()).items() { m.store.pics.insert(src.clone()) } } }
+            for c in t.way.now.clone() {
+                if p.flaw is .KeepsEveryPicture && c is .Append { files, .. } { for src in files { m.store.pics.insert(src.clone()) } }
+                // The trash is emptied by itself.
+                if p.flaw is .KnowsThemByName && c is .Empty { known } { t.way.now = [.Empty { known: [Tossed { at: m.store.trash.lookup(k.canvas) ?? 0, ..k.clone() } for k in known] }] }
+                if c is .Trash { canvas, on } && canvas == "a" && !on { m.backs += 1 }
+            }
+            let was = m.store.rows.contains("a")
             for news in t.way.keep(mut m.store, false) {
                 if news is .Stirred { canvas, .. } { m.stir([canvas.clone()]) }
                 let _ = t.p.tell(news)
             }
+            if was && !m.store.rows.contains("a") && t.meant != m.backs { m.broken.push((.Meant, "a canvas is deleted for good that was brought back after the person saw it in the trash")) }
         }
         .See => {
             t.asked = false
@@ -347,6 +365,7 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
         }
         .List => {
             t.way.lists = false
+            t.saw = m.backs
             let news = m.store.list()
             if p.flaw is .ListsWhatIsNotSure && news is .Canvases { all, trashed } { news = .Canvases { all: [Row { sure: true, ..r.clone() } for r in all], trashed: trashed.clone() } }
             let _ = t.p.tell(news)
@@ -402,13 +421,19 @@ fn Tab.listen(mut t: Tab, p: Plan, store: Store) -> bool needs { Asked } {
         }
         if line.starts_with("wake ") { t.wakes = (std.num.parse_f64(line[5..]) ?? std.f64.MAX) < LONG }
         let _ = t.way.take(store, line)
-        if p.flaw is .TrustsThatAPictureStays { t.way.held = Map.new() }
     }
     for what in std.mem.take(mut t.way.reads) { t.reads.push(Reading { what: what.clone(), looked: false, found: .None }) }
-    if p.flaw is .LeavesTheRow { t.way.next.retain { c => !(c is .Append { a } && !a.again && a.entries.is_empty()) } }
+    if p.flaw is .LeavesTheRow { t.way.next.retain { c => !(c is .Append { a, .. } && !a.again && a.entries.is_empty()) } }
+    for k in 0..t.way.next.len() {
+        let .Append { a, files } = t.way.next[k].clone() else { continue }
+        let before = t.way.next.slice(0, k)
+        before.append_cloned(t.way.now)
+        if p.flaw is .TrustsThatAPictureStays { t.way.next[k] = .Append { a: a.clone(), files: [] } }
+        if p.flaw is .LooksForAPictureOnce { t.way.next[k] = .Append { a: a.clone(), files: [src.clone() for src in files if !before.any({ c => c is .Append { a: one, .. } && one.srcs().contains(src) })] } }
+    }
     for c in mut t.way.next {
-        if p.flaw is .BringsBackAPart && c is .Append { a } { c = .Append { a: Append { follows: false, ..a.clone() } } }
-        if p.flaw is .HandsOverOnlyWhatIsNew && c is .Append { a } { c = .Append { a: Append { again: false, ..a.clone() } } }
+        if p.flaw is .BringsBackAPart && c is .Append { a, files } { c = .Append { a: Append { follows: false, ..a.clone() }, files: files.clone() } }
+        if p.flaw is .HandsOverOnlyWhatIsNew && c is .Append { a, files } { c = .Append { a: Append { again: false, ..a.clone() }, files: files.clone() } }
         if p.flaw is .KeepsWhatIsOnItsWay && c is .Board { canvas, n, .. } && t.p.seats.find({ s => s.name.text == canvas }) is .Some(s) {
             let text = std.bytes.Bytes.new()
             s.desk.shown.write(canvas, n, 0, mut text)
@@ -429,7 +454,7 @@ fn sorted(move all: Vec<str>) -> Vec<str> {
 
 fn Change.write(c: Change, mut k: std.bytes.Bytes) {
     match c {
-        .Append { a } => k.push_str("+${std.json.encode(a)}")
+        .Append { a, files } => k.push_str("+${std.json.encode(a)}${std.text.show(files)}")
         .Board { canvas, n, text } => k.push_str("=$canvas $n $text")
         .Trash { canvas, on } => k.push_str("-$canvas $on")
         .Empty { known } => k.push_str("0${std.json.encode(known)}")
@@ -437,10 +462,12 @@ fn Change.write(c: Change, mut k: std.bytes.Bytes) {
 }
 
 /// All that decides what happens next: what is left out here may hide a state that differs in it.
-fn Moment.name(mut m: Moment) {
+fn Moment.name(mut m: Moment, p: Plan) {
     let k = std.bytes.Bytes.new()
     for b in m.broken { k.push_str(b.1) }
-    k.push_str("${m.store.n} ${std.text.show(sorted(m.store.trash.keys()))}${std.text.show(sorted(m.store.pics.items()))}")
+    k.push_str("${m.store.n} ${m.store.at} ${m.backs} ${std.text.show(m.blank)}${std.text.show(sorted(m.gone.clone()))}")
+    for name in sorted(m.store.trash.keys()) { k.push_str(" $name ${m.store.trash.lookup(name) ?? 0}") }
+    k.push_str("${std.text.show(sorted(m.store.pics.items()))}")
     for e in m.store.log { k.push_str("\n${e.n} ${e.canvas} ${e.key} ${e.text}") }
     for name in sorted(m.store.rows.keys()) { if m.store.rows.lookup(name) is .Some(r) { k.push_str("\n${std.json.encode(r)}") } }
     for name in sorted(m.store.boards.keys()) { if m.store.boards.lookup(name) is .Some(b) { k.push_str("\n$name ${b.0} ${b.1}") } }
@@ -451,7 +478,7 @@ fn Moment.name(mut m: Moment) {
         for c in all { c.write(mut k) }
     }
     for d in m.done { k.push_str("\n${d.nth} ${d.canvas} ${d.key}") }
-    for t in m.tabs { t.write(mut k) }
+    for t in m.tabs { t.write(p.pages[t.nth].slice(t.did, p.pages[t.nth].len()).contains(.Empty), mut k) }
     m.key = k.into_vec()
 }
 
@@ -462,9 +489,10 @@ fn write_all(all: Vec<Vec<Change>>, mut k: std.bytes.Bytes) {
     }
 }
 
-fn Tab.write(t: Tab, mut k: std.bytes.Bytes) {
-    k.push_str("\n${t.nth} ${t.did} ${t.draws} ${t.wakes} ${t.warned} ${t.asked} ${t.p.waits} ${t.p.full} ${std.text.show(sorted(t.stirs.clone()))}${std.text.show(sorted(t.way.failed.items()))}${std.text.show(sorted(t.way.given.items()))}")
-    for name in sorted(t.way.held.keys()) { k.push_str(" $name${std.text.show(sorted((t.way.held.lookup(name) ?? Set.new()).items()))}") }
+/// `empties`: it is still to empty the trash.
+fn Tab.write(t: Tab, empties: bool, mut k: std.bytes.Bytes) {
+    k.push_str("\n${t.nth} ${t.did} ${t.draws} ${t.wakes} ${t.warned} ${t.asked} ${t.p.waits} ${t.p.full} ${std.text.show(sorted(t.stirs.clone()))}${std.text.show(sorted(t.way.given.items()))}")
+    for name in sorted(t.way.failed.keys()) { k.push_str(" $name${std.text.show(sorted(t.way.failed.lookup(name) ?? []))}") }
     for (what, all) in [("now", t.way.now.clone()), ("next", t.way.next.clone())] {
         k.push_str(what)
         for c in all { c.write(mut k) }
@@ -474,6 +502,11 @@ fn Tab.write(t: Tab, mut k: std.bytes.Bytes) {
         write_all(all, mut k)
     }
     if t.p.bars.lists() { k.push_str("lists ${std.text.show(t.p.bars.facts.canvases)}") }
+    if empties || t.p.bars.lists() {
+        k.push_str("trashed ${t.saw}")
+        for x in t.p.bars.facts.trashed { k.push_str(" ${x.canvas.name} ${x.at}") }
+    }
+    for all in [t.way.now.clone(), t.way.next.clone()] { if all.any({ c => c is .Empty { .. } }) { k.push_str("meant ${t.meant}") } }
     if t.way.lists { k.push_str("asks") }
     for r in t.reads { k.push_str("\n${r.what} ${r.looked} ${if r.found is .Some(f) { "${f.trashed} ${f.sure} ${f.n} ${f.board} ${f.log}" } else { "" }}") }
     for s in t.p.seats {
