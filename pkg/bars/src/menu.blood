@@ -218,7 +218,8 @@ priv fn Bars.menu(b: Bars, d: desk.Desk, name: Name, m: Menu, place: |f32, f32| 
 
 priv fn name_for(c: Choice) -> str { if c.does is .Act { act: a } { name_of(a) } else { c.name.clone() } }
 
-fn Bars.has_side(b: Bars) -> bool { b.page.x >= (if b.round_menu() { DIAMETER + WIDE * 2.0 } else { WIDE * 2.0 }) + EDGE * 2.0 }
+/// Whether another menu fits beside the one that is open, wherever that is.
+fn Bars.has_side(b: Bars) -> bool { b.page.x >= (if b.round_menu() { DIAMETER } else { WIDE }) + (WIDE + EDGE) * 2.0 }
 
 priv fn Bars.near(b: Bars, x: f32, y: f32, w: f32, h: f32) -> pixel.Pt { pixel.pt(x.min(b.page.x - EDGE - w).max(EDGE).round(), y.min(b.page.y - EDGE - h).max(EDGE).round()) }
 

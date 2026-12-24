@@ -126,6 +126,7 @@ fn Bars.motion(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool nee
 
 priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { std.sys.Clock } {
     let was = (b.over, b.hover.clone())
+    b.moved = b.now
     b.over = b.name_at(at)
     if b.over is .Some(_) && was.0 is .None { let _ = d.feed(.Leave) }
     b.hover = .None
@@ -142,11 +143,10 @@ priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { 
         let shown = b.tip is .Some(h) && h.up
         b.tip = if hinted && b.hover is .Some(h) { .Some(Hint { does: h.clone(), since: b.now, up: shown }) } else { .None }
         if b.is_list() {
-            let changes_side = line && (sub is .Some(_) || b.has_side() && !b.round_menu())
-            let now = b.now
+            let changes_side = line && b.has_side() && (sub is .Some(_) || !b.round_menu())
             b.in_front() { mut f =>
                 if line { f.on = .None }
-                f.soon = if changes_side && f.sub != sub { .Some((sub, now)) } else { .None }
+                f.soon = if changes_side && f.sub != sub { .Some(sub) } else { .None }
             }
         }
     }

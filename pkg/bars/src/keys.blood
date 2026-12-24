@@ -329,8 +329,11 @@ priv fn Pane.beyond(p: Pane, from: Option<u64>, way: pixel.Pt) -> Option<u64> {
 
 priv fn Bars.enter(mut b: Bars, mut d: desk.Desk) {
     let .Some(i) = b.front_pane() else { return }
-    if b.lit() is .Some(s) { b.push(s, mut d) } else if b.typing() is .Some(.Rename) { b.shut(mut d) } else if b.first(b.panes[i]) is .Some(does) { b.press(does, mut d) }
+    if b.lit() is .Some(s) { b.push(s, mut d) } else if b.typing() is .Some(.Rename) || b.is_as_opened() { b.shut(mut d) } else if b.first(b.panes[i]) is .Some(does) { b.press(does, mut d) }
 }
+
+/// Whether the address in the link sheet is the one that the item had when the sheet opened.
+priv fn Bars.is_as_opened(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Link && !f.words.is_empty() && f.words == f.began }
 
 priv fn Bars.first(b: Bars, p: Pane) -> Option<Do> {
     let f = b.here.front?

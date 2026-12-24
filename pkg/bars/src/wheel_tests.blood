@@ -63,33 +63,45 @@ test "crossing another command on the way to a list leaves the list open" {
     }
 }
 
-/// Go straight to a place as a hand does, a step each frame, and rest there.
-fn Seat.glide(mut s: Seat, from: pixel.Pt, to: pixel.Pt) needs { std.sys.Clock, std.sys.Clock.TestControl } {
-    let steps = (board.far(board.from_to(from, to)) / 10.0).ceil().max(1.0)
+/// Go straight to a place as a hand does, so many pixels each frame, and rest there.
+fn Seat.glide(mut s: Seat, from: pixel.Pt, to: pixel.Pt, pace: f32) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let steps = (board.far(board.from_to(from, to)) / pace).ceil().max(1.0)
     for k in 1..=steps.to_u64() { let _ = s.point(board.plus(from, board.from_to(from, to), k.to_f32() / steps)) }
     let _ = s.frame(200)
 }
 
-test "a mouse gets straight to every line of a menu that opened beside, and does there what the line says" {
+fn Seat.in_menu(s: Seat, label: str) -> pixel.Box {
+    for x in s.b.buttons() { if x.label == label && x.depth is .Front { return x.box } }
+    pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+test "a mouse that takes its time opens every menu of the wheel, and gets straight to every line of it" {
     provide { std.sys.Clock.Test } {
-        for (w, h) in [(1280.0f32, 800.0f32), (900.0, 320.0), (600.0, 310.0), (430.0, 480.0)] {
+        for (w, h, pace) in [(1280.0f32, 800.0f32, 2.0f32), (900.0, 320.0, 10.0), (760.0, 310.0, 10.0), (720.0, 800.0, 10.0), (600.0, 310.0, 10.0), (430.0, 480.0, 10.0)] {
             let s = sit(r#"{"id":"a","kind":"rect","x":200,"y":120,"w":120,"h":80,"link":"https://example.com"}"#, w, h)?
-            for menu in ["Arrange", "Flip", "Style", "Link", "Export"] {
+            for (menu, opened) in [("Arrange", Menu.Arrange), ("Flip", .Flip), ("Style", .Style), ("Link", .Link), ("Export", .Export)] {
                 let at: u64 = 0
                 loop {
                     s.b.shut(mut s.d)
                     s.d.pick(["a"])
                     s.b.ask(.Menu { at: pixel.pt(w * 0.5, h * 0.5) }, mut s.d)
                     let _ = s.frame(16)
-                    let opens = [board.center(x.box) for x in s.b.buttons() if x.label == menu && x.depth is .Front]
-                    s.click(opens[0], 0)
+                    let line = s.in_menu(menu)
+                    if line.h < 1.0 {
+                        let _ = s.tell(.Wheel { at: board.center(s.in_menu("Paste")), dx: 0.0, dy: 9000.0, mods: NONE })
+                        line = s.in_menu(menu)
+                    }
+                    let from = board.center(line)
+                    s.glide(pixel.pt(w * 0.5, h * 0.5), from, pace)
+                    s.click(from, 0)
+                    assert "$w $h $menu ${s.b.sub() == .Some(opened)}" == "$w $h $menu true"
                     let side = s.b.panes.find_index({ p => p.name is .Sub }) ?? s.b.panes.find_index({ p => p.name is .Pop }) ?? 0
                     let pane = s.b.panes[side]
                     if at == pane.taps.len() { break }
                     let (tap, box) = (pane.taps[at].clone(), pane.seen(pane.taps[at]))
                     at += 1
                     if !s.on_page(box) || box.h < 1.0 { continue }
-                    s.glide(opens[0], board.center(box))
+                    s.glide(from, board.center(box), pace)
                     assert "$w $h $menu ${tap.label} ${s.b.hover == .Some(tap.does.clone())}" == "$w $h $menu ${tap.label} true"
                 }
             }

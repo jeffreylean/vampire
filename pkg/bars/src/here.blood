@@ -8,8 +8,8 @@ struct Front {
     at: Option<pixel.Pt>
     wheel_key: bool = false
     sub: Option<Menu>
-    /// What is to be beside in place of `sub`, and since when the pointer has been on the line that says so.
-    soon: Option<(Option<Menu>, f64)>
+    /// What is to be beside in place of `sub`, once the pointer has rested on the line that says so.
+    soon: Option<Option<Menu>>
     field: Option<Blank>
     on: Option<Spot>
     words: str
