@@ -31,6 +31,10 @@ struct Seat {
 @derive(std.Json)
 pub struct Row { name: str, title: str, changed: u64, items: u64, sure: bool }
 
+/// A canvas in the trash, and when it got there.
+@derive(std.Json)
+pub struct Thrown { row: Row, at: u64 }
+
 /// What the browser keeps of a canvas: whether its row is sure, the board after entry `n` if all was asked
 /// for and there is one, and the entries that follow, one a line with its number before it.
 @derive(Eq)
@@ -120,8 +124,12 @@ priv fn Seat.append(s: Seat, t: u64, again: bool, new: Vec<board.Checked>) needs
         board.Entry { t, ..c.entry().to_owned() }.write(mut text)
         entries.push(LogLine { key: c.entry().key.clone(), text: text.to_str() ?? "" })
     }
-    Browser.append(Append { canvas: s.name.text.clone(), title: on.title.clone(), changed: t, items: on.len(), heard: s.desk.sync.n, again, entries: move entries })
+    Browser.append(Append { canvas: s.name.text.clone(), title: on.title.clone(), changed: t, items: on.len(), heard: s.desk.sync.n, again, follows: s.follows(new.len()), entries: move entries })
 }
+
+/// Whether the log may have something before the last `new` entries that were handed over. The shelf is
+/// never deleted, so what goes on it needs no beginning.
+priv fn Seat.follows(s: Seat, new: u64) -> bool { s.desk.sync.n > 0 || s.desk.sync.out > new || !s.ready && !s.name.is_shelf() }
 
 /// The browser gives what it keeps of a canvas: none when there is no such canvas.
 pub fn Page.read(mut p: Page, canvas: str, kept: Option<Kept>) needs { Browser, std.sys.Clock, std.sys.Random } {
@@ -230,10 +238,13 @@ fn Page.wait_for_room(mut p: Page, on: bool) needs { Browser } {
 /// Read a canvas again whose row isn't sure: whoever reads it puts it right, and nobody else may be there.
 priv fn Page.look_up(mut p: Page, r: Row) needs { std.sys.Clock, std.sys.Random } { if !r.sure && Name.of(r.name) is .Some(name) { p.seats[p.fetch(name)].stale = true } }
 
-fn Page.listed(mut p: Page, all: Vec<Row>, trashed: Vec<Row>) needs { Browser, std.sys.Clock, std.sys.Random } {
+priv fn Row.shown(r: Row) -> bars.Canvas { bars.Canvas { name: r.name.clone(), title: r.title.clone(), changed: r.changed, items: r.items } }
+
+fn Page.listed(mut p: Page, all: Vec<Row>, trashed: Vec<Thrown>) needs { Browser, std.sys.Clock, std.sys.Random } {
     for r in all { p.look_up(r) }
-    for r in trashed { p.look_up(r) }
-    p.bars.facts.canvases = [bars.Canvas { name: r.name.clone(), title: r.title.clone(), changed: r.changed, items: r.items } for r in all]
+    for t in trashed { p.look_up(t.row) }
+    p.bars.facts.canvases = [r.shown() for r in all]
+    p.bars.facts.trashed = [bars.Thrown { canvas: t.row.shown(), at: t.at } for t in trashed]
     if !p.seats[0].name.is_none() { return }
     if all.get_view(0) is .Some(r) { p.go(r.name, false) } else { let _ = p.open_new("", []) }
 }
@@ -250,6 +261,9 @@ fn Page.open_new(mut p: Page, title: str, items: Vec<board.Item>) -> Name needs 
     name
 }
 
+/// All that is on a board, the lowest first.
+fn from_below(b: board.Board) -> Vec<board.Item> { [b.slots[s].item.clone() for s in b.order] }
+
 priv const COPY: str = " copy"
 
 /// Do what waited for canvases to be read.
@@ -259,7 +273,7 @@ fn Page.go_on(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.seats[i].double = false
     let on = p.seats[i].desk.shown.clone()
     let title = if on.title.is_empty() { "" } else { "${on.title[0..on.title.floor_char_boundary(pixel.least(on.title.len(), board.TITLE_MAX - COPY.len()))]}$COPY" }
-    let _ = p.open_new(title, [on.slots[s].item.clone() for s in on.order])
+    let _ = p.open_new(title, from_below(on))
 }
 
 /// Link items whatever is selected now; without any, a card is put down for the link.
@@ -284,7 +298,7 @@ priv fn Page.turn_away(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Rand
     p.settle_words()
     let s = p.seats[0]
     if s.ready { Browser.say("“${if s.desk.shown.title.is_empty() { "Untitled" } else { s.desk.shown.title }}” was moved to the trash.", false) } else { say_none(s.name.text) }
-    let next = p.seats.find({ s => s.ready && !s.trashed && !s.name.is_shelf() }).map({ move s => s.name.clone() })
+    let next = p.seats.slice(1, p.seats.len()).find({ s => s.ready && !s.trashed && !s.name.is_shelf() }).map({ move s => s.name.clone() })
     p.sit(Seat.new(Name.none(), p.glass.type.measure))
     Browser.keep("last", "")
     if next is .Some(name) { p.open(name, false) } else { Browser.list() }

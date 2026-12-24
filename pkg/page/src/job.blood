@@ -44,7 +44,7 @@ fn Page.job(mut p: Page, to: To, picked: bool, dark: bool) -> bool needs { Brows
         return false
     }
     let scale = FINE
-    if !(to is .File { as: .Svg | .Pdf }) {
+    if !(to is .File { as: .Svg | .Pdf | .Vampire }) {
         scale = scale_of(box, if to is .BesideItems { PIXELS_BESIDE } else { PIXELS })
         if scale < COARSE {
             Browser.say(if to is .BesideItems { "That is copied without a picture of it: it would be too large." } else { "That is too large for a picture. Save it as SVG or PDF, or select a part of it." }, false)
@@ -69,6 +69,8 @@ fn Page.do_jobs(mut p: Page) needs { Browser, std.sys.Clock } {
 }
 
 priv fn Page.lacks_for(mut p: Page, j: Job) -> bool needs { Browser, std.sys.Clock } {
+    // That one takes the pictures as they are kept.
+    if j.to is .File { as: .Vampire } { return false }
     let ids: Set<str> = Set.new()
     for id in j.shot.ids { ids.insert(id.clone()) }
     let out = false
@@ -101,5 +103,6 @@ priv fn Page.finish(mut p: Page, j: Job) needs { Browser } {
         .File { as: .Png } => Browser.art("$name.png", look.picture(j.board, j.shot, mut p.glass.type, p.glass.pics))
         .File { as: .Svg } => Browser.file("$name.svg", "image/svg+xml", look.picture_svg(j.board, j.shot, p.glass.type, p.glass.pics))
         .File { as: .Pdf } => Browser.file("$name.pdf", "application/pdf", look.picture_pdf(j.board, j.shot, p.glass.type, p.glass.pics))
+        .File { as: .Vampire } => Browser.save("$name.vampire", head_of(j.board), pictures_on(j.board).items())
     }
 }

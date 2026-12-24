@@ -18,6 +18,9 @@ pub shareable service Browser {
     fn board(canvas: str, n: u64, text: str);
     /// Put a canvas in the trash, or take it out.
     fn trash(canvas: str, on: bool);
+    /// Delete those of the canvases `known` for good that are still in the trash: with their logs, and the pictures
+    /// that no other canvas names. Those in `shown` stay too, since what shows them here may not be kept yet.
+    fn empty_trash(known: Vec<str>, shown: Vec<str>);
     /// Keep a text beyond this page, or forget it with "".
     fn keep(key: str, value: str);
     fn kept(key: str) -> str;
@@ -35,9 +38,11 @@ pub shareable service Browser {
     fn copy(words: str, items: str, pictured: bool);
     fn paste(at: pixel.Pt);
     fn visit(link: str);
-    /// Choose pictures from files, or take one. Each comes to `Page.place`.
+    /// Choose files with pictures, or take a picture. Each comes to `Page.place`.
     fn choose();
     fn snap();
+    /// Choose files with canvases. Each comes to `Page.unpack`.
+    fn choose_canvas();
     /// Keep the bytes of a picture, together with the next entries that are appended.
     fn own(src: str, bytes: [u8]);
     /// Load a picture, no more than `side` pixels long: `Page.picture` or `News.Lost` answers.
@@ -46,6 +51,8 @@ pub shareable service Browser {
     fn glyph(l: pixel.Lack, text: str, wide: f32);
     /// Save a file, or a picture as a PNG; one without a name is for the clipboard.
     fn file(name: str, kind: str, bytes: Vec<u8>);
+    /// Save a canvas: `head` as `head_of` writes it, and with it the bytes of its pictures.
+    fn save(name: str, head: str, pictures: Vec<str>);
     fn art(name: str, s: pixel.Surface);
     /// Answer the script that asks for the canvas, while it waits in `News.Do`.
     fn told(text: str);
@@ -53,9 +60,10 @@ pub shareable service Browser {
 
 /// Entries for the end of a canvas's log, and the row that the list has of it from then on, by a page that
 /// has heard the log up to entry `heard`. After entries that couldn't be kept, only an append with `again` is
-/// taken: it has all that isn't known to be kept.
+/// taken: it has all that isn't known to be kept. One that `follows` others is dropped when there is no such
+/// canvas: it was deleted for good.
 @derive(Eq, Show, std.Json)
-pub struct Append { canvas: str, title: str, changed: u64, items: u64, heard: u64, again: bool, entries: Vec<LogLine> }
+pub struct Append { canvas: str, title: str, changed: u64, items: u64, heard: u64, again: bool, follows: bool, entries: Vec<LogLine> }
 
 /// An entry as `board.Entry.write` writes it. One whose key is there already is passed over.
 @derive(Eq, Show, std.Json)
@@ -103,6 +111,7 @@ shareable extern service Js {
     fn append(json: [u8]) = "host_append";
     fn board(name: [u8], n: f64, text: [u8]) = "host_board";
     fn trash(name: [u8], on: u32) = "host_trash";
+    fn empty_trash(known: [u8], shown: [u8]) = "host_empty_trash";
     fn keep(key: [u8], value: [u8]) = "host_keep";
     fn kept(key: [u8]) -> u32 = "host_kept";
     fn read(mut out: [u8]) = "host_read";
@@ -118,10 +127,12 @@ shareable extern service Js {
     fn visit(link: [u8]) = "host_visit";
     fn choose() = "host_choose";
     fn snap() = "host_snap";
+    fn choose_canvas() = "host_choose_canvas";
     fn own(src: [u8], bytes: [u8]) = "host_own";
     fn picture(src: [u8], side: u32) = "host_picture";
     fn glyph(c: u32, face: u32, size: u32, text: [u8], wide: f32) = "host_glyph";
     fn file(name: [u8], kind: [u8], bytes: [u8]) = "host_file";
+    fn save(name: [u8], head: [u8], pictures: [u8]) = "host_save";
     fn art(name: [u8], px: [u32], w: u32) = "host_art";
     fn told(text: [u8]) = "host_told";
 }
@@ -136,6 +147,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn append(a: Append) { Js.append(std.json.encode(a)) }
     fn board(canvas: str, n: u64, text: str) { Js.board(canvas, n.to_f64(), text) }
     fn trash(canvas: str, on: bool) { Js.trash(canvas, bit(on)) }
+    fn empty_trash(known: Vec<str>, shown: Vec<str>) { Js.empty_trash(std.json.encode(known), std.json.encode(shown)) }
     fn keep(key: str, value: str) { Js.keep(key, value) }
     fn kept(key: str) -> str {
         let out: Vec<u8> = Vec.filled(Js.kept(key).to_u64(), 0)
@@ -154,10 +166,12 @@ pub layer Browser.Live: Browser needs { Js } {
     fn visit(link: str) { Js.visit(link) }
     fn choose() { Js.choose() }
     fn snap() { Js.snap() }
+    fn choose_canvas() { Js.choose_canvas() }
     fn own(src: str, bytes: [u8]) { Js.own(src, bytes) }
     fn picture(src: str, side: u32) { Js.picture(src, side) }
     fn glyph(l: pixel.Lack, text: str, wide: f32) { Js.glyph(l.c, l.face.to_u32(), l.size, text, wide) }
     fn file(name: str, kind: str, bytes: Vec<u8>) { Js.file(name, kind, bytes) }
+    fn save(name: str, head: str, pictures: Vec<str>) { Js.save(name, head, std.json.encode(pictures)) }
     fn art(name: str, s: pixel.Surface) { Js.art(name, s.px, s.w.to_u32()) }
     fn told(text: str) { Js.told(text) }
 }
@@ -204,6 +218,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn append(a: Append) { note(m, "append ${std.json.encode(a)}") }
     fn board(canvas: str, n: u64, text: str) { note(m, "board $canvas $n $text") }
     fn trash(canvas: str, on: bool) { note(m, "trash $canvas $on") }
+    fn empty_trash(known: Vec<str>, shown: Vec<str>) { note(m, "empty ${std.json.encode(known)} ${std.json.encode(shown)}") }
     fn address(name: str, push: bool) { note(m, "address $name $push") }
     fn title(text: str) { note(m, "title $text") }
     fn say(text: str, _quiet: bool) { note(m, "say $text") }
@@ -216,10 +231,12 @@ pub layer Browser.Memory: Browser, Asked {
     fn visit(link: str) { note(m, "visit $link") }
     fn choose() { note(m, "choose") }
     fn snap() { note(m, "snap") }
+    fn choose_canvas() { note(m, "choose canvas") }
     fn own(src: str, bytes: [u8]) { note(m, "own $src ${bytes.len()}") }
     fn picture(src: str, side: u32) { note(m, "picture $src $side") }
     fn glyph(l: pixel.Lack, text: str, _wide: f32) { note(m, "glyph $text ${l.size}") }
     fn file(name: str, kind: str, bytes: Vec<u8>) { note(m, "file $name $kind ${bytes.len()}") }
+    fn save(name: str, head: str, pictures: Vec<str>) { note(m, "save $name ${std.json.encode(pictures)} $head") }
     fn art(name: str, s: pixel.Surface) { note(m, "art $name ${s.w} ${s.h}") }
     fn told(text: str) { note(m, "told $text") }
 }

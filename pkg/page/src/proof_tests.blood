@@ -146,15 +146,24 @@ test "what is put on the shelf before the shelf is read gets there once" {
     assert verdict(Plan { pages: [[Deed.Stow], [Deed.Stow]], start: [START], at_once: 1, goes: true, fills: true }) == "proved"
 }
 
+test "a page empties the trash with a canvas in it that another works on: nothing of it comes back, and both leave it" {
+    assert verdict(Plan { pages: [[does(CARD)], [Deed.Empty]], on: ["a", "a", "b"], goes: true }) == "proved"
+}
+
+test "a page lists the canvases while another throws one away or empties the trash: the list says where each is" {
+    for does in [Deed.Throw, Deed.Empty] { assert verdict(Plan { pages: [[Deed.List], [does.clone()]], on: ["b", "a"] }) == "proved" }
+}
+
 fn Plan.catches(p: Plan, flaw: Flaw, law: Law) -> verify.BreakVerdict {
     let worse = Plan { flaw, ..p.clone() }
     verify.breaks(std.text.show(flaw), proof(worse), kind: .Some(.Custom(std.text.show(law))))
 }
 
-test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board, lets what is left lie, loses what is in the trash, takes a wrong row for a right one or warns for ever" {
+test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board, lets what is left lie, loses what is in the trash, brings back what is gone, takes a wrong row for a right one or warns for ever" {
     let two = Plan { pages: [[does(CARD)], [does(NOTE)]] }
     let goes = Plan { pages: [[does(CARD)], []], at_once: 1, goes: true }
     let fills = Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, fills: true }
+    let empties = Plan { pages: [[does(CARD)], [Deed.Empty]], on: ["a", "a", "b"] }
     verify.assert_all_break([
         fills.catches(.SaysNothing, .Kept)
         goes.catches(.ForgetsWhatIsLeft, .Kept)
@@ -169,6 +178,8 @@ test "these checks catch a browser that keeps something twice or in another orde
         Plan { pages: [[Deed.Make, does(CARD), .Return]], fills: true }.catches(.TakesItsNewCanvasForGone, .Kept)
         Plan { pages: [[does(CARD)], [does(NOTE)], []], at_once: 1, goes: true, boards: true }.catches(.StartsWithoutTheRest, .Even)
         Plan { pages: [[]], start: [CARD, NOTE] }.catches(.TakesOnlyTheLast, .Same)
+        empties.catches(.BringsBackAPart, .Gone)
+        empties.catches(.StaysOnWhatIsGone, .Even)
         Plan { pages: [[does(CARD)], []], at_once: 1, goes: true, fills: true }.catches(.ForgetsToTryAgain, .Even)
         Plan { pages: [[does(CARD)], [Deed.Throw]], on: ["a", "a", "b"], fills: true }.catches(.DropsWhatIsInTheTrash, .Kept)
         two.catches(.TrustsEveryRow, .Sure)

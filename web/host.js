@@ -4,7 +4,8 @@ import { bytes, call, memory, open, tell, words } from './wasm.js'
 import { listen } from './hand.js'
 import { field, typing } from './field.js'
 import * as store from './store.js'
-import { art, choose, copy, file, glyph, paste, snap } from './clip.js'
+import { art, choose, choose_canvas, copy, glyph, paste, snap } from './clip.js'
+import { file, save } from './file.js'
 import { picture, watch } from './pictures.js'
 
 const canvas = document.getElementById('canvas')
@@ -116,6 +117,7 @@ const host = {
   host_append: (a, n) => store.append(JSON.parse(words(a, n))),
   host_board: (c, cn, n, t, tn) => store.board(words(c, cn), n, words(t, tn)),
   host_trash: (c, cn, on) => store.trash(words(c, cn), !!on),
+  host_empty_trash: (k, kn, s, sn) => store.empty_trash(JSON.parse(words(k, kn)), JSON.parse(words(s, sn))),
   host_told: (a, n) => { told = words(a, n) },
   host_address: (a, n, push) => address(words(a, n), push),
   host_title: (a, n) => { document.title = words(a, n) || 'Vampire' },
@@ -129,10 +131,12 @@ const host = {
   host_visit: (a, n) => { const to = words(a, n); if (/^(https?|mailto):/.test(to)) window.open(to, to.startsWith('mailto:') ? '_self' : '_blank', 'noopener') },
   host_choose: choose,
   host_snap: snap,
+  host_choose_canvas: choose_canvas,
   host_own: (s, sn, b, bn) => store.own(words(s, sn), bytes(b, bn)),
   host_picture: (s, sn, side) => picture(words(s, sn), side >>> 0),
   host_glyph: (c, face, size, t, tn, wide) => glyph(c >>> 0, face, size, words(t, tn), wide),
   host_file: (n, nn, k, kn, b, bn) => file(words(n, nn), words(k, kn), bytes(b, bn).slice()),
+  host_save: (n, nn, h, hn, p, pn) => void save(words(n, nn), words(h, hn), JSON.parse(words(p, pn))),
   host_art: (n, nn, px, pn, w) => art(words(n, nn), new Uint8ClampedArray(memory(), px >>> 0, (pn >>> 0) * 4).slice(), w),
 }
 

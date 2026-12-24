@@ -31,8 +31,10 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; touch-action: 
 #card > div:not(:first-child) { font-size: var(--size-1); font-weight: var(--weight-1); color: var(--color-1) }
 #card > div:nth-child(2) { margin-top: var(--gap) }
 
-#say { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(34em, 90vw); margin: 0; padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--ground); pointer-events: none; opacity: 0; transition: opacity .15s }
+/* Above the arc of tools: `Bars.frame` says how high that is. */
+#say { position: fixed; left: 50%; bottom: 112px; transform: translateX(-50%); width: max-content; max-width: min(34em, 100vw - 56px); margin: 0; padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--ground); pointer-events: none; opacity: 0; transition: opacity .15s }
 #say.up { opacity: 1 }
+@media (width < 640px) { #say { bottom: 128px } }
 @media (prefers-reduced-motion: reduce) { #say { transition: none } }
 
 #camera { border: 1px solid var(--edge); border-radius: 14px; padding: 12px; background: var(--card); color: var(--text) }

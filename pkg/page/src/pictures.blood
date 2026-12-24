@@ -9,7 +9,7 @@ priv const SIDE_MAX: u32 = 4096
 
 /// What a picture is called, by what is in it: every canvas that shows it shares it. There are no others
 /// than these three.
-priv fn name_of(bytes: [u8]) -> Option<str> {
+fn name_of(bytes: [u8]) -> Option<str> {
     if bytes.len() < 12 { return .None }
     let ends = if bytes[0] == 0x89 { "png" } else if bytes[0] == 0xff { "jpg" } else if bytes[0] == 'R' { "webp" } else { return .None }
     .Some("${std.enc.hex_str(std.hash.blake3(bytes))[..32]}.$ends")

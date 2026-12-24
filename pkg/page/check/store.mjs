@@ -42,7 +42,7 @@ async function open(url) {
   }
   t.read = (canvas, after = -1) => t.get("Read", (canvas, after) => { store.read(canvas, after) }, canvas, after)
   t.keys = async canvas => [...(await t.read(canvas)).log.matchAll(/^\d+ {"key":"(.*)"}$/gm)].map(m => m[1])
-  t.list = async () => { const { all, trashed } = await t.get("Canvases", () => { store.list() }); return [all, trashed].map(l => l.map(c => c.name)) }
+  t.list = async () => { const { all, trashed } = await t.get("Canvases", () => { store.list() }); return [all, trashed.map(c => c.row)].map(l => l.map(c => c.name)) }
   return t
 }
 
@@ -142,23 +142,35 @@ const parts = {
     assert.equal(await t.eval(() => store.can_leave()), false)
     await t.get("Stirred", () => { store.append(entry("a", "k5")); store.append(entry("c", "k6")) })
     assert.deepEqual([await u.keys("a"), await u.keys("b"), await u.keys("c")], [["k0"], [], ["k4", "k6"]])
-    await room()
-    assert.deepEqual(await t.get("Stirred", () => store.append({ ...entry("a", "k0", "k1", "k3", "k5"), again: true })), { canvas: "a", pictured: false })
-    await t.get("Stirred", () => store.append(entry("a", "k7")))
-    assert.deepEqual(await u.keys("a"), ["k0", "k1", "k3", "k5", "k7"])
-
-    // A row alone that couldn't be kept is no loss, and nothing waits for it.
-    await room(5e6)
-    assert.deepEqual(await u.get("Unkept", () => {
+    // Throwing a canvas away and emptying the trash need none, whatever waits for room.
+    const large = t => t.eval(() => {
       const much = new Uint8Array(1e7)
       for (let i = 0; i < much.length; i += 65536) crypto.getRandomValues(much.subarray(i, i + 65536))
       store.own("much.png", much)
-      store.append(entry("d"))
-    }), { canvas: "d" })
+    })
+    await large(t)
+    assert.deepEqual(await t.get("Unkept", () => store.append(entry("c", "k9"))), { canvas: "c" })
+    await t.eval(() => {
+      store.trash("c", true)
+      store.empty_trash(["c"], [])
+    })
+    assert.deepEqual(await t.list(), [["a"], []])
+    // A row alone that couldn't be kept is no loss, and nothing waits for it.
+    await large(u)
+    assert.deepEqual(await u.get("Unkept", () => store.append(entry("d"))), { canvas: "d" })
     assert.equal(await u.eval(() => store.can_leave()), true)
+
     await room()
     await u.get("Stirred", () => store.append(entry("d", "k8")))
     assert.deepEqual(await t.keys("d"), ["k8"])
+    assert.deepEqual(await t.get("Stirred", () => store.append({ ...entry("a", "k0", "k1", "k3", "k5"), again: true })), { canvas: "a", pictured: true })
+    await t.get("Stirred", () => store.append(entry("a", "k7")))
+    assert.deepEqual(await u.keys("a"), ["k0", "k1", "k3", "k5", "k7"])
+    await t.get("Stirred", () => store.append({ ...entry("b", "k2"), again: true }))
+    // What waited for a canvas waits no more once it is found to be deleted for good.
+    assert.equal(await t.eval(() => store.can_leave()), false)
+    await t.read("c", 1)
+    assert.equal(await t.eval(() => store.can_leave()), true)
   },
 
   // A picture is there for every tab once an entry is that was given after it, and for its own at once.
@@ -167,8 +179,40 @@ const parts = {
     const bytes = t => t.eval(async () => { const f = await store.find("p.png"); return f ? [...new Uint8Array(await f.arrayBuffer())] : null })
     await t.eval(() => { store.own("p.png", Uint8Array.of(1, 2, 3)) })
     assert.deepEqual([await bytes(t), await bytes(u)], [[1, 2, 3], null])
-    await t.get("Stirred", () => store.append(entry("a", "k")))
+    // A page that goes can't leave a picture to the others.
+    const can = await t.eval(() => [store.can_leave(), store.append(entry("a", "k")), store.can_leave()])
+    assert.deepEqual([can[0], can[2]], [true, false])
+    await until("the picture to be through", () => t.eval(() => store.can_leave()))
     assert.deepEqual([await bytes(t), await bytes(u)], [[1, 2, 3], [1, 2, 3]])
+  },
+
+  // What is in the trash is deleted whole, with the pictures that nothing else names, and nothing brings back
+  // a part of it.
+  async empty(url) {
+    const t = await open(url), all = ["a.png", "both.png", "shown.png", "left.png"]
+    await t.eval(async all => {
+      const row = { title: "", changed: 1, items: 1 }, names = (canvas, key, ...srcs) => ({ canvas, ...row, row, heard: 0, entries: [{ key, text: JSON.stringify({ key, ops: srcs.map(src => ({ src })) }) }] })
+      for (const src of all) store.own(src, Uint8Array.of(1))
+      store.append(names("a", "k1", ...all))
+      store.append(names("b", "k2", "both.png"))
+      store.board("a", 1, "a board")
+      store.append(entry("c", "k3"))
+      store.append(entry("d", "k7"))
+      for (const canvas of ["a", "d"]) store.trash(canvas, true)
+      await store.list()
+      localStorage.setItem("left/1", JSON.stringify([names("a", "k0"), names("c", "k4", "left.png")]))
+      // The page hasn’t seen that `d` is in the trash, nor that `b` isn’t any more.
+      store.empty_trash(["a", "b"], ["shown.png"])
+      store.append({ ...entry("a", "k5"), follows: true })
+      store.board("a", 1, "a board")
+    }, all)
+    assert.deepEqual((await t.list()).map(l => l.sort()), [["b", "c"], ["d"]])
+    const u = await open(url)
+    assert.deepEqual(await u.eval(async all => { const there = await Promise.all(all.map(src => store.find(src))); return all.filter((_, i) => there[i]) }, all), all.slice(1))
+    assert.deepEqual([(await u.read("a")).there, (await u.read("c")).log.split("\n").length], [0, 2])
+    // One that is new begins with nothing.
+    await u.get("Stirred", () => store.append(entry("a", "k6")))
+    assert.deepEqual([(await u.read("a")).board, await u.keys("a")], ["", ["k6"]])
   },
 
   // A page writes until the moment it goes, and never more than it may leave without a question. All it wrote is

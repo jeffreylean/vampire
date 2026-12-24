@@ -18,7 +18,10 @@ struct Front {
     /// `words` as they were when the field opened.
     began: str
     row: str
+    /// The person is asked whether `row` is to go, or without one all that is in the trash.
     going: bool
+    /// What is in the trash is shown.
+    trash: bool
 }
 
 @derive(Copy, Eq, Show)
@@ -74,7 +77,7 @@ fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
         let at = d.on_page(pixel.pt(k.x, k.y))
         .Some(box(at.x, at.y, k.w * d.view.k, k.h * d.view.k))
     } else { .None }
-    let f = Front { what, at: .None, picked, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", going: false }
+    let f = Front { what, at: .None, picked, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", going: false, trash: false }
     let field: Option<Blank> = if b.facts.touch && !(what is .Link) { .None } else { what.field() }
     b.rolls[roll_of(.Pop)] = 0.0
     b.stale = true

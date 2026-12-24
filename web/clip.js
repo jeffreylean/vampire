@@ -1,7 +1,8 @@
-// What goes in and out of the page: the clipboard, files, the camera, and letters drawn with the system's
-// fonts.
+// What goes in and out of the page: the clipboard, pictures, the camera, and letters drawn with the
+// system's fonts.
 import { call, tell } from './wasm.js'
 import { safe, typing } from './field.js'
+import { file, is_canvas, unpack } from './file.js'
 import { draw, place, trouble } from './pictures.js'
 
 // The clipboard. An event's own holds for as long as the event does; the other is asked for.
@@ -47,7 +48,10 @@ const page_in = html => html.includes('data-vampire') ? new DOMParser().parseFro
 
 function take(files, html, text, at = null) {
   const items = page_in(html)
-  if (!items && files.length) return place(files, at)
+  if (!items && files.length) {
+    unpack(files.filter(is_canvas))
+    return place(files.filter(f => !is_canvas(f)), at)
+  }
   tell({ Paste: { words: text.normalize('NFC'), items, at: at && { x: at[0], y: at[1] } } })
 }
 
@@ -94,12 +98,15 @@ addEventListener('drop', e => {
   take([...d.files], d.getData('text/html'), d.getData('text/uri-list').split('\n').find(l => l && l[0] !== '#')?.trim() || d.getData('text/plain'), [e.clientX, e.clientY])
 })
 
-export function choose() {
+function pick(accept, to) {
   const i = document.createElement('input')
-  Object.assign(i, { type: 'file', accept: 'image/*', multiple: true })
-  i.onchange = () => place([...i.files])
+  Object.assign(i, { type: 'file', accept, multiple: true })
+  i.onchange = () => to([...i.files])
   i.click()
 }
+export const choose = () => pick('image/*', place)
+// Some systems let nobody choose a file whose ending they don't know, if that is asked for.
+export const choose_canvas = () => pick('', unpack)
 
 export async function snap() {
   const box = document.getElementById('camera'), video = box.querySelector('video')
@@ -141,14 +148,6 @@ export function glyph(c, face, size, text, wide) {
   const { data } = pen.getImageData(0, 0, w, h)
   const [dx, dy] = [Math.round((wide - m.width) / 2) - left, -up]
   setTimeout(() => call('glyph', c | 0, face, size, w, h, dx, dy, data))
-}
-
-export function file(name, kind, data) {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([data], { type: kind }))
-  a.download = name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000)
 }
 
 export async function art(name, data, w) {

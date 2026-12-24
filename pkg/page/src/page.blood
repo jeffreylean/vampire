@@ -72,7 +72,7 @@ pub enum News {
     Lost { src: str, none: bool }
     Trouble { why: str }
     /// All canvases and those in the trash, the one changed or thrown away last first.
-    Canvases { all: Vec<Row>, trashed: Vec<Row> }
+    Canvases { all: Vec<Row>, trashed: Vec<Thrown> }
     /// Something was kept for a canvas, by this page or another, or it went in the trash or out of it. With
     /// `pictured`, pictures came with it.
     Stirred { canvas: str, pictured: bool }

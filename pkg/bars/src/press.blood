@@ -19,12 +19,17 @@ enum Do {
     Go { back: bool }
     EndHunt
     New { title: str }
+    OpenFile
     Visit { name: str }
     Row { name: str }
     Double { name: str }
     Doubt { name: str }
     Trash { name: str }
     KeepIt
+    ShowTrash
+    BringBack { name: str }
+    DoubtAll
+    Empty
     LinkTo { to: str, title: str }
     LinkNew { title: str }
     Shelf
@@ -392,6 +397,10 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             b.shut(mut d)
             b.wishes.push(.Make { title: title.clone(), link: false })
         }
+        .OpenFile => {
+            b.shut(mut d)
+            b.wishes.push(.OpenFile)
+        }
         .Visit { name } => {
             b.shut(mut d)
             if name != b.facts.name { b.wishes.push(.Open { name: name.clone() }) }
@@ -408,12 +417,30 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             f.row = name.clone()
             f.going = true
         }
-        .Trash | .KeepIt => {
+        .DoubtAll => b.in_front() { mut f =>
+            f.row = ""
+            f.going = true
+        }
+        .Trash | .Empty | .KeepIt => {
             if does is .Trash { name } { b.wishes.push(.Trash { name: name.clone() }) }
+            if does is .Empty { b.wishes.push(.Empty) }
             b.in_front() { mut f =>
                 f.row = ""
                 f.going = false
             }
+        }
+        .ShowTrash => {
+            let above = b.list_high()
+            b.in_front() { mut f =>
+                f.trash = !f.trash
+                f.going = false
+            }
+            // It opens at the end of a list that may fill the sheet already.
+            if b.here.front is .Some(f) && f.trash { b.rolls[roll_of(.Pop)] = above }
+        }
+        .BringBack { name } => {
+            b.shut(mut d)
+            b.wishes.push(.BringBack { name: name.clone() })
         }
         .LinkTo { to, title } => {
             b.drop_front()

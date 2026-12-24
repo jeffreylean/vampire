@@ -39,7 +39,7 @@ fn World.other(mut w: World, name: str, key: str, move ops: Vec<board.Op>) needs
 
 /// Another page puts a canvas in the trash.
 fn World.trash(mut w: World, name: str) needs { Browser, std.sys.Clock, std.sys.Random } {
-    w.store.trash.insert(name.clone())
+    w.store.trash.insert(name.clone(), THROWN)
     let _ = w.p.tell(.Stirred { canvas: name.clone(), pictured: false })
 }
 
@@ -55,6 +55,7 @@ fn World.keep(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Rando
 /// The browser keeps what it was asked to, and gives what it was asked for.
 fn World.serve(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.keep()
+    while w.way.next.len() > 0 { w.keep() }
     for read in std.mem.take(mut w.way.reads) { w.p.read(read.split(" ")[0], if w.keeps { w.store.give(read) } else { .Some(Kept {}) }) }
     if std.mem.replace(mut w.way.lists, false) { let _ = w.p.tell(w.store.list()) }
     w.listen()
@@ -190,6 +191,58 @@ test "a canvas that is thrown away on another page is left for another, and what
         w.trash("a")
         w.rest()
         assert w.name() == "b" && w.heard("say “Untitled” was moved to the trash.") && w.board("a").slots[0].item.text == "half a thought"
+    }
+}
+
+test "a canvas comes back from the trash as it was, and is open" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a", "b"])
+        w.other("a", "k", [board.Op.Title { to: "Alpha" }, put("x", "")?])
+        w.open("a")
+        w.rest()
+        w.order("trash")
+        assert w.name() == "b" && w.p.bars.facts.trashed == [bars.Thrown { canvas: bars.Canvas { name: "a", title: "Alpha", changed: w.p.bars.facts.trashed[0].canvas.changed, items: 1 }, at: THROWN }]
+        w.p.grant(.BringBack { name: "a" })
+        w.rest()
+        assert w.name() == "a" && w.is_even() && w.open_board().len() == 1 && w.store.trash.len() == 0
+    }
+}
+
+test "the trash says what is on a canvas, also when its row is of a page that knew less" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["b"])
+        w.other("a", "k", [put("x", "")?, board.Op.Title { to: "Bats" }])
+        w.store.rows.insert("a", Row { name: "a", title: "", changed: 1, items: 0, sure: false })
+        w.trash("a")
+        w.open("b")
+        w.rest()
+        w.press("Canvases")
+        w.rest()
+        let trashed = w.p.bars.facts.trashed
+        assert trashed.len() == 1 && trashed[0].canvas.title == "Bats" && trashed[0].canvas.items == 1 && w.p.seats.len() == 1
+    }
+}
+
+fn shows(srcs: Vec<str>) -> Vec<board.Op> fails { board.Bad } { ops(std.text.join(["{\"op\":\"put\",\"item\":${image("of-$src", src)}}" for src in srcs], ","))? }
+
+test "emptying the trash deletes what the person sees in it for good, and no picture that is anywhere else" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new([])
+        w.other("a", "k1", shows(["both.png", "only.png", red_name()])?)
+        w.other("b", "k2", shows(["both.png"])?)
+        for src in ["both.png", "only.png", red_name()] { w.store.pics.insert(src.clone()) }
+        w.open("a")
+        w.rest()
+        w.order("trash")
+        // This is still on its way when the trash is emptied.
+        w.drop_red("b")
+        // Another page throws this away, and nobody has seen it in the trash here.
+        w.other("c", "k3", [put("x", "")?])
+        w.store.trash.insert("c", THROWN)
+        w.p.grant(.Empty)
+        w.rest()
+        assert w.name() == "b" && w.is_even() && sorted(w.store.rows.keys()) == ["b", "c"] && w.store.log.all({ e => e.canvas != "a" }) && [t.canvas.name.clone() for t in w.p.bars.facts.trashed] == ["c"]
+        assert sorted(w.store.pics.items()) == sorted(["both.png", red_name()]) && Browser.kept("view/a").is_empty()
     }
 }
 
@@ -461,7 +514,7 @@ test "an entry that can't be read is passed over, and what follows it counts" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
         w.store.add("a", "k1", [put("x", "")?])
-        w.store.log.push(Logged { n: 2, canvas: "a", key: "k2", text: "{\"ops\":[{\"op\":\"later\"}]}" })
+        w.store.push("a", "k2", "{\"ops\":[{\"op\":\"later\"}]}")
         w.store.add("a", "k3", [put("y", "")?])
         w.open("a")
         w.rest()
