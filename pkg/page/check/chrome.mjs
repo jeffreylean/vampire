@@ -56,7 +56,7 @@ export async function browse(...more) {
 }
 
 const KEYS = { Enter: ["Enter", 13, "\r"], Escape: ["Escape", 27], Backspace: ["Backspace", 8], Delete: ["Delete", 46], Tab: ["Tab", 9], " ": ["Space", 32, " "], ArrowLeft: ["ArrowLeft", 37], ArrowUp: ["ArrowUp", 38], ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40], F10: ["F10", 121] }
-export const SHIFT = 8, META = 4, CTRL = 2, ALT = 1
+export const SHIFT = 8, META = 4, CTRL = 2
 
 /** A tab, and what a person can do in it. Places are counted from `at`, which is clear of the bars. */
 export async function tab(browser, url, { w = 1600, h = 900, dpr = 0, at: [left, top] = [250, 70], context, dark = false, touch = false } = {}) {
@@ -91,17 +91,17 @@ export async function tab(browser, url, { w = 1600, h = 900, dpr = 0, at: [left,
     await t.ready()
   }
   t.ready = async () => {
-    await until("the page to have asked for its canvas", () => t.eval(() => !!window.vampire && location.hash.length > 1 && performance.getEntriesByType("resource").some(r => r.name.split("?")[0].endsWith(`/api/canvases/${location.hash.slice(1)}`))).catch(() => false))
+    await until("the page to have its canvas", async () => { const c = await t.read().catch(() => {}); return c && c.name === await t.name() })
     await t.still()
   }
-  /** What the browser keeps for the server: the lines of each tray, by name. */
-  t.kept = () => t.eval(async () => {
-    const done = asked => new Promise((yes, no) => { asked.onsuccess = () => yes(asked.result); asked.onerror = no })
-    const lines = (await done(indexedDB.open("vampire"))).transaction("lines").objectStore("lines"), out = {}
-    const [keys, texts] = await Promise.all([done(lines.getAllKeys()), done(lines.getAll())])
-    keys.forEach(([tray, canvas, name], i) => { (out[`${canvas} ${tray}`] ??= {})[name] = texts[i] })
-    return Object.entries(out).map(([tray, lines]) => ({ tray, lines }))
-  })
+  t.reload = async () => {
+    await t.eval(() => { window.old = true })
+    await send("Page.reload")
+    await until("the page to be loaded again", () => t.eval(() => !window.old).catch(() => false))
+    await t.ready()
+  }
+  /** The open canvas as it is kept, or nothing while there is none. */
+  t.read = () => t.eval(() => { const said = window.vampire?.do("read"); return typeof said === "string" ? JSON.parse(said) : null })
   t.name = () => t.eval(() => decodeURIComponent(location.hash.slice(1)))
   // Two frames, so that what was asked for is on the screen.
   t.still = () => t.eval(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))))
