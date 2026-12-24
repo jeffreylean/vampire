@@ -117,6 +117,40 @@ test "a style that is only being tried goes back, and words being typed stay" {
     }
 }
 
+test "a style that is dropped leaves nothing behind, in what is typed or in what is drawn next" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"a\",\"kind\":\"card\",\"text\":\"one\",\"w\":100,\"h\":60}", 1.0)?
+        let faint = board.Item.new("", .Rect)
+        faint.alpha = 0.5
+        let faded = board.Patch.of(move faint, [.Alpha])
+        h.d.restyle(faded, false)
+        assert h.d.look().item.alpha == 0.5
+        h.d.drop_restyle()
+        assert h.d.look().item.alpha == 1.0
+        for on in [Option.Some("a"), .None] {
+            if on is .Some(id) { h.d.type_into(id) } else { h.d.write_at(pixel.pt(400.0, 400.0)) }
+            let _ = h.tell(.Words { text: "words" })
+            let id = if h.d.editing() is .Some(e) { e.id.clone() } else { "" }
+            h.d.restyle(faded, false)
+            assert h.d.look().item.alpha == 0.5 && h.d.shown.copy_of(id) is .Some(i) && i.alpha == 0.5 && i.text == "words"
+            h.d.drop_restyle()
+            assert h.d.look().item.alpha == 1.0 && h.d.shown.copy_of(id) is .Some(j) && j.alpha == 1.0 && j.text == "words"
+            h.d.finish()
+            assert h.item(id).text == "words" && h.item(id).alpha == 1.0 && h.answers() == [""]
+            h.d.type_into(id)
+            h.d.restyle(faded, false)
+            h.d.restyle(faded, true)
+            h.d.finish()
+            assert h.item(id).alpha == 0.5
+            h.undo()
+            assert h.item(id).alpha == 1.0
+            h.d.clear_picked()
+            h.d.restyle(board.Patch.of(board.Item.new("", .Rect), [.Alpha]), true)
+            let _ = h.answers()
+        }
+    }
+}
+
 test "copy and paste style" {
     provide { std.sys.Clock.Test } {
         let h = sit("{\"id\":\"a\",\"hue\":\"red\",\"fill\":\"hatch\",\"rough\":1,\"w\":50,\"h\":50},{\"id\":\"b\",\"x\":100,\"w\":50,\"h\":50,\"text\":\"b\"}", 1.0)?
