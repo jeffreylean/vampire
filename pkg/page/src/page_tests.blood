@@ -525,3 +525,18 @@ test "a canvas whose log is another one than the page knew is read anew, and get
         }
     }
 }
+
+test "a change on the shelf is drawn while the shelf is the open canvas" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new([SHELF])
+        w.agent(SHELF, "k", [put("x", ",\"fill\":\"solid\",\"hue\":\"red\",\"w\":300,\"h\":300")?])
+        w.open(SHELF)
+        w.rest()
+        let middle = w.p.glass.screen.px[40 * w.p.glass.screen.w + 60]
+        w.p.seats[0].desk.pick(["x"])
+        w.p.seats[0].desk.restyle(board.Patch.of(board.Item { hue: .Blue, ..board.Item.new("", .Rect) }, [.Hue]), true)
+        w.rest()
+        assert w.board(SHELF).copy_of("x") is .Some(i) && i.hue is .Blue
+        assert w.p.glass.screen.px[40 * w.p.glass.screen.w + 60] != middle
+    }
+}

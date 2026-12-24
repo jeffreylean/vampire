@@ -126,7 +126,9 @@ fn Page.stow(mut p: Page) {
         p.seats[i].desk.put_from(it.from, it.ids, pixel.pt(all.x + all.w + APART + size.w * 0.5, all.y + size.h * 0.5))
         if p.seats[i].desk.units().len() > 1 { p.seats[i].desk.act(.Group) }
     }
-    if p.seats[i].desk.take_changed().len() > 0 || p.bars.facts.shelf is .None { p.bars.facts.shelf = .Some(p.seats[i].desk.shown.clone()) }
+    if p.bars.facts.shelf is .Some(_) && p.seats[i].desk.edits == p.shelf_edits { return }
+    p.bars.facts.shelf = .Some(p.seats[i].desk.shown.clone())
+    p.shelf_edits = p.seats[i].desk.edits
 }
 
 /// Ask for a picture of a canvas if it is to be larger than it is, or if the canvas may lack
