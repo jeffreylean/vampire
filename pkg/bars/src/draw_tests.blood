@@ -195,7 +195,7 @@ priv fn bench_frame(mut b: std.perf.Bencher, all: bool, open: Option<Open>) -> u
         let sum: u64 = 0
         while b.step() {
             if all { s.b.facts.dark = !s.b.facts.dark }
-            if s.b.tick(s.d) is .Some(_) { sum += 1 }
+            if s.b.tick(mut s.d) is .Some(_) { sum += 1 }
         }
         sum
     }
@@ -216,7 +216,7 @@ pub fn bench_lay_out_and_draw_arc(mut b: std.perf.Bencher) -> u64 {
         let sum: u64 = 0
         while b.step() {
             s.b.stale = true
-            let _ = s.b.tick(s.d)
+            let _ = s.b.tick(mut s.d)
             s.b.draw(mut screen, 2.0, mut t, pics)
             sum += screen.px[1504 * 2720 + 1360].to_u64()
         }

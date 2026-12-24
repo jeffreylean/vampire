@@ -27,7 +27,7 @@ priv fn Seat.settle(mut s: Seat, ms: i64) needs { std.sys.Clock, std.sys.Clock.T
         std.sys.Clock.Test.advance(std.time.millis(20))
         s.hand(.Tick)
         for a in s.d.take_asks() { s.b.ask(a, mut s.d) }
-        let _ = s.b.tick(s.d)
+        let _ = s.b.tick(mut s.d)
     }
 }
 

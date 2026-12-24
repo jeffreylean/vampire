@@ -31,12 +31,6 @@ fn Seat.size(mut s: Seat, w: f32, h: f32) needs { std.sys.Clock, std.sys.Clock.T
     let _ = s.frame(16)
 }
 
-/// As the page does after each `Bars.tick`.
-fn Seat.tell_sides(mut s: Seat) needs { std.sys.Clock } {
-    let (top, right, bottom, left) = s.b.sides()
-    let _ = s.d.feed(.Size { w: s.b.page.x, h: s.b.page.y, top, right, bottom, left })
-}
-
 fn Seat.hand(mut s: Seat, e: desk.Event) -> bool needs { std.sys.Clock } {
     let mine = s.b.feed(e, mut s.d)
     let for_browser = e is .Key { .. } && s.b.field() is .Some(_)
@@ -54,8 +48,7 @@ fn Seat.frame(mut s: Seat, ms: i64) -> Option<pixel.Box> needs { std.sys.Clock, 
     std.sys.Clock.Test.advance(std.time.millis(ms))
     let _ = s.hand(.Tick)
     for a in s.d.take_asks() { s.b.ask(a, mut s.d) }
-    let out = s.b.tick(s.d)
-    s.tell_sides()
+    let out = s.b.tick(mut s.d)
     s.wishes.append_move(s.b.take_wishes())
     out
 }

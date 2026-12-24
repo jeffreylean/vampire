@@ -68,6 +68,8 @@ struct Hand {
     start: pixel.Pt
     since: f64
     moved: bool
+    /// Whether one of the bars lies where it was last.
+    hidden: bool = false
 }
 
 @derive(Copy)

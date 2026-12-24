@@ -1,6 +1,8 @@
 namespace bars
 
-const WIDE_PAIR: str = r#"{"id":"a","x":400,"y":300,"w":120,"h":80,"text":"Bat"},{"id":"b","x":2700,"y":900,"w":120,"h":80,"text":"Ball"},{"id":"c","x":400,"y":2000,"w":1000,"h":300,"text":"Cave"}"#
+const FAR: str = r#"{"id":"a","x":400,"y":300,"w":120,"h":80,"text":"Bat"},{"id":"b","x":2700,"y":900,"w":120,"h":80,"text":"Ball"},{"id":"c","x":400,"y":2000,"w":1000,"h":300,"text":"Cave"}"#
+
+fn shelf_of(n: u64) -> board.Board fails { board.Bad } { board_with(std.text.join([r#"{"id":"t@","x":@00,"w":120,"h":80,"text":"Thing @"}"#.replace("@", "$k") for k in 1..=n], ","))? }
 
 /// The bars that lie over the selection.
 fn Seat.over_picked(s: Seat) -> str {
@@ -15,14 +17,13 @@ fn Seat.over_picked(s: Seat) -> str {
 
 test "what is found, put down, pasted or zoomed to is clear of the bars, also of those that are open" {
     provide { std.sys.Clock.Test } {
-        let shelf = std.text.join([r#"{"id":"t@","x":@00,"w":120,"h":80,"text":"Thing @"}"#.replace("@", "$n") for n in 1..13u64], ",")
         let wrong = ""
         for (w, h) in [(360.0f32, 640.0f32), (390.0, 700.0), (390.0, 844.0), (412.0, 915.0), (600.0, 900.0), (800.0, 800.0), (900.0, 640.0), (1280.0, 800.0)] {
             for open in ["", "Style", "Shelf"] {
                 for how in ["find", "take", "paste", "zoom"] {
-                    let s = sit(WIDE_PAIR, w, h)?
+                    let s = sit(FAR, w, h)?
                     s.b.facts.touch = w < 640.0
-                    s.b.facts.shelf = .Some(board_with(shelf)?)
+                    s.b.facts.shelf = .Some(shelf_of(12)?)
                     let _ = s.point(pixel.pt(w * 0.5, h * 0.7))
                     if how != "take" { s.d.pick(["a"]) }
                     let _ = s.frame(16)
@@ -44,5 +45,60 @@ test "what is found, put down, pasted or zoomed to is clear of the bars, also of
             }
         }
         assert wrong == ""
+    }
+}
+
+test "what is pasted goes where the pointer was last on the canvas, wherever that can still be seen" {
+    provide { std.sys.Clock.Test } {
+        let wrong = ""
+        for (w, h) in [(390.0f32, 844.0f32), (720.0, 800.0), (820.0, 1180.0), (1280.0, 800.0)] {
+            for picked in ["", "a", "locked"] {
+                for shelf in [false, true] {
+                    let s = sit(r#"{"id":"a","x":-900,"y":300},{"id":"locked","x":-900,"y":600,"lock":true}"#, w, h)?
+                    s.b.facts.shelf = .Some(shelf_of(2)?)
+                    if !picked.is_empty() { s.d.pick([picked.clone()]) }
+                    let _ = s.frame(16)
+                    if shelf { assert s.press("Shelf") }
+                    for i in 0..80u64 {
+                        let at = pixel.pt(w * ((i % 8).to_f32() + 0.5) / 8.0, h * ((i / 8).to_f32() + 0.5) / 10.0)
+                        if s.b.pane_at(at) is .Some(_) { continue }
+                        let t = Seat { b: s.b.clone(), d: s.d.clone(), wishes: [] }
+                        if i % 2 == 0 { let _ = t.point(at) } else {
+                            t.click(at, 2)
+                            assert t.press("Paste") && t.wishes == [Wish.Paste]
+                        }
+                        t.d.paste("x")
+                        let got = t.over(if t.d.picked.items().len() == 1 { t.d.picked.items()[0] } else { "" })
+                        if board.far(board.from_to(got, at)) > 1.0 { wrong.push("\n$w x $h, $picked picked, shelf $shelf: $at went to $got") }
+                    }
+                }
+            }
+        }
+        assert wrong == ""
+    }
+}
+
+test "what is pasted after a bar has opened over the pointer can be seen" {
+    provide { std.sys.Clock.Test } {
+        for w in [390.0f32, 1280.0] {
+            let s = sit(PAIR, w, 844.0)?
+            s.d.pick(["a"])
+            let _ = s.point(pixel.pt(w * 0.1, 500.0))
+            let _ = s.frame(16)
+            if w < 640.0 { assert s.press("Style") }
+            s.d.paste("x")
+            let _ = s.frame(16)
+            assert s.over_picked() == ""
+        }
+    }
+}
+
+test "a zoom ends where it was going when the style opens over the item meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(r#"{"id":"a","x":140,"y":500,"w":120,"h":80}"#, 390.0, 844.0)?
+        s.d.pick(["a"])
+        s.d.act(.ZoomIn)
+        for _ in 0..3u64 { let _ = s.frame(16) }
+        assert s.d.view.k < 1.2 && s.press("Style") && s.d.view.k == 1.25 && s.over_picked() == ""
     }
 }

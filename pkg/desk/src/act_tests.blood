@@ -251,7 +251,7 @@ test "bigger text, links, pictures and a card for a link" {
         h.d.clear_picked()
         h.d.set_link("canvas:other", "Other")
         assert h.one().kind is .Card && h.one().text == "Other" && h.one().link == "canvas:other"
-        h.d.place_image("p.png", 4000.0, 2000.0)
+        h.d.place_image("p.png", 4000.0, 2000.0, h.d.landing())
         assert h.one().kind is .Image && near(h.box(h.one().id).w / h.box(h.one().id).h, 2.0) && h.box(h.one().id).w <= 800.0
     }
 }

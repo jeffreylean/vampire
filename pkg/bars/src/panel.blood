@@ -129,6 +129,7 @@ fn Bars.has_style(b: Bars, d: desk.Desk) -> bool { d.picked.len() > 0 || !(d.too
 
 fn Bars.show_above_style(mut b: Bars, mut d: desk.Desk) {
     let .Some(k) = d.shown.bounds_of(d.picked.items()) else { return }
+    d.arrive()
     let top = b.frame().0 + GAP
     for p in b.panes { if p.name is .Find { top = top.max(p.box.y + p.box.h + GAP) } }
     let .Some(sheet) = b.panel(d, top, b.foot() - GAP) else { return }

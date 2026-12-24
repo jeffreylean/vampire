@@ -74,9 +74,11 @@ fn Desk.everything(d: Desk) -> Option<pixel.Box> { d.shown.bounds_of([s.item.id.
 /// Show everything at once, without a smooth move: for when a canvas opens.
 pub fn Desk.fit(mut d: Desk) {
     d.act(.ZoomFit)
-    if d.glide is .Some(g) { d.view = g.to }
-    d.glide = .None
+    d.arrive()
 }
+
+/// Be at once where the view is on its way to.
+fn Desk.arrive(mut d: Desk) { if d.glide.take() is .Some(g) { d.view = g.to } }
 
 /// Select an item and bring it into view, as for a search result.
 pub fn Desk.go_to(mut d: Desk, id: str) {

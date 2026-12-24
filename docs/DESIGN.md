@@ -304,8 +304,9 @@ in place. When the light changes, only the shadow on the moon keeps moving. With
 goes straight to its new position.
 
 **What is found, put down, pasted or zoomed to** goes to the middle of what the bars leave clear, also those
-that are open just now: `Bars.sides` answers how much they cover, and the page tells the desk after each
-`tick`. A view that is on its way there follows when a bar opens or grows meanwhile.
+that are open just now: `Bars.tick` tells the desk how much they cover. A view that is on its way there
+follows when a bar opens or grows meanwhile. What is pasted where the pointer was last stays there, unless one
+of the bars lies there now.
 
 **Who has the keys** is one value in the bars. While a sheet or a menu is in front, it has them all; then
 one button of a bar, the search, or the canvas. What closes gives them back to the button that opened it,

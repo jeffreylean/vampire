@@ -242,8 +242,20 @@ pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Cloc
     }
 }
 
-/// Lay out again if anything shown here has changed. Answers the part of the page to draw again.
-pub fn Bars.tick(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
+/// Lay out again if anything shown here has changed, and tell the desk what the bars cover, so that what is
+/// found, put down or zoomed to can be seen. Answers the part of the page to draw again.
+pub fn Bars.tick(mut b: Bars, mut d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
+    let out = b.refresh(d)
+    let (top, right, bottom, left) = b.sides()
+    let _ = d.feed(.Size { w: b.page.x, h: b.page.y, top, right, bottom, left })
+    d.hand.hidden = b.covers(d.hand.at)
+    out
+}
+
+/// Whether one of the bars lies at a place on the page. What goes away by itself, or with the next press, doesn't count.
+pub fn Bars.covers(b: Bars, at: pixel.Pt) -> bool { b.panes.any({ p => !(p.name is .Pop | .Sub | .Offer | .Note | .Ghost | .Tip) && board.holds(p.box, at) }) }
+
+priv fn Bars.refresh(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
     b.now = desk.now_ms()
     b.arrive()
     b.wait()
@@ -283,8 +295,7 @@ pub fn Bars.draw(mut b: Bars, mut s: pixel.Surface, dpr: f32, mut t: pixel.Type,
 /// The least of the page's width that the style and the shelf may leave to show something in.
 priv const ROOM: f32 = 240.0
 
-/// How much of each side of the page the bars cover now: top, right, bottom, left. The page tells the desk
-/// after each `tick`, so that what is found, put down or zoomed to isn't behind a sheet that is open.
+/// How much of each side of the page the bars cover now: top, right, bottom, left.
 pub fn Bars.sides(b: Bars) -> (f32, f32, f32, f32) {
     let (top, bottom) = b.frame()
     let (right, left): (f32, f32) = (0.0, 0.0)
