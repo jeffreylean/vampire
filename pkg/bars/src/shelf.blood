@@ -1,0 +1,177 @@
+namespace bars
+
+struct Thing { id: str, name: str, plates: Vec<pixel.Plate>, box: pixel.Box, off: bool }
+
+struct Things { of: Option<board.Board>, dark: bool, all: Vec<Thing>, off: Vec<Off> }
+
+struct Off { id: str, before: board.Board, at: u64 }
+
+fn Things.none() -> Things { Things { of: .None, dark: false, all: [], off: [] } }
+
+fn Things.is_of(t: Things, shelf: Option<board.Board>, dark: bool) -> bool { t.dark == dark && t.of == shelf }
+
+fn Things.show(mut t: Things, shelf: Option<board.Board>, dark: bool) {
+    t.of = shelf.clone()
+    t.dark = dark
+    t.all = []
+    let .Some(b) = shelf else { return }
+    let off = [(o.at, Thing { off: true, ..thing(o.before, thing_of(o.before, o.id), dark) }) for o in t.off if b.find(o.id) is .None]
+    let next: u64 = 0
+    for ids in things_on(b) {
+        while next < off.len() && off[next].0 <= t.all.len() {
+            t.all.push(off[next].1.clone())
+            next += 1
+        }
+        t.all.push(thing(b, ids, dark))
+    }
+    for x in off[next..] { t.all.push(x.1.clone()) }
+}
+
+priv fn thing(b: board.Board, ids: Vec<str>, dark: bool) -> Thing {
+    let (plates, box) = look.Plates.some(b, ids, dark).all()
+    Thing { id: ids[0].clone(), name: thing_name(b, ids), plates: move plates, box, off: false }
+}
+
+fn Things.off_or_back(mut t: Things, shelf: board.Board, id: str) -> Vec<board.Op> {
+    if shelf.find(id) is .None {
+        let .Some(k) = t.off.find_index({ o => o.id == id }) else { return [] }
+        let was = t.off[k].before
+        let now = was.clone()
+        return shelf.inverse(now.perform(was.drop(thing_of(was, id))))
+    }
+    let .Some(at) = t.all.find_index({ x => x.id == id }) else { return [] }
+    t.off = [o.clone() for o in t.off if o.id != id]
+    t.off.push(Off { id: id.clone(), before: shelf.clone(), at })
+    t.off.sort_by_key() { o => o.at }
+    shelf.drop(thing_of(shelf, id))
+}
+
+priv fn things_on(b: board.Board) -> Vec<Vec<str>> {
+    let frames = [s for s in b.order if b.slots[s].item.kind is .Frame]
+    frames.sort_by { (p: u64, q: u64) -> std.Ordering => if b.slots[p].box.w * b.slots[p].box.h > b.slots[q].box.w * b.slots[q].box.h { std.Ordering.Less } else { std.Ordering.Greater } }
+    let out: Vec<Vec<str>> = []
+    let taken: Set<str> = Set.new()
+    for some in [frames, b.order.clone()] {
+        for s in some {
+            let id = b.slots[s].item.id
+            if taken.contains(id) { continue }
+            let ids = [x.clone() for x in b.family([id.clone()]) if !taken.contains(x)]
+            for x in ids { taken.insert(x.clone()) }
+            out.push(move ids)
+        }
+    }
+    move out
+}
+
+priv fn thing_of(shelf: board.Board, id: str) -> Vec<str> {
+    for ids in things_on(shelf) { if ids.contains(id) { return ids.clone() } }
+    []
+}
+
+fn Bars.put(b: Bars, id: str, at: pixel.Pt, mut d: desk.Desk) {
+    let .Some(shelf) = b.facts.shelf else { return }
+    d.put_from(shelf, thing_of(shelf, id), at)
+}
+
+const SHELF_WIDE: f32 = 244.0
+
+fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
+    let p = Pane.new(.Shelf)
+    let c = b.palette
+    let low = b.narrow()
+    let w = if low { b.page.x - EDGE * 2.0 } else { SHELF_WIDE }
+    let x = b.page.x - EDGE - w
+    let pad = 12.0
+    let inner = w - pad * 2.0
+    let side = TAP
+    let head = side + 8.0
+    let keep = if d.picked.len() > 0 { TAP + 12.0 } else { 0.0 }
+    let across = pixel.most(((inner + 8.0) / 112.0).to_u64(), 2)
+    let tile = (inner - 8.0 * (across - 1).to_f32()) / across.to_f32()
+    let high = (tile * 0.72).round()
+    let all = b.things.all.len()
+    let full = if all == 0 { 150.0 } else { ((all + across - 1) / across).to_f32() * (high + 8.0) + 4.0 }
+    let most = if low { ((foot - top) * 0.6).max(220.0).min(foot - top) } else { foot - top }
+    let h = (full + head + keep).min(most)
+    let compact = h < head + keep + high + 1.0
+    let fixed = if compact { 0.0 } else { head + keep }
+    let scroll = full + head + keep - fixed
+    let by = rolled(b.rolls[1], scroll, h - fixed)
+    b.rolls[1] = by
+    let sheet = box(x, if low { foot - h } else { top }, w, h)
+    let y = if compact { sheet.y - by } else { sheet.y }
+    p.rolls(compact)
+    b.heading(mut p, "Shelf", x + pad, y + 4.0 + side * 0.5, inner - side)
+    b.icon_tap(mut p, .Close, Tap { does: .Shelf, label: "Close the shelf", box: box(x + w - side - 4.0, y + 4.0, side, side) }, .Bar)
+    if keep > 0.0 {
+        let t = box(x + pad, y + head, inner, TAP)
+        let ink = b.tap(mut p, Tap { does: .Stow, label: "Keep the selection here", box: t }, .Quiet)
+        b.say_mid(mut p, "Keep the selection here", t, 13.0, 1, ink)
+    }
+    let from = sheet.y + head + keep - by
+    p.rolls(true)
+    if all == 0 {
+        p.icon(.Logo, pixel.pt(x + w * 0.5, from + 34.0), 34.0, b.tone(0.28))
+        let words = if b.facts.shelf is .None { "Reading the shelf…" } else { "Select something and keep it here, to have it at hand on every canvas." }
+        let rows = b.measure.rows(0, 13.0, inner - 16.0, words)
+        for i in 0..rows.len() { b.say_mid(mut p, words[rows[i].from..rows[i].to], box(x, from + 62.0 + i.to_f32() * 19.0, w, 19.0), 13.0, 0, c.muted) }
+    }
+    for i in 0..all {
+        let t = b.things.all[i]
+        let at = box(x + pad + (tile + 8.0) * (i % across).to_f32(), from + (high + 8.0) * (i / across).to_f32(), tile, high)
+        let room = inset(at, 8.0)
+        let k = (room.w / t.box.w.max(1.0)).min(room.h / t.box.h.max(1.0)).min(1.0)
+        let (mid, on) = (board.center(at), board.center(t.box))
+        let middle = pixel.pt(mid.x - on.x * k, mid.y - on.y * k)
+        if t.off {
+            let _ = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Put ${t.name} back on the shelf", box: at }, .Quiet)
+            p.plates(faded(t.plates, 0.2), middle, k, inset(at, 1.0))
+            p.ring(at, high * 0.5, 1.0, b.engraving())
+            p.icon(.Undo, pixel.pt(mid.x, mid.y - 11.0), ICON, b.ruby())
+            b.say_mid(mut p, "Put back", box(at.x, at.y + 12.0, at.w, at.h), 16.0, BOOK, b.ruby())
+            continue
+        }
+        let does: Do = .Take { id: t.id.clone() }
+        let over = b.hover is .Some(o) && (o == does || o is .Unstow { id } && id == t.id)
+        let _ = b.tap(mut p, Tap { does: move does, label: "Put ${t.name} on the canvas", box: at }, .Bare)
+        p.fill(at, 8.0, look.blend(c.card, c.ground, 0.7))
+        p.ring(at, 8.0, 1.0, if over { b.tone(0.4) } else { b.tone(0.12) })
+        p.plates([q.clone() for q in t.plates], middle, k, inset(at, 1.0))
+        let shown = over || b.facts.touch || b.is_lit(.Shelf, .Take { id: t.id.clone() }) || b.is_lit(.Shelf, .Unstow { id: t.id.clone() })
+        let s = if shown { TAP } else { 0.0 }
+        let knob = box(at.x + at.w - 32.0, at.y + 12.0, 20.0, 20.0)
+        if shown {
+            p.fill(knob, 10.0, c.card)
+            p.ring(knob, 10.0, 1.0, b.engraving())
+        }
+        let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Take ${t.name} off the shelf", box: box(at.x + at.w - s, at.y, s, s) }, .Bare)
+        if shown { p.icon(.Close, board.center(knob), 13.0, ink) }
+    }
+    b.back(mut p, sheet, 12.0)
+    b.roll(mut p, box(x + 1.0, sheet.y + fixed, w - 2.0, h - fixed - 1.0), scroll, by)
+    move p
+}
+
+priv fn thing_name(shelf: board.Board, ids: Vec<str>) -> str {
+    for id in ids {
+        if shelf.copy_of(id) is .Some(i) && !i.text.trim().is_empty() {
+            let line = i.text.trim().split("\n")[0]
+            return "“${line[0..line.floor_char_boundary(pixel.least(line.len(), 40))]}”"
+        }
+    }
+    if ids.len() == 1 { "a drawing" } else { "${ids.len()} things" }
+}
+
+fn Bars.ghost(b: Bars, d: desk.Desk) -> Option<Pane> {
+    let h = b.here.held?
+    let .Thing { id } = h.grab else { return .None }
+    if !h.moved { return .None }
+    let t = b.things.all[b.things.all.find_index({ x => x.id == id })?]
+    let p = Pane.new(.Ghost)
+    let on = board.center(t.box)
+    let k = d.view.k
+    p.plates(faded(t.plates, 0.75), pixel.pt(h.at.x - on.x * k, h.at.y - on.y * k), k, box(0.0, 0.0, b.page.x, b.page.y))
+    .Some(move p)
+}
+
+priv fn faded(plates: Vec<pixel.Plate>, by: f32) -> Vec<pixel.Plate> { [pixel.Plate { alpha: q.alpha * by, ..q.clone() } for q in plates] }

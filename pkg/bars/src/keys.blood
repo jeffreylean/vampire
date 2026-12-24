@@ -1,0 +1,354 @@
+/// What the keys do in the bars. They go to what is in front, then to the search, then to the canvas.
+namespace bars
+
+fn Bars.typing(b: Bars) -> Option<Blank> {
+    if b.here.front is .Some(f) { return f.field }
+    if b.here.keys is .Search { .Some(.Find) } else { .None }
+}
+
+fn Bars.lit(b: Bars) -> Option<Spot> { if b.here.front is .Some(f) { f.on.clone() } else if b.here.keys is .Button { at } && !b.seen.typing { .Some(at.clone()) } else { .None } }
+
+fn Bars.is_lit(b: Bars, pane: Name, does: Do) -> bool { b.lit() is .Some(s) && s.pane == pane && s.does == does }
+
+fn Bars.key(mut b: Bars, key: str, code: str, mods: desk.Mods, mut d: desk.Desk) -> bool {
+    b.hush()
+    if key == "Escape" { return b.escape(mut d) }
+    if b.turn(key, mods, mut d) { return true }
+    b.end_turn(true, mut d)
+    if b.here.front is .Some(_) { return b.key_in_front(key, mods, mut d) || is_for_canvas(key, code, mods, b.typing() is .Some(_)) }
+    if b.here.keys is .Search { return b.key_in_search(key, mods, mut d) || is_for_canvas(key, code, mods, true) }
+    if d.doing is .Type { .. } { return false }
+    if key == "`" && !mods.cmd && !mods.alt {
+        let at = b.here.pointer ?? board.center(d.clear)
+        b.show(.List(.Wheel), mut d)
+        b.in_front() { mut f =>
+            f.at = .Some(at)
+            f.wheel_key = true
+        }
+        return true
+    }
+    if key == "ContextMenu" || key == "F10" && mods.shift {
+        b.open_menu(mut d)
+        return true
+    }
+    if (key == "Enter" || key == " ") && !mods.cmd && !mods.alt && b.lit() is .Some(s) {
+        b.push(s, mut d)
+        return true
+    }
+    false
+}
+
+/// What a button does when it is pressed without a pointer: the keys go on to what it opens, and back
+/// from what it closes.
+pub fn Bars.push(mut b: Bars, at: Spot, mut d: desk.Desk) {
+    let .Some((i, k)) = b.find(at) else { return }
+    if b.panes[i].taps[k].off { return }
+    if !(at.pane is .Pop | .Sub || at.does is .Show { .. }) { b.shut(mut d) }
+    if at.does is .Beside { menu } {
+        b.open_beside(.Some(menu))
+        b.light_first(mut d)
+        return
+    }
+    let (sub, row) = (b.sub(), if b.here.front is .Some(f) { f.row.clone() } else { "" })
+    b.press(at.does, mut d)
+    match at.does {
+        .Show { .. } => b.light_first(mut d)
+        .Back => if sub is .Some(menu) { b.light(.Pop, .Beside { menu }) }
+        .Doubt { .. } => b.light(.Pop, .KeepIt)
+        .KeepIt => b.light(.Pop, .Row { name: row })
+        .Trash { .. } => b.go_to(.Pop, .Type { blank: .Canvas }, mut d)
+        .Shelf => if b.shelf { b.keys_to(.Button { at: Spot { pane: .Shelf, does: .Shelf } }) }
+        .Low => if b.low { b.keys_to(.Button { at: Spot { pane: .Panel, does: .Low } }) }
+        _ => {}
+    }
+}
+
+/// The browser gave its focus to one of `buttons`, or took it back to the canvas.
+pub fn Bars.reach(mut b: Bars, to: Option<Spot>, mut d: desk.Desk) {
+    b.end_turn(true, mut d)
+    if to is .Some(s) && b.find(s) is .Some((i, k)) {
+        if b.here.front is .None { b.keys_to(.Button { at: s.clone() }) } else if s.pane is .Pop | .Sub { b.go_to(s.pane, s.does, mut d) } else { return }
+        b.reveal(i, k)
+    } else if b.here.keys is .Button { .. } && b.here.front is .None { b.keys_to(.Canvas) }
+}
+
+/// Move a slider among `buttons` to one of its steps.
+pub fn Bars.slide_to(mut b: Bars, at: Spot, step: u64, mut d: desk.Desk) {
+    b.end_turn(true, mut d)
+    if at.does is .Slide { field } {
+        let all = steps(field)
+        d.restyle(styled(field, all[pixel.least(step, all.len() - 1)]), true)
+        b.stale = true
+    }
+}
+
+priv fn Bars.turn(mut b: Bars, key: str, mods: desk.Mods, mut d: desk.Desk) -> bool {
+    let .Some(s) = b.lit() else { return false }
+    let .Slide { field } = s.does else { return false }
+    if mods.cmd || mods.alt || d.doing is .Type { .. } { return false }
+    let all = steps(field)
+    let last = all.len() - 1
+    let now = value(d.look().item, field)
+    let (under, over) = ([0u8 for v in all if v < now - 0.001].len(), [0u8 for v in all if v > now + 0.001].len())
+    let (down, up) = (if under > 0 { under - 1 } else { 0 }, all.len() - pixel.most(over, 1))
+    let k = match key {
+        "ArrowRight" | "ArrowUp" => up
+        "ArrowLeft" | "ArrowDown" => down
+        "PageUp" => pixel.least(up + 4, last)
+        "PageDown" => if down > 4 { down - 4 } else { 0 }
+        "Home" => 0
+        "End" => last
+        _ => return false
+    }
+    b.here.turn = .Some(Turn { field, to: all[k] })
+    b.stale = true
+    d.restyle(styled(field, all[k]), false)
+    true
+}
+
+fn Bars.end_turn(mut b: Bars, keep: bool, mut d: desk.Desk) {
+    let .Some(t) = b.here.turn.take() else { return }
+    b.stale = true
+    if keep { d.restyle(styled(t.field, t.to), true) } else { d.drop_restyle() }
+}
+
+priv fn Bars.open_menu(mut b: Bars, mut d: desk.Desk) {
+    let at = if d.shown.bounds_of(d.picked.items()) is .Some(k) { d.on_page(board.center(k)) } else { board.center(d.clear) }
+    b.show(.List(.Thing), mut d)
+    b.in_front() { mut f => f.at = .Some(at) }
+    b.light_first(mut d)
+}
+
+fn Bars.find(b: Bars, s: Spot) -> Option<(u64, u64)> {
+    let i = b.panes.find_index({ p => p.name == s.pane })?
+    .Some((i, b.panes[i].taps.find_index({ t => t.does == s.does })?))
+}
+
+fn Bars.put_out(mut b: Bars) {
+    if b.here.keys is .Button { at } && b.find(at) is .None { b.here.keys = .Canvas }
+    if b.here.front is .Some(f) && f.on is .Some(s) && b.find(s) is .None { b.in_front() { mut f => f.on = .None } }
+}
+
+fn Bars.hand_back(mut b: Bars, from: Name, move to: Spot) { if b.is_at(from) { b.keys_to(.Button { at: move to }) } }
+
+priv fn Bars.is_at(b: Bars, pane: Name) -> bool { b.here.keys is .Button { at } && at.pane == pane }
+
+priv fn is_for_canvas(key: str, code: str, mods: desk.Mods, typing: bool) -> bool {
+    let .Some(act) = desk.act_for(key, code, mods) else { return false }
+    !typing || mods.cmd && !(act is .Cut | .Copy | .Paste | .SelectAll | .Undo | .Redo | .Align { .. })
+}
+
+priv fn Bars.key_in_search(mut b: Bars, key: str, mods: desk.Mods, mut d: desk.Desk) -> bool {
+    if key == "Tab" {
+        b.tab_from_search(mods.shift)
+        return true
+    }
+    if mods.cmd || mods.alt || !(key == "Enter" || key == "ArrowDown" || key == "ArrowUp") { return false }
+    b.go(key == "ArrowUp" || key == "Enter" && mods.shift, mut d)
+    true
+}
+
+priv fn Bars.tab_from_search(mut b: Bars, back: bool) {
+    let all = [x.spot.clone() for x in b.buttons() if !x.off]
+    if all.find_index({ s => s.does is .Type { .. } }) is .Some(i) { b.keys_to(.Button { at: all[(i + (if back { all.len() - 1 } else { 1 })) % all.len()].clone() }) }
+}
+
+priv fn way_of(key: str) -> Option<pixel.Pt> {
+    match key {
+        "ArrowDown" => .Some(pixel.pt(0.0, 1.0))
+        "ArrowUp" => .Some(pixel.pt(0.0, -1.0))
+        "ArrowRight" => .Some(pixel.pt(1.0, 0.0))
+        "ArrowLeft" => .Some(pixel.pt(-1.0, 0.0))
+        _ => .None
+    }
+}
+
+priv fn Bars.key_in_front(mut b: Bars, key: str, mods: desk.Mods, mut d: desk.Desk) -> bool {
+    let typing = b.typing() is .Some(_)
+    if key == " " && !typing {
+        if b.lit() is .Some(s) { b.push(s, mut d) }
+        return true
+    }
+    if mods.cmd || mods.alt { return false }
+    if key == "Tab" {
+        b.tab(mods.shift, mut d)
+        return true
+    }
+    if way_of(key) is .Some(way) && (way.y != 0.0 || !typing) {
+        b.arrow(way, mut d)
+        return true
+    }
+    if key == "Enter" {
+        b.enter(mut d)
+        return true
+    }
+    false
+}
+
+priv fn Bars.escape(mut b: Bars, mut d: desk.Desk) -> bool {
+    if b.here.held is .Some(_) {
+        b.let_go(mut d)
+        return true
+    }
+    if b.here.turn is .Some(_) {
+        b.end_turn(false, mut d)
+        return true
+    }
+    if b.here.front is .Some(f) {
+        if f.going { b.in_front() { mut f => f.going = false } } else if f.field is .Some(.Rename) {
+            let field: Option<Blank> = if b.facts.touch { .None } else { .Some(.Canvas) }
+            b.in_front() { mut f =>
+                f.field = field
+                f.words = ""
+            }
+        } else if f.sub is .Some(_) { b.close_beside() } else { b.drop_front() }
+        return true
+    }
+    if b.is_hunting() {
+        b.end_hunt(b.here.keys is .Search, mut d)
+        return true
+    }
+    if !b.narrow() && b.here.folded_style && b.is_at(.Pick) {
+        b.here.folded_style = false
+        b.hand_back(.Pick, Spot { pane: .Panel, does: .Low })
+        return true
+    }
+    if b.low {
+        b.close_low()
+        return true
+    }
+    if b.shelf && (b.is_at(.Shelf) || !d.can(.Leave)) && !(d.doing is .Type { .. }) {
+        b.show_shelf(false)
+        return true
+    }
+    false
+}
+
+priv fn Bars.close_beside(mut b: Bars) {
+    b.in_front() { mut f => if f.sub.take() is .Some(m) { f.on = .Some(Spot { pane: .Pop, does: .Beside { menu: m } }) } }
+}
+
+priv fn Bars.light(mut b: Bars, pane: Name, does: Do) { b.in_front() { mut f => f.on = .Some(Spot { pane, does: does.clone() }) } }
+
+fn Bars.light_first(mut b: Bars, mut d: desk.Desk) {
+    if b.typing() is .Some(_) { return }
+    let .Some(p) = (if b.has_side() && b.sub() is .Some(_) { b.beside(d) } else { b.popup(d) }) else { return }
+    let to = b.first(p)
+    if to is .None && p.taps.find_index({ t => !t.off && !(t.does is .Back) }) is .Some(k) { to = .Some(p.taps[k].does.clone()) }
+    if to is .Some(does) { b.go_to(p.name, does, mut d) }
+}
+
+priv fn Bars.go_to(mut b: Bars, pane: Name, does: Do, mut d: desk.Desk) {
+    if does is .Type { blank } {
+        b.type_in(.Some(blank), mut d)
+        b.in_front() { mut f => f.on = .None }
+    } else {
+        b.type_in(.None, mut d)
+        b.light(pane, does)
+    }
+}
+
+priv fn Bars.front_pane(b: Bars) -> Option<u64> { if b.panes.find_index({ p => p.name is .Sub }) is .Some(i) { .Some(i) } else { b.panes.find_index({ p => p.name is .Pop }) } }
+
+priv fn Bars.now_on(b: Bars, pane: u64) -> Option<u64> {
+    let p = b.panes[pane]
+    let f = b.here.front?
+    if f.on is .Some(s) && s.pane == p.name && p.taps.find_index({ t => t.does == s.does }) is .Some(i) { return .Some(i) }
+    let field = f.field?
+    p.taps.find_index({ t => t.does is .Type { blank } && blank == field })
+}
+
+priv fn Bars.tab(mut b: Bars, back: bool, mut d: desk.Desk) {
+    let .Some(i) = b.front_pane() else { return }
+    let at = [k for k in 0..b.panes[i].taps.len() if !b.panes[i].taps[k].off]
+    if at.len() == 0 { return }
+    let now: Option<u64> = if b.now_on(i) is .Some(k) { at.find_index({ x => x == k }) } else { .None }
+    let to = at[if now is .Some(k) { (k + (if back { at.len() - 1 } else { 1 })) % at.len() } else if back { at.len() - 1 } else { 0 }]
+    b.go_to(b.panes[i].name, b.panes[i].taps[to].does.clone(), mut d)
+    b.reveal(i, to)
+}
+
+priv fn Bars.reveal(mut b: Bars, pane: u64, tap: u64) {
+    let .Some(r) = b.panes[pane].roll else { return }
+    let t = b.panes[pane].taps[tap].box
+    if !b.panes[pane].taps[tap].rolls { return }
+    let by = if t.y < r.box.y { t.y - r.box.y } else if t.y + t.h > r.box.y + r.box.h { t.y + t.h - r.box.y - r.box.h } else { 0.0 }
+    b.scroll(b.panes[pane].name, by)
+}
+
+priv fn Bars.arrow(mut b: Bars, way: pixel.Pt, mut d: desk.Desk) {
+    let .Some(i) = b.front_pane() else { return }
+    let now = b.now_on(i)
+    if way.x > 0.0 && now is .Some(k) && b.panes[i].taps[k].does is .Beside { menu } {
+        b.push(Spot { pane: b.panes[i].name, does: .Beside { menu } }, mut d)
+        return
+    }
+    if way.y > 0.0 && b.lit() is .None && !b.is_open(.Export) && b.first(b.panes[i]) is .Some(does) {
+        b.light(b.panes[i].name, does)
+        return
+    }
+    if b.showing_disc() && b.sub() is .None {
+        b.tab(way.y < 0.0 || way.x < 0.0, mut d)
+        return
+    }
+    let to = b.panes[i].beyond(now, way)
+    if to is .None && way.x < 0.0 && b.sub() is .Some(_) {
+        b.close_beside()
+        return
+    }
+    if to is .None && now is .Some(_) && way.x == 0.0 { to = b.panes[i].beyond(.None, way) }
+    let .Some(k) = to else { return }
+    b.light(b.panes[i].name, b.panes[i].taps[k].does.clone())
+    if b.panes[i].name is .Pop { b.in_front() { mut f => f.sub = .None } }
+    b.reveal(i, k)
+}
+
+priv fn Pane.beyond(p: Pane, from: Option<u64>, way: pixel.Pt) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = std.f32.MAX
+    for k in 0..p.taps.len() {
+        let t = p.taps[k]
+        if t.off || t.does is .Type { .. } { continue }
+        let far = if from is .Some(f) {
+            if k == f { continue }
+            let (a, c) = (p.taps[f].box, t.box)
+            let (ahead, aside) = if way.y != 0.0 { ((board.center(c).y - board.center(a).y) * way.y, (a.x - c.x - c.w).max(c.x - a.x - a.w).max(0.0) + (board.center(c).x - board.center(a).x).abs() * 0.01) } else { ((board.center(c).x - board.center(a).x) * way.x, (a.y - c.y - c.h).max(c.y - a.y - a.h).max(0.0)) }
+            if ahead < 4.0 || way.x != 0.0 && aside > 0.0 { continue }
+            ahead + aside * 2.0
+        } else {
+            let c = t.box
+            if way.y < 0.0 { 1.0e5 - c.y } else { c.y * 10.0 + c.x * 0.01 }
+        }
+        if far < least {
+            least = far
+            best = .Some(k)
+        }
+    }
+    best
+}
+
+priv fn Bars.enter(mut b: Bars, mut d: desk.Desk) {
+    let .Some(i) = b.front_pane() else { return }
+    if b.lit() is .Some(s) { b.push(s, mut d) } else if b.typing() is .Some(.Rename) || b.is_as_opened() { b.shut(mut d) } else if b.first(b.panes[i]) is .Some(does) { b.press(does, mut d) }
+}
+
+/// Whether the address in the link sheet is the one that the item had when the sheet opened.
+priv fn Bars.is_as_opened(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Link && !f.words.is_empty() && f.words == f.began }
+
+priv fn Bars.first(b: Bars, p: Pane) -> Option<Do> {
+    let f = b.here.front?
+    if f.what is .Export { return .Some(.Save) }
+    if b.showing_disc() && p.name is .Pop {
+        let k = p.taps.find_index({ t => !t.off && !(t.does is .Close) })?
+        return .Some(p.taps[k].does.clone())
+    }
+    if f.words.trim().is_empty() { return .None }
+    let all = p.taps
+    let i = match f.what {
+        .Canvases => all.find_index({ t => t.does is .Visit { .. } }) ?? all.find_index({ t => t.does is .New { .. } })?
+        .Link => all.find_index({ t => t.does.links() })?
+        .Keys => all.find_index({ t => t.does is .Act { .. } })?
+        .Export | .List { .. } => return .None
+    }
+    .Some(all[i].does.clone())
+}

@@ -32,6 +32,7 @@ pub fn Desk.look(d: Desk) -> Look {
         out = .Some(move l)
     }
     if out is .Some(o) { return o.clone() }
+    if d.doing is .Type { item, .. } && d.shown.copy_of(item.id) is .Some(i) { return look_of(move i, all) }
     let kind: board.Kind = match d.tool {
         .Rect | .Select | .Hand | .Eraser | .Lasso | .Laser => .Rect
         .Ellipse => .Ellipse
@@ -45,8 +46,11 @@ pub fn Desk.look(d: Desk) -> Look {
     }
     let i = board.Item.new("", kind)
     let _ = i.patch(if d.tool is .Highlighter { d.next_mark } else { d.next })
-    Look { item: move i, has: board.Fields { bits: kind.fields().bits & all.bits }, mixed: board.Fields.none() }
+    if d.doing is .Restyle { to } { let _ = i.patch(to) }
+    look_of(move i, all)
 }
+
+priv fn look_of(move i: board.Item, all: board.Fields) -> Look { Look { has: board.Fields { bits: i.kind.fields().bits & all.bits }, item: move i, mixed: board.Fields.none() } }
 
 priv fn copy_field(mut to: board.Item, from: board.Item, f: board.Field) {
     let kind = to.kind
@@ -58,21 +62,38 @@ priv fn copy_field(mut to: board.Item, from: board.Item, f: board.Field) {
 }
 
 /// Give the selection some style fields, and the next thing drawn too. Without `done` it is only
-/// shown, as while a slider moves; the next with it on makes one entry of it all.
+/// shown, as while a slider moves: `drop_restyle` leaves nothing of it.
 pub fn Desk.restyle(mut d: Desk, to: board.Patch, done: bool) {
     if d.is_dragging() { return }
-    let mark = d.tool is .Highlighter || d.picked.len() > 0 && d.only_marks()
-    if mark { adopt(mut d.next_mark, to) } else { adopt(mut d.next, to) }
-    if d.doing is .Type { item, made: true, opened, text } {
+    if done {
+        let mark = d.tool is .Highlighter || d.picked.len() > 0 && d.only_marks()
+        if mark { adopt(mut d.next_mark, to) } else { adopt(mut d.next, to) }
+    }
+    if d.doing is .Type { item, made, opened, text } {
         let i = item.clone()
         let _ = i.patch(to)
-        d.doing = .Type { item: move i, made: true, opened: opened.clone(), text: text.clone() }
-        d.step()
-    } else if d.doing is .Type { .. } { if done { d.commit(d.style_ops(to)) } } else {
-        d.doing = .Restyle { to: to.clone() }
-        d.step()
-        if done { d.finish() }
+        if !done {
+            d.step()
+            let ops = d.over.clone()
+            ops.push(.Set { to: board.Patch { item: move i, has: to.has, clear: to.clear } })
+            d.show(move ops)
+        } else if made {
+            d.doing = .Type { item: move i, made, opened: opened.clone(), text: text.clone() }
+            d.step()
+        } else { d.commit(d.style_ops(to)) }
+        return
     }
+    d.doing = .Restyle { to: to.clone() }
+    d.step()
+    if done { d.finish() }
+}
+
+/// Show things as they were before a restyle that wasn't `done`.
+pub fn Desk.drop_restyle(mut d: Desk) {
+    if d.doing is .Restyle { .. } {
+        d.doing = .Nothing
+        d.rest()
+    } else if d.doing is .Type { .. } { d.step() }
 }
 
 priv fn Desk.only_marks(d: Desk) -> bool {

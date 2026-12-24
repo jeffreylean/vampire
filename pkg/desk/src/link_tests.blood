@@ -1,0 +1,92 @@
+namespace desk
+
+fn shown_of(t: Typed) -> str {
+    match t {
+        .Link { to, .. } => "$to"
+        .Words => "words"
+        .Refused { why } => why.clone()
+    }
+}
+
+test "what is typed as a link is read as people mean it" {
+    for q in [
+        ("https://example.com/a?b=c#d", "https://example.com/a?b=c#d"), ("HTTPS://EXAMPLE.COM", "https://EXAMPLE.COM"), ("http://intranet", "http://intranet")
+        ("https://example.com/a b", "https://example.com/a%20b"), ("http:example.com", "http://example.com"), ("http://[::1]:3000/x", "http://[::1]:3000/x")
+        (" example.com ", "https://example.com"), ("www.example.com/page?x=1#y", "https://www.example.com/page?x=1#y"), ("example.com:8443/x", "https://example.com:8443/x"), ("//example.com", "https://example.com"), ("bücher.de", "https://bücher.de")
+        ("localhost", "http://localhost"), ("localhost:3000/x", "http://localhost:3000/x"), ("app.localhost:3000", "http://app.localhost:3000"), ("192.168.1.7:8080/x", "http://192.168.1.7:8080/x")
+        ("me@example.com", "mailto:me@example.com"), ("mailto:me@example.com?subject=a b", "mailto:me@example.com?subject=a%20b"), ("MAILTO:me@example.com", "mailto:me@example.com")
+        ("canvas:notes-2", "canvas:notes-2")
+        ("", "words"), ("notes", "words"), ("notes about v1.2", "words"), ("v1.2", "words"), ("1.5", "words"), ("e.g.", "words"), ("a..b", "words"), ("Plan: the web", "words"), ("@me", "words"), ("a/b", "words"), ("300.1.1.1", "words"), ("example.com and more", "words")
+        ("https://", "https:// needs the name of a site after it"), ("https:///?a", "https:// needs the name of a site after it"), ("mailto:me", "mailto: needs a mail address after it")
+        ("javascript:alert(1.5)", "A link starts with https:// or http://, not javascript:")
+        ("JavaScript:alert(1)", "A link starts with https:// or http://, not javascript:")
+        ("file:///etc/hosts.txt", "A link starts with https:// or http://, not file:")
+        ("data:text/html,<script>alert(1.1)</script>", "A link starts with https:// or http://, not data:")
+        ("localhost:99999", "A link starts with https:// or http://, not localhost:")
+        ("https://a.b/${"x".repeat(1989)}", "A link can have at most 2000 bytes; this one has 2001")
+    ] { assert shown_of(read_link(q.0)) == q.1 }
+}
+
+const PARTS: [str; 40] = [
+    "http", "https", "HTTPS", "mailto", "canvas", "javascript", "data", "file", "blob", "localhost", "example", "com", "127.0.0.1", "3000", "99999", "me", "1", "é", "议"
+    ":", ":", "//", "/", "\\", "@", ".", ".", "-", "?", "#", "%", "[::1]", "<b>", "\"", " ", "\n", "\t", "\u{0}", "\u{a0}", "\u{7f}"
+]
+
+fn anything_typed(mut t: std.Tape) -> str {
+    if t.pick(20) == 0 { return "a.b/${"x y".repeat(t.pick(1000))}" }
+    let out = if t.pick(8) == 0 { t.utf8(12) } else { "" }
+    for _ in 0..t.pick(9) { out.push(PARTS[t.pick(PARTS.len())]) }
+    move out
+}
+
+fn is_sound(to: str, leads: Leads) -> bool {
+    for c in to.chars() { if c <= 32 || c == 127 { return false } }
+    to.len() <= 2000 && match leads {
+        .Web => {
+            let from: u64 = if to.starts_with("https://") { 8 } else { 7 }
+            let first = if from < to.len() { to.byte(from) } else { '/' }
+            (from == 8 || to.starts_with("http://")) && first != '/' && first != '\\' && first != '?' && first != '#'
+        }
+        .Mail => to.starts_with("mailto:") && to.contains("@")
+        .Canvas => to.starts_with("canvas:") && board.is_id(to[7..])
+    }
+}
+
+test "whatever is typed is a link that is safe to open, a name, or refused, and a link reads as itself" {
+    verify.property(seed: 1, trials: 20_000) { mut t =>
+        let said = read_link(anything_typed(mut t))
+        match said {
+            .Link { to, leads } => is_sound(to, leads) && read_link(to) == said
+            .Words => true
+            .Refused { why } => !why.is_empty()
+        }
+    }
+}
+
+test "the desk sets every link that is read, and tells about any other" {
+    provide { std.sys.Clock.Test } {
+        verify.property(seed: 2, trials: 400) { mut t =>
+            let h = sit(PAIR, 1.0)?
+            h.d.pick(["a"])
+            let typed = anything_typed(mut t)
+            h.d.set_link(typed, "")
+            let had = h.item("a").link
+            let sent = h.answers()
+            match read_link(typed) {
+                .Link { to, .. } => had == "$to" && sent == [""] && h.told() == 0
+                .Words if typed.trim().is_empty() => had == "" && h.told() == 0
+                _ => had == "" && sent.len() == 0 && h.told() == 1
+            }
+        }
+    }
+}
+
+test "text that is pasted links only when it is an address and nothing else" {
+    provide { std.sys.Clock.Test } {
+        for q in [("https://example.com/a", "https://example.com/a"), ("HTTP://example.com", "http://example.com"), ("https://example.com is down", ""), ("https://a.b\nhttps://c.d", ""), ("main.go:12", ""), ("notes.txt", ""), ("https://", "")] {
+            let h = sit(PAIR, 1.0)?
+            h.d.paste(q.0, h.d.free_spot())
+            assert h.one().text == q.0 && h.one().link == q.1 && h.answers() == [""] && h.told() == 0
+        }
+    }
+}

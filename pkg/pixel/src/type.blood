@@ -5,7 +5,7 @@ namespace pixel
 @derive(Copy)
 struct Glyph { at: u64, words: u64, h: u64, dx: f32, dy: f32 }
 
-/// The fonts (plain, then bold) and every glyph drawn lately.
+/// The fonts (plain, bold, optional title face) and every glyph drawn lately.
 pub struct Type {
     fonts: Vec<Font>
     measure: Measure
@@ -108,7 +108,8 @@ fn Type.want(mut t: Type, face: u64, c: u32, text: [u8], size: f32) {
 fn Type.find(t: Type, face: u64, c: u32) -> (u64, u32) {
     if t.fonts.len() == 0 { return (0, 0) }
     let f = least(face, t.fonts.len() - 1)
-    (f, t.fonts[f].glyph(c))
+    let g = t.fonts[f].glyph(c)
+    if f == 2 && g == 0 { (1, t.fonts[1].glyph(c)) } else { (f, g) }
 }
 
 /// Whether a code point without a glyph leaves a gap to see.

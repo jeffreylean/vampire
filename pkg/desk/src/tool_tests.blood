@@ -277,7 +277,7 @@ test "what is made while something is on the highest layer goes over it" {
         let _ = h.key("p", NONE)
         h.drag(10.0, 10.0, 90.0, 20.0, NONE)
         assert h.d.shown.len() == 3 && h.lowest() == "top"
-        h.d.paste("Words")
+        h.d.paste("Words", h.d.free_spot())
         let _ = h.key("Escape", NONE)
         assert h.d.shown.len() == 4 && h.lowest() == "top"
         h.drag(50.0, 5.0, 60.0, 5.0, ALT)

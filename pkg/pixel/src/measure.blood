@@ -3,7 +3,7 @@
 namespace pixel
 
 /// Advances in ems for each code point below `REACH`: `light` for face 0, `heavy` for face 1.
-pub struct Measure { light: Vec<f32>, heavy: Vec<f32>, ascent: f32, descent: f32, cap: f32 }
+pub struct Measure { light: Vec<f32>, heavy: Vec<f32>, book: Vec<f32> = [], ascent: f32, descent: f32, cap: f32 }
 
 /// One line of a text: its bytes, without the space or newline it broke at, and its width.
 @derive(Copy, Eq, Show)
@@ -20,11 +20,17 @@ pub fn Measure.even() -> Measure {
     Measure { light: Vec.filled(REACH.to_u64(), 0.6), heavy: Vec.filled(REACH.to_u64(), 0.6), ascent: 0.95, descent: 0.25, cap: 0.7 }
 }
 
-/// Copied out of the fonts, the plain face first and the heavy one last.
+/// Copied out of the fonts, plain, bold and optionally a title face with bold fallback.
 pub fn Measure.of(fonts: [Font]) -> Measure {
     if fonts.len() == 0 { return Measure.even() }
     let f = fonts[0]
-    let m = Measure { light: f.advances(), heavy: fonts[fonts.len() - 1].advances(), ascent: f.ascent / f.em, descent: f.descent / f.em, cap: f.cap / f.em }
+    let m = Measure { light: f.advances(), heavy: fonts[least(1, fonts.len() - 1)].advances(), ascent: f.ascent / f.em, descent: f.descent / f.em, cap: f.cap / f.em }
+    if fonts.len() > 2 {
+        for c in 0..REACH {
+            let g = fonts[2].glyph(c)
+            m.book.push(if g == 0 { m.heavy[c.to_u64()] } else { fonts[2].advance(g) })
+        }
+    }
     move m
 }
 
@@ -49,7 +55,7 @@ priv fn stranger(c: u32) -> f32 {
 @inline
 pub fn Measure.advance(m: Measure, face: u64, c: u32) -> f32 {
     if c >= REACH { return stranger(c) }
-    if face == 0 { m.light[c.to_u64()] } else { m.heavy[c.to_u64()] }
+    if face == 0 { m.light[c.to_u64()] } else if face == 2 && m.book.len() > 0 { m.book[c.to_u64()] } else { m.heavy[c.to_u64()] }
 }
 
 pub fn Measure.width(m: Measure, face: u64, size: f32, text: [u8]) -> f32 {

@@ -1,0 +1,14 @@
+/// Everything around the canvas: bars, panels, menus and sheets.
+Package {
+    name: "bars"
+    version: "0.1.0"
+    src: "src"
+    deps: [
+        Dep { name: "pixel", source: .Path { path: "../pixel" }, caps: [] }
+        Dep { name: "board", source: .Path { path: "../board" }, caps: [] }
+        Dep { name: "look", source: .Path { path: "../look" }, caps: [] }
+        Dep { name: "desk", source: .Path { path: "../desk" }, caps: [] }
+    ]
+    caps: []
+    test_caps: [.Fs]
+}

@@ -56,7 +56,7 @@ test "a title is cut at its limit, and a link that is too long isn't made" {
 test "a text that is pasted is cut at the limit, and the person is told" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
-        h.d.paste("2026-12-24 a line of a log\n".repeat(5000))
+        h.d.paste("2026-12-24 a line of a log\n".repeat(5000), h.d.free_spot())
         assert h.one().text.len() == 100_000 && h.told() == 1 && h.answers() == [""]
     }
 }
@@ -68,7 +68,7 @@ test "what is pasted arrives whole, however deep its groups are" {
         for k in 1..24u64 { path.push("/g$k") }
         let deep = "a"
         for _ in 1..128u64 { deep.push("/a") }
-        h.d.paste("{\"items\":[{\"id\":\"p\",\"group\":\"$path\"},{\"id\":\"q\",\"group\":\"$path\"},{\"id\":\"r\",\"group\":\"g0/other\"},{\"id\":\"s\",\"group\":\"$deep\"}]}")
+        h.d.paste("{\"items\":[{\"id\":\"p\",\"group\":\"$path\"},{\"id\":\"q\",\"group\":\"$path\"},{\"id\":\"r\",\"group\":\"g0/other\"},{\"id\":\"s\",\"group\":\"$deep\"}]}", h.d.free_spot())
         assert h.d.picked.len() == 4 && h.answers() == [""]
         let groups = [h.item(id).group.clone() for id in h.d.picked.items()]
         assert groups[0] == groups[1] && groups[0].split("/").len() == 24 && groups[2].split("/").len() == 2
@@ -120,7 +120,7 @@ test "what is more than one request holds goes in several, and is undone and red
         let _ = h.key("y", CMD)
         assert h.d.shown.len() == 0 && h.answers() == ["", ""] && h.d.sync.truth.len() == 0
         h.undo()
-        h.d.paste(all)
+        h.d.paste(all, h.d.free_spot())
         assert h.d.shown.len() == 100 && h.answers() == ["", "", "", ""] && h.d.sync.truth == h.d.shown
         h.undo()
         assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
@@ -210,7 +210,7 @@ test "things that are moved together stop together where the canvas ends" {
         let p = sit_at_the_edge("")?
         let text = p.d.copy_text()
         h.click(1_000_300.0, 700.0, NONE)
-        h.d.paste(text)
+        h.d.paste(text, h.d.hand.at)
         assert h.across() == stopped
     }
 }

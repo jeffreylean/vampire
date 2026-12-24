@@ -32,7 +32,8 @@ pub struct Sync {
     redos: Vec<Turn>
 }
 
-fn now_ms() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1.0e6 }
+/// The time that everything a person sees goes by, in milliseconds.
+pub fn now_ms() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1.0e6 }
 
 priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
 

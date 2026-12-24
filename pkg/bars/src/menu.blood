@@ -1,0 +1,253 @@
+namespace bars
+
+@derive(Copy, Eq, Show)
+enum Menu { Wheel, Thing, Arrange, Flip, Style, Export, Link, View, More, Tools, Picture }
+
+priv enum Entry {
+    Quick { all: Vec<Choice> }
+    Small { all: Vec<Choice> }
+    One { it: Choice }
+    More { menu: Menu, name: str, icon: Icon }
+    Rule
+}
+
+struct Choice { does: Do, icon: Icon, name: str, keys: str = "", on: bool = false, off: bool = false }
+
+fn keys_of(a: desk.Act) -> str { desk.ACTS[a.row()].keys.split(" ")[0].clone() }
+
+fn name_of(a: desk.Act) -> str { desk.ACTS[a.row()].name.clone() }
+
+fn act_name(d: desk.Desk, a: desk.Act) -> str { if a is .Lock && d.is_on(.Lock) { "Unlock" } else if a is .Link && d.only_picked() is .Some(i) && !i.link.is_empty() { "Change the link…" } else { name_of(a) } }
+
+fn act_icon(d: desk.Desk, a: desk.Act) -> Icon { if a is .Lock && d.is_on(.Lock) { .Unlock } else { icon_of(a) } }
+
+fn icon_of(a: desk.Act) -> Icon {
+    match a {
+        .Use { tool } => match tool {
+            .Select => .Select, .Hand => .Hand, .Rect => .Rect, .Ellipse => .Ellipse, .Diamond => .Diamond, .Card => .Card, .Arrow => .Arrow, .Pen => .Pen
+            .Text => .Text, .Note => .Note, .Eraser => .Eraser, .Highlighter => .Highlighter, .Lasso => .Lasso, .Laser => .Laser, .Frame => .Frame
+        }
+        .Keep | .Lock => .Lock
+        .Undo => .Undo
+        .Redo => .Redo
+        .Cut => .Cut
+        .Copy => .Copy
+        .Paste => .Paste
+        .Duplicate => .Duplicate
+        .Delete => .Bin
+        .SelectAll => .Everything
+        .Edit => .Edit
+        .Group => .Group
+        .Ungroup => .Ungroup
+        .Link => .Link
+        .OpenLink => .Open
+        .CopyStyle | .PasteStyle => .Style
+        .Flip { upright } => if upright { .FlipDown } else { .FlipAcross }
+        .Align { to } => match to { .Left => .AlignLeft, .Middle => .AlignMiddle, .Right => .AlignRight, .Top => .AlignTop, .Center => .AlignCenter, .Bottom => .AlignBottom }
+        .Spread { upright } => if upright { .SpreadDown } else { .SpreadAcross }
+        .Order { to } => match to { .Front => .Front, .Back => .Back, .Forward => .Forward, .Backward => .Backward }
+        .TextSize { .. } => .Text
+        .ZoomIn => .Plus
+        .ZoomOut => .Minus
+        .ZoomFull => .Find
+        .ZoomFit => .Fit
+        .ZoomPicked => .Zoomed
+        .Grid => .Frame
+        .Snap => .Magnet
+        .GridSnap => .Crossing
+        .Search => .Find
+        .Shelf => .Shelf
+        .Help => .Keys
+        .Leave | .Nudge { .. } => .Close
+    }
+}
+
+fn act(d: desk.Desk, a: desk.Act) -> Choice { Choice { does: .Act { act: a }, icon: act_icon(d, a), name: act_name(d, a), keys: keys_of(a), on: d.is_on(a) && !(a is .Lock), off: !d.can(a) } }
+
+priv fn lines(d: desk.Desk, acts: Vec<desk.Act>) -> Vec<Entry> { [Entry.One { it: act(d, a) } for a in acts if d.can(a)] }
+
+priv fn plain(does: Do, icon: Icon, name: str) -> Entry { .One { it: Choice { does: does.clone(), icon, name: name.clone() } } }
+
+priv fn called(move c: Choice, name: str) -> Choice { Choice { name: name.clone(), ..move c } }
+
+priv fn Bars.entries(b: Bars, d: desk.Desk, m: Menu) -> Vec<Entry> {
+    let some = d.picked.len() > 0
+    let locked = d.is_on(.Lock)
+    let out: Vec<Entry> = []
+    match m {
+        .Thing => if some {
+            if locked { out.append_move(lines(d, [.OpenLink, .Lock, .Copy])) } else { out.push(.Quick { all: [act(d, .Cut), act(d, .Copy), act(d, .Duplicate), act(d, .Delete)] }) }
+            out.append_move(lines(d, [.Paste, .Edit, .ZoomPicked]))
+            out.push(.Rule)
+            if !locked {
+                out.push(.More { menu: .Arrange, name: "Arrange", icon: .Layers })
+                out.push(.More { menu: .Flip, name: "Flip", icon: .FlipAcross })
+                out.push(.More { menu: .Style, name: "Style", icon: .Style })
+                out.push(.More { menu: .Link, name: "Link", icon: .Link })
+            }
+            out.push(.More { menu: .Export, name: "Export", icon: .Export })
+            out.push(plain(.Stow, .Shelf, "Keep on the shelf"))
+        } else {
+            out.push(.Quick { all: [act(d, .Paste), act(d, .SelectAll), called(act(d, .ZoomFit), "Show all"), act(d, .Shelf)] })
+            out.push(plain(.Snapshot, .Camera, "Take a picture"))
+            out.push(plain(.Upload, .Picture, "Choose pictures…"))
+            out.append_move(lines(d, [.Link, .Search]))
+            out.push(.Rule)
+            out.push(.More { menu: .View, name: "View", icon: .Eye })
+            out.push(.More { menu: .Export, name: "Export", icon: .Export })
+            if d.shown.slots.any({ s => s.item.lock }) { out.push(plain(.UnlockAll, .Unlock, "Unlock everything")) }
+        }
+        .Arrange => {
+            out.append_move(lines(d, [.Order(.Forward), .Order(.Backward), .Order(.Front), .Order(.Back)]))
+            out.push(.Rule)
+            out.append_move(lines(d, [.Group, .Ungroup, .Lock]))
+            if d.can(.Align { to: .Left }) {
+                out.push(.Rule)
+                out.push(.Small { all: [act(d, .Align(.Left)), act(d, .Align(.Middle)), act(d, .Align(.Right)), act(d, .Spread { upright: false })] })
+                out.push(.Small { all: [act(d, .Align(.Top)), act(d, .Align(.Center)), act(d, .Align(.Bottom)), act(d, .Spread { upright: true })] })
+            }
+        }
+        .Flip => out = lines(d, [.Flip { upright: false }, .Flip { upright: true }])
+        .Style => out = [Entry.One { it: act(d, a) } for a in [desk.Act.CopyStyle, .PasteStyle]]
+        .Link => {
+            out = lines(d, [.OpenLink, .Link])
+            if d.only_picked() is .Some(i) && !i.link.is_empty() { out.push(plain(.LinkTo { to: "", title: "" }, .Unlink, "Remove the link")) }
+        }
+        .Export => {
+            out.push(plain(.CopyPicture, .Picture, "Copy as a picture"))
+            out.push(.Rule)
+            for f in FILES { out.push(plain(.SaveAs { file: f.0, picked: some }, .Export, "Save as ${f.1}")) }
+            out.push(.Rule)
+            out.push(plain(.Show { open: .Export }, .Style, "More choices…"))
+        }
+        .View => {
+            out = [Entry.One { it: act(d, a) } for a in [desk.Act.Grid, .Snap, .GridSnap]]
+            out.push(.Rule)
+            out.append_move(lines(d, [.ZoomIn, .ZoomOut, .ZoomFull]))
+        }
+        .More => {
+            out.push(plain(.Show { open: .Export }, .Export, "Export…"))
+            out.push(plain(.Light, b.other_light().0, b.other_light().1))
+            out.push(plain(.Show { open: .Keys }, .Keys, "Keys"))
+            out.push(.Rule)
+            out.append_move([Entry.One { it: act(d, a) } for a in [desk.Act.ZoomIn, .ZoomOut, .ZoomFit, .Grid, .Snap]])
+        }
+        .Wheel => out = [Entry.One { it: act(d, .Use { tool: t }) } for t in TOOLS]
+        .Tools => {
+            out = [Entry.One { it: act(d, .Use { tool: t }) } for t in b.folded(d)]
+            if out.len() > 0 { out.push(.Rule) }
+            out.append_move([Entry.One { it: act(d, .Keep) }])
+            out.push(plain(.Upload, .Picture, "Choose pictures…"))
+            out.push(plain(.Snapshot, .Camera, "Take a picture"))
+        }
+        .Picture => out = [plain(.Upload, .Picture, "Choose pictures…"), plain(.Snapshot, .Camera, "Take a picture")]
+    }
+    move out
+}
+
+priv const WIDE: f32 = 236.0
+priv const SKIN: f32 = 6.0
+
+fn Bars.quick_high(b: Bars) -> f32 { if b.facts.touch { 58.0 } else { 50.0 } }
+
+priv fn Bars.high(b: Bars, e: Entry) -> f32 { match e { .Quick { .. } => b.quick_high() + 5.0, .Small { .. } | .One { .. } | .More { .. } => TAP, .Rule => 9.0 } }
+
+priv fn Bars.menu(b: Bars, d: desk.Desk, name: Name, m: Menu, place: |f32, f32| -> pixel.Pt) -> Pane {
+    let p = Pane.new(name)
+    let all = b.entries(d, m)
+    let sub = b.sub()
+    let inside = name is .Pop && sub is .Some(_) && !b.has_side()
+    let full = SKIN * 2.0
+    for e in all { full += b.high(e) }
+    if inside { full += TAP + 9.0 }
+    let h = full.min(b.page.y - EDGE * 2.0)
+    let at = place(WIDE, h)
+    let by = rolled(b.rolls[roll_of(name)], full, h)
+    if h >= full { by = 0.0 }
+    p.rolls(true)
+    let (x, y, w) = (at.x + SKIN, at.y + SKIN - by, WIDE - SKIN * 2.0)
+    if inside {
+        let t = box(x, y, w, TAP)
+        let ink = b.tap(mut p, Tap { does: .Back, label: "Back", box: t }, .Line)
+        p.icon(.Left, pixel.pt(x + 17.0, y + t.h * 0.5), ICON, ink)
+        b.say(mut p, "Back", x + 36.0, y + t.h * 0.5, 13.5, 1, ink)
+        y += t.h
+        b.rule(mut p, box(x + 4.0, y + 4.0, w - 8.0, 1.0))
+        y += 9.0
+    }
+    for e in all {
+        match e {
+            .Quick { all: some } => for i in 0..some.len() {
+                let c = some[i]
+                let t = box(x + w / some.len().to_f32() * i.to_f32(), y, w / some.len().to_f32(), b.quick_high())
+                let ink = b.tap(mut p, Tap { does: c.does.clone(), label: name_for(c), keys: c.keys.clone(), box: t, off: c.off, tip: true }, .Line)
+                p.icon(c.icon, pixel.pt(t.x + t.w * 0.5, t.y + 18.0), ICON, ink)
+                b.say_mid(mut p, c.name, box(t.x, t.y + t.h - 21.0, t.w, 16.0), 11.0, 0, if c.off { ink } else { b.palette.muted })
+            }
+            .Small { all: some } => for i in 0..some.len() {
+                let c = some[i]
+                let t = box(x + w / some.len().to_f32() * i.to_f32(), y, w / some.len().to_f32(), TAP)
+                b.icon_tap(mut p, c.icon, Tap { does: c.does.clone(), label: c.name.clone(), keys: c.keys.clone(), box: t, off: c.off }, .Line)
+            }
+            .One { it: c } => {
+                let t = box(x, y, w, TAP)
+                let mid = y + t.h * 0.5
+                let ink = b.tap(mut p, Tap { does: c.does.clone(), label: c.name.clone(), keys: c.keys.clone(), box: t, on: c.on, off: c.off }, .Line)
+                p.icon(if c.on { .Tick } else { c.icon }, pixel.pt(x + 17.0, mid), ICON, if c.on { b.palette.accent } else { ink })
+                b.say(mut p, c.name, x + 36.0, mid, 13.5, 0, ink)
+                if !b.facts.touch { b.say(mut p, c.keys, x + w - 10.0 - b.wide(c.keys, 12.0, 0), mid, 12.0, 0, if c.off { ink } else { b.palette.muted }) }
+            }
+            .More { menu, name: n, icon } => {
+                let t = box(x, y, w, TAP)
+                let mid = y + t.h * 0.5
+                if sub is .Some(o) && o == menu { p.fill(t, 8.0, b.tone(0.07)) }
+                let ink = b.tap(mut p, Tap { does: .Beside { menu }, label: n.clone(), box: t }, .Line)
+                p.icon(icon, pixel.pt(x + 17.0, mid), ICON, ink)
+                b.say(mut p, n, x + 36.0, mid, 13.5, 0, ink)
+                p.icon(.Right, pixel.pt(x + w - 14.0, mid), 14.0, b.palette.muted)
+            }
+            .Rule => b.rule(mut p, box(x + 4.0, y + 4.0, w - 8.0, 1.0))
+        }
+        y += b.high(e)
+    }
+    let sheet = box(at.x, at.y, WIDE, h)
+    b.back(mut p, sheet, 12.0)
+    b.roll(mut p, inset(sheet, 1.0), full, by)
+    move p
+}
+
+priv fn name_for(c: Choice) -> str { if c.does is .Act { act: a } { name_of(a) } else { c.name.clone() } }
+
+/// Whether another menu fits beside the one that is open, wherever that is.
+fn Bars.has_side(b: Bars) -> bool { b.page.x >= (if b.round_menu() { DIAMETER } else { WIDE }) + (WIDE + EDGE) * 2.0 }
+
+priv fn Bars.near(b: Bars, x: f32, y: f32, w: f32, h: f32) -> pixel.Pt { pixel.pt(x.min(b.page.x - EDGE - w).max(EDGE).round(), y.min(b.page.y - EDGE - h).max(EDGE).round()) }
+
+fn Bars.sub(b: Bars) -> Option<Menu> { if b.here.front is .Some(f) { f.sub } else { .None } }
+
+fn Bars.list(b: Bars, d: desk.Desk, m: Menu, f: Front) -> Pane {
+    if b.showing_disc() { return b.radial(d, f) }
+    let shown = if f.sub is .Some(s) && !b.has_side() { s } else { m }
+    if f.at is .Some(at) { return b.menu(d, .Pop, shown) { (w: f32, h: f32) -> pixel.Pt => b.near(at.x + 2.0, at.y + 2.0, w, h) } }
+    let from = b.anchor(.Show { open: .List(m) })
+    let up = from.y > b.page.y * 0.5
+    b.menu(d, .Pop, shown) { (w: f32, h: f32) -> pixel.Pt => b.near(from.x + from.w * 0.5 - w * 0.5, if up { from.y - PAD - GAP - h } else { from.y + from.h + PAD + GAP }, w, h) }
+}
+
+fn Bars.anchor(b: Bars, does: Do) -> pixel.Box {
+    for p in b.panes { for t in p.taps { if t.does == does { return t.box } } }
+    box(b.page.x * 0.5, b.page.y * 0.5, 0.0, 0.0)
+}
+
+fn Bars.beside(b: Bars, d: desk.Desk) -> Option<Pane> {
+    let m = b.sub()?
+    if !b.has_side() { return .None }
+    let first = b.panes[b.panes.len() - 1].box
+    let from = b.anchor(.Beside { menu: m })
+    .Some(b.menu(d, .Sub, m) { (w: f32, h: f32) -> pixel.Pt =>
+        let right = first.x + first.w - 3.0
+        let left = first.x - w + 3.0
+        let on_left = right + w > b.page.x - EDGE || b.round_menu() && left >= EDGE && board.center(from).x < board.center(first).x
+        b.near(if on_left { left } else { right }, from.y - SKIN, w, h)
+    })
+}

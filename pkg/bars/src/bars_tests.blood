@@ -1,0 +1,421 @@
+namespace bars
+
+const PAGES: [(f32, f32); 12] = [(320.0, 320.0), (640.0, 320.0), (820.0, 320.0), (360.0, 640.0), (390.0, 844.0), (639.0, 700.0), (640.0, 480.0), (768.0, 1024.0), (844.0, 390.0), (1024.0, 768.0), (1280.0, 800.0), (2560.0, 1440.0)]
+
+test "every tool has a button that takes it in hand, and is on while it is there" {
+    provide { std.sys.Clock.Test } {
+        for w in [320.0f32, 360.0, 700.0, 1280.0] {
+            let tried: u64 = 0
+            for r in desk.ACTS {
+                let .Use { tool } = r.act else { continue }
+                let s = sit(PAIR, w, 800.0)?
+                if s.button(r.name) is .None { assert s.press("More tools") }
+                assert s.press(r.name) && s.d.tool == tool && s.is_on(r.name) && s.front() is .None
+                tried += 1
+            }
+            assert tried == TOOLS.len()
+        }
+    }
+}
+
+test "only what is on has a tick" { assert !desk.ACTS.any({ r => icon_of(r.act) is .Tick }) }
+
+test "a long hint takes as many lines as it needs to stay on the page" {
+    provide { std.sys.Clock.Test } {
+        for page in PAGES {
+            let s = sit(PAIR, page.0, page.1)?
+            s.b.facts.link = .Away
+            let _ = s.frame(16)
+            let _ = s.point(s.at("The server can’t be reached. Your work is kept here and sent later"))
+            let _ = s.frame(1000)
+            let _ = s.frame(16)
+            let tip = s.b.panes[s.b.panes.len() - 1]
+            assert tip.name is .Tip && tip.box.x >= 0.0 && tip.box.x + tip.box.w <= page.0 && (tip.box.h > 28.0) == (page.0 < 420.0)
+        }
+    }
+}
+
+test "a menu that opened in place of the wheel stays while the pointer goes over its lines" {
+    provide { std.sys.Clock.Test } {
+        for page in PAGES {
+            for (menu, line) in [("Arrange", "Bring to front"), ("Flip", "Flip across"), ("Link", "Add a link…"), ("Export", "Save as SVG")] {
+                let s = sit(PAIR, page.0, page.1)?
+                s.d.pick(["a"])
+                s.b.ask(.Menu { at: pixel.pt(page.0 * 0.5, page.1 * 0.5) }, mut s.d)
+                let _ = s.frame(16)
+                let sub = [x.clone() for x in s.b.buttons() if x.label == menu && x.depth is .Front]
+                s.click(board.center(sub[0].box), 0)
+                let lines = [x.clone() for x in s.b.buttons() if x.label == line && x.depth is .Front]
+                assert "$menu ${page.0} ${page.1} ${lines.len()}" == "$menu ${page.0} ${page.1} 1"
+                let _ = s.point(board.center(lines[0].box))
+                let _ = s.frame(200)
+                assert "$menu ${page.0} ${page.1} ${[x.clone() for x in s.b.buttons() if x.label == line && x.depth is .Front].len()}" == "$menu ${page.0} ${page.1} 1"
+            }
+        }
+    }
+}
+
+test "undo, zoom and keep" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.button("Undo") is .Some(u) && u.off && !s.press("Undo")
+        s.d.pick(["a"])
+        s.d.act(.Delete)
+        let _ = s.frame(16)
+        assert s.press("Undo") && s.d.shown.find("a") is .Some(_) && s.press("Redo") && s.d.shown.find("a") is .None
+        let k = s.d.view.k
+        assert s.press("Zoom in")
+        let _ = s.frame(1000)
+        assert s.d.view.k > k && s.press("Zoom to 100 %")
+        let _ = s.frame(1000)
+        assert s.d.view.k == 1.0 && s.press("Keep the tool in hand") && s.d.keep && s.is_on("Keep the tool in hand")
+    }
+}
+
+test "the panel changes the selection, as one entry each time" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.is_on("Ink") && s.press("Red") && s.item("a").hue is .Red && s.is_on("Red") && !s.is_on("Ink") && s.undos() == 1
+        assert s.press("Hatched fill") && s.item("a").fill is .Hatch && s.press("Dashed line") && s.item("a").dash is .Dashed
+        assert s.press("By hand") && s.item("a").rough == 1.0 && s.press("Large text") && s.item("a").size == 36.0
+        assert s.press("Bold") && s.item("a").bold && s.press("Bold") && !s.item("a").bold && s.press("Text to the right") && s.item("a").align is .Right
+        assert s.undos() == 8
+        s.d.pick(["w"])
+        let _ = s.frame(16)
+        assert s.press("Arrow with corners") && s.press("Ring at the start") && s.press("Bar at the end")
+        let l = s.item("w").line
+        assert l.route is .Elbow && l.tail is .Ring && l.head is .Bar
+    }
+}
+
+test "a slider shows what it does while it moves, and is one entry when let go" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a", "w"])
+        let _ = s.frame(16)
+        let from = s.at("Width")
+        let seen: Vec<f32> = []
+        let _ = s.down(from, 0)
+        for x in [10.0f32, 40.0, 70.0] {
+            let _ = s.drag(from, pixel.pt(from.x + x, from.y + 30.0))
+            seen.push(s.item("a").width)
+            assert s.undos() == 0
+        }
+        assert seen[0] < seen[1] && seen[1] < seen[2]
+        assert s.up(pixel.pt(from.x + 70.0, from.y)) && s.undos() == 1 && s.item("a").width == seen[2] && s.item("w").width == seen[2]
+        let _ = s.down(s.at("Opacity"), 0)
+        assert s.item("a").alpha < 1.0 && s.key("Escape", NONE) && s.item("a").alpha == 1.0
+        let _ = s.up(s.at("Opacity"))
+        assert s.undos() == 1
+    }
+}
+
+test "what a selection has two of shows none chosen, and only what it has is shown" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a", "b"])
+        let _ = s.frame(16)
+        for h in HUE_NAMES { assert s.button(h) is .Some(x) && !x.on }
+        assert s.button("Curved arrow") is .None && s.press("Green") && s.item("a").hue is .Green && s.item("b").hue is .Green && s.undos() == 1
+        s.d.pick(["b"])
+        let _ = s.frame(16)
+        assert s.button("Dashed line") is .None && s.button("Green") is .Some(_)
+        s.d.pick([])
+        let _ = s.frame(16)
+        assert s.button("Green") is .None && s.press("Pen") && s.press("Violet") && s.d.look().item.hue is .Violet
+    }
+}
+
+test "the panel arranges, locks and copies" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a", "b"])
+        let _ = s.frame(16)
+        assert s.press("Align left") && s.item("a").x == s.item("b").x && s.press("Group") && !s.item("a").group.is_empty() && s.press("Ungroup")
+        assert s.press("Bring to front") && s.press("Lock") && s.item("a").lock && s.button("Red") is .None && s.press("Unlock") && !s.item("a").lock
+        assert s.press("Copy") && s.wishes[s.wishes.len() - 1] is .Copy && s.press("Duplicate") && s.d.shown.len() == 5 && s.press("Delete") && s.d.shown.len() == 3
+    }
+}
+
+test "the menu of a selection, with one beside it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.click(s.over("a"), 2)
+        assert s.front() is .Some(.List(.Thing)) && s.d.picked.contains("a")
+        assert s.press("Arrange") && s.b.sub() is .Some(.Arrange) && s.button("Bring forward") is .Some(_)
+        let n = s.d.shown.len()
+        let to = [x.clone() for x in s.b.buttons() if x.label == "Duplicate"]
+        s.click(board.center(to[to.len() - 1].box), 0)
+        assert s.front() is .None && s.d.shown.len() == n + 1
+        s.click(pixel.pt(640.0, 650.0), 2)
+        assert s.press("Select all") && s.d.picked.len() == n + 1 && s.front() is .None
+        s.click(pixel.pt(640.0, 650.0), 2)
+        assert s.press("Take a picture") && s.wishes.contains(.Snapshot)
+    }
+}
+
+test "a menu opens beside after a moment on its line, with the pointer or with the arrows" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.d.pick(["a", "b"])
+        s.click(s.over("a"), 2)
+        let _ = s.point(s.at("Flip"))
+        assert s.b.sub() is .None && s.b.is_busy()
+        let _ = s.frame(200)
+        assert s.b.sub() is .Some(.Flip) && s.press("Flip across") && s.front() is .None && s.undos() == 1
+        s.click(s.over("a"), 2)
+        for _ in 0..3u64 { let _ = s.key("ArrowUp", NONE) }
+        assert s.b.lit() is .Some(f) && f.does is .Beside { menu: .Link } && s.key("ArrowRight", NONE) && s.b.sub() is .Some(.Link)
+        assert s.key("Escape", NONE) && s.b.sub() is .None && s.front() is .Some(.List(.Thing))
+        assert s.key("ArrowUp", NONE) && s.key("Enter", NONE) && s.b.sub() is .Some(.Style) && s.key("Enter", NONE) && s.front() is .None && s.d.can(.PasteStyle)
+    }
+}
+
+test "a menu near any corner is all on the page, and so is the one beside it" {
+    provide { std.sys.Clock.Test } {
+        for q in PAGES {
+            for at in [pixel.pt(2.0, 2.0), pixel.pt(q.0 - 2.0, 2.0), pixel.pt(2.0, q.1 - 2.0), pixel.pt(q.0 - 2.0, q.1 - 2.0)] {
+                for touch in [false, true] {
+                    let s = sit(PAIR, q.0, q.1)?
+                    s.b.facts.touch = touch
+                    s.d.pick(["a", "b"])
+                    s.b.ask(.Menu { at }, mut s.d)
+                    let _ = s.frame(16)
+                    for m in [Menu.Arrange, .Export, .Link] {
+                        s.b.open_beside(.Some(m))
+                        let _ = s.frame(16)
+                        for p in s.b.panes { if p.name is .Pop | .Sub { assert s.on_page(p.box) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a press elsewhere closes a menu and does nothing else, and one on a bar does both" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.click(s.over("a"), 2)
+        s.click(s.over("b"), 0)
+        assert s.front() is .None && s.d.picked.contains("a") && !s.d.picked.contains("b")
+        s.click(s.over("b"), 0)
+        assert s.d.picked.contains("b") && s.press("Canvases") && s.press("Pen") && s.front() is .None && s.d.tool is .Pen
+        assert s.press("Export") && s.press("Export") && s.front() is .None
+    }
+}
+
+test "Escape goes back one step at a time" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Shelf") && s.press("Find") && s.type("ball") && s.press("Canvases") && s.press("What to do with Plan for the week") && s.press("Trash")
+        assert s.key("Escape", NONE) && s.button("Move") is .None && s.key("Escape", NONE) && s.front() is .None && s.b.is_hunting()
+        assert s.key("Escape", NONE) && !s.b.is_hunting() && s.b.shelf
+        assert s.d.picked.len() > 0 && !s.key("Escape", NONE) && s.d.picked.len() == 0 && s.b.shelf
+        assert s.key("Escape", NONE) && !s.b.shelf && !s.key("Escape", NONE)
+    }
+}
+
+test "a press on a bar never gets to the canvas, and a drag from the canvas is never caught by a bar" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        let bar = s.at("Pen")
+        let _ = s.press("Rectangle")
+        let gap = pixel.pt(bar.x, s.b.foot() + 1.5)
+        assert s.down(gap, 0) && s.drag(gap, pixel.pt(640.0, 500.0)) && s.up(pixel.pt(640.0, 500.0)) && s.d.shown.len() == 3
+        assert !s.down(pixel.pt(600.0, 600.0), 0) && !s.drag(pixel.pt(600.0, 600.0), bar) && !s.up(bar)
+        assert s.d.shown.len() == 4 && s.d.tool is .Select
+    }
+}
+
+test "at every size the buttons are on the page and none is on another" {
+    provide { std.sys.Clock.Test } {
+        for q in PAGES {
+            for touch in [false, true] {
+                for n in 0..3u64 {
+                    let s = sit(PAIR, q.0, q.1)?
+                    s.b.facts.touch = touch
+                    s.b.facts.link = .Away
+                    if n > 0 { s.d.pick([if n == 1 { "a" } else { "w" }]) }
+                    s.b.low = true
+                    let _ = s.frame(16)
+                    for step in ["", "Find", "Shelf"] {
+                        if !step.is_empty() { let _ = s.press(step) }
+                        let all = s.b.buttons()
+                        assert all.len() > 8
+                        for i in 0..all.len() {
+                            assert s.on_page(all[i].box)
+                            for j in 0..i { assert !overlap(all[i].box, all[j].box) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "whatever a finger can press is as large as a finger" {
+    provide { std.sys.Clock.Test } {
+        for q in PAGES {
+            let s = sit(PAIR, q.0, q.1)?
+            s.b.facts.touch = true
+            s.b.facts.shelf = .Some(board_with(PAIR)?)
+            s.d.pick(["a", "b", "w"])
+            s.b.low = true
+            for open in [Option<Open>.None, .Some(.Canvases), .Some(.Link), .Some(.Export), .Some(.Keys), .Some(.List(.Thing)), .Some(.List(.Arrange))] {
+                if open is .Some(what) { s.b.show(what, mut s.d) }
+                let _ = s.frame(16)
+                for p in s.b.panes { for t in p.taps { assert t.does is .Stand || t.box.w > 43.9 && t.box.h > 43.9 } }
+            }
+            s.b.shut(mut s.d)
+            let _ = s.press("Shelf")
+            for p in s.b.panes { if p.name is .Shelf { for t in p.taps { assert t.box.w > 43.9 && t.box.h > 43.9 } } }
+        }
+    }
+}
+
+test "on a narrow page the style is a low sheet, and the menu of the selection has a button" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 390.0, 844.0)?
+        s.b.facts.touch = true
+        assert s.button("Style") is .None
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.button("Red") is .None && s.press("Style") && s.press("Red") && s.item("a").hue is .Red && s.press("Close the style") && s.button("Red") is .None
+        assert s.press("Selection") && s.press("Arrange") && s.button("Cut") is .None && s.press("Back") && s.press("Delete") && s.d.shown.find("a") is .None
+        assert s.button("Style") is .None && s.press("More") && s.press("Switch to night colours") && s.wishes.contains(.Light { dark: true })
+    }
+}
+
+test "a finger scrolls what doesn't fit, without pressing what it began on" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 390.0, 640.0)?
+        s.b.facts.touch = true
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Style")
+        let from = s.at("Red")
+        assert s.down(from, 0) && s.drag(from, pixel.pt(from.x, from.y - 80.0)) && s.up(pixel.pt(from.x, from.y - 80.0))
+        assert s.item("a").hue is .Ink && s.b.rolls[0] == 80.0
+        let _ = s.tell(.Wheel { at: from, dx: 0.0, dy: 9000.0, mods: NONE })
+        assert s.press("Delete") && s.d.shown.find("a") is .None
+    }
+}
+
+test "a finger that starts on a slider moves it sideways, scrolls up and down, and a tap sets it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 390.0, 640.0)?
+        s.b.facts.touch = true
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Style")
+        let from = board.plus(s.at("Width"), pixel.pt(40.0, 0.0), 1.0)
+        assert s.b.rolls[0] == 0.0 && s.down(from, 0) && s.drag(from, pixel.pt(from.x + 4.0, from.y - 60.0)) && s.up(pixel.pt(from.x + 4.0, from.y - 60.0))
+        assert s.item("a").width == 2.0 && s.undos() == 0 && s.b.rolls[0] == 60.0
+        let at = board.plus(s.at("Width"), pixel.pt(40.0, 0.0), 1.0)
+        assert s.down(at, 0) && s.item("a").width == 2.0 && s.up(at) && s.item("a").width > 6.0 && s.undos() == 1
+        let to = pixel.pt(at.x - 90.0, at.y - 30.0)
+        assert s.down(at, 0) && s.drag(at, to) && s.item("a").width < 6.0 && s.up(to) && s.undos() == 2 && s.b.rolls[0] == 60.0
+    }
+}
+
+test "an arrow dropped on nothing offers what to put there" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.press("Arrow")
+        let (from, to) = (pixel.pt(500.0, 560.0), pixel.pt(700.0, 620.0))
+        let _ = s.down(from, 0)
+        let _ = s.drag(from, to)
+        let _ = s.up(to)
+        let n = s.d.shown.len()
+        assert s.press("Put a note") && s.d.shown.len() == n + 1 && s.button("Put a note") is .None
+    }
+}
+
+test "what is offered at the end of an arrow never lies over a bar, a panel or what is opened next" {
+    provide { std.sys.Clock.Test } {
+        for q in PAGES {
+            for (x, y) in [(0.1f32, 0.3f32), (0.3, 0.5), (0.5, 0.7), (0.7, 0.4), (0.95, 0.6)] {
+                let s = sit("", q.0, q.1)?
+                let _ = s.key("a", NONE)
+                let to = pixel.pt(q.0 * x, q.1 * y)
+                for from in [pixel.pt(to.x + 40.0, to.y - 30.0), pixel.pt(to.x - 40.0, to.y - 30.0)] {
+                    if s.d.offer is .None && !s.down(from, 0) && !s.drag(from, to) { let _ = s.up(to) }
+                }
+                for step in 0..SHEETS.len() + 4 {
+                    match step {
+                        0 => {}
+                        1 => s.b.low = true
+                        2 => s.b.show_shelf(true)
+                        3 => s.b.search(mut s.d)
+                        _ => s.open(SHEETS[step - 4])
+                    }
+                    s.b.stale = true
+                    let _ = s.frame(16)
+                    for p in s.b.panes { for t in p.taps {
+                        let on = p.seen(t)
+                        if !(p.name is .Offer) && on.h > 0.0 && s.b.pane_at(board.center(on)) is .Some(k) { assert !(s.b.panes[k].name is .Offer) }
+                    } }
+                }
+            }
+        }
+        let s = sit("", 390.0, 700.0)?
+        let _ = s.key("a", NONE)
+        let _ = s.down(pixel.pt(80.0, 270.0), 0)
+        let _ = s.drag(pixel.pt(80.0, 270.0), pixel.pt(240.0, 360.0))
+        let _ = s.up(pixel.pt(240.0, 360.0))
+        assert s.button("Put a card") is .Some(_) && s.press("More tools") && s.press("Laser") && s.d.tool is .Laser && s.d.shown.len() == 1
+    }
+}
+
+test "the low style sheet is gone when the page is turned and there is room for the panel" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 600.0, 900.0)?
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Style") && s.button("Red") is .Some(_)
+        s.size(900.0, 600.0)
+        assert !s.key("Escape", NONE) && s.d.picked.len() == 0
+    }
+}
+
+priv fn Seat.has_tip(s: Seat) -> bool { s.b.panes.any({ p => p.name is .Tip }) }
+
+test "the name of a button shows after a moment, and at once on the next" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        let _ = s.point(s.at("Pen"))
+        assert !s.has_tip() && s.b.is_busy()
+        let _ = s.frame(600)
+        assert s.has_tip() && !s.b.is_busy()
+        let _ = s.point(s.at("Text"))
+        assert s.has_tip()
+        let _ = s.point(pixel.pt(600.0, 300.0))
+        assert !s.has_tip()
+    }
+}
+
+test "how it stands with the server is said late when sending, and bad news goes away by itself" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.link = .Sending
+        let _ = s.frame(16)
+        let _ = s.frame(900)
+        assert s.button("Saving") is .None && s.b.is_busy()
+        let _ = s.frame(200)
+        assert s.button("Saving") is .Some(_)
+        s.b.facts.link = .Live
+        let _ = s.frame(16)
+        assert s.button("Saving") is .None
+        s.b.ask(.Refused { why: "it is too large" }, mut s.d)
+        let _ = s.frame(16)
+        assert s.button("Close the message") is .Some(_)
+        let _ = s.frame(8000)
+        assert s.button("Close the message") is .Some(_)
+        let _ = s.frame(1100)
+        assert s.button("Close the message") is .None && !s.b.is_busy()
+    }
+}

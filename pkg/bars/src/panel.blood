@@ -1,0 +1,348 @@
+namespace bars
+
+priv const HUES: [board.Hue; 8] = [.Ink, .Grey, .Red, .Orange, .Yellow, .Green, .Blue, .Violet]
+priv const HUE_NAMES: [str; 8] = ["Ink", "Grey", "Red", "Orange", "Yellow", "Green", "Blue", "Violet"]
+priv const FILLS: [(board.Fill, str); 4] = [(.None, "No fill"), (.Soft, "Soft fill"), (.Solid, "Solid fill"), (.Hatch, "Hatched fill")]
+priv const DASHES: [(pixel.Dash, str); 3] = [(.Solid, "Solid line"), (.Dashed, "Dashed line"), (.Dotted, "Dotted line")]
+priv const ROUGHS: [(f32, str); 3] = [(0.0, "Clean"), (1.0, "By hand"), (2.0, "Wild")]
+priv const ROUTES: [(board.Route, str); 3] = [(.Curve, "Curved arrow"), (.Straight, "Straight arrow"), (.Elbow, "Arrow with corners")]
+priv const HEADS: [(board.Head, str); 6] = [(.None, "Nothing"), (.Fang, "Fang"), (.Open, "Open"), (.Dot, "Dot"), (.Ring, "Ring"), (.Bar, "Bar")]
+priv const SIZES: [(f32, str); 5] = [(12.0, "Tiny text"), (16.0, "Small text"), (24.0, "Medium text"), (36.0, "Large text"), (56.0, "Huge text")]
+priv const ALIGNS: [(board.Align, Icon, str); 3] = [(.Left, .TextLeft, "Text to the left"), (.Center, .TextCenter, "Text in the middle"), (.Right, .TextRight, "Text to the right")]
+
+struct Samples { hue: board.Hue, dark: bool, plates: Vec<(board.Field, u64, pixel.Plate)> }
+
+fn Samples.none() -> Samples { Samples { hue: .Ink, dark: false, plates: [] } }
+
+priv fn Samples.of(hue: board.Hue, dark: bool) -> Samples {
+    let ops: Vec<board.Op> = []
+    let what: Vec<(board.Field, u64)> = []
+    for f in [board.Field.Fill, .Dash, .Rough, .Route, .Tail, .Head] {
+        for k in 0..count(f) {
+            let i = board.Item.new("s${what.len()}", if f is .Fill | .Rough { .Rect } else { .Arrow })
+            i.hue = hue
+            i.z = what.len().to_f32()
+            i.w = 46.0
+            i.h = 34.0
+            i.width = 3.4
+            if i.kind is .Arrow {
+                i.line.head = .None
+                i.line.route = .Straight
+                i.line.from.last = .Some(pixel.pt(0.0, 0.0))
+                i.line.to.last = .Some(pixel.pt(48.0, 0.0))
+            }
+            if f is .Route {
+                i.line.head = .Fang
+                i.line.from.last = .Some(pixel.pt(0.0, 26.0))
+                i.line.to.last = .Some(pixel.pt(52.0, 0.0))
+            }
+            set(mut i, f, k)
+            what.push((f, k))
+            ops.push(.Put { item: move i, top: false })
+        }
+    }
+    let b = board.Board.new(pixel.Measure.even())
+    let _ = b.apply(ops)
+    let p = look.Palette.of(dark)
+    let out: Vec<(board.Field, u64, pixel.Plate)> = []
+    for n in 0..what.len() { if b.find("s$n") is .Some(s) { out.push((what[n].0, what[n].1, look.plate_of(b, s, p, .Whole))) } }
+    Samples { hue, dark, plates: move out }
+}
+
+priv fn count(f: board.Field) -> u64 { match f { .Hue => 8, .Fill => 4, .Tail | .Head => 6, .Size => 5, .Bold => 1, _ => 3 } }
+
+priv fn set(mut i: board.Item, f: board.Field, k: u64) {
+    match f {
+        .Hue => i.hue = HUES[k]
+        .Fill => i.fill = FILLS[k].0
+        .Dash => i.dash = DASHES[k].0
+        .Rough => i.rough = ROUGHS[k].0
+        .Route => i.line.route = ROUTES[k].0
+        .Tail => i.line.tail = HEADS[k].0
+        .Head => i.line.head = HEADS[k].0
+        .Size => i.size = SIZES[k].0
+        .Align => i.align = ALIGNS[k].0
+        .Bold => i.bold = !i.bold
+        _ => {}
+    }
+}
+
+priv fn name_of_choice(f: board.Field, k: u64) -> str {
+    match f {
+        .Hue => HUE_NAMES[k].clone()
+        .Fill => FILLS[k].1.clone()
+        .Dash => DASHES[k].1.clone()
+        .Rough => ROUGHS[k].1.clone()
+        .Route => ROUTES[k].1.clone()
+        .Tail => "${HEADS[k].1} at the start"
+        .Head => "${HEADS[k].1} at the end"
+        .Size => SIZES[k].1.clone()
+        .Align => ALIGNS[k].2.clone()
+        _ => "Bold"
+    }
+}
+
+priv fn carrier(f: board.Field) -> board.Item { board.Item.new("", if f is .Route | .Tail | .Head { .Arrow } else { .Rect }) }
+
+fn Bars.restyle(b: Bars, f: board.Field, k: u64, mut d: desk.Desk) {
+    let i = carrier(f)
+    if f is .Bold {
+        let l = d.look()
+        i.bold = l.item.bold && !l.mixed.has(.Bold)
+    }
+    set(mut i, f, k)
+    d.restyle(board.Patch.of(move i, [f]), true)
+}
+
+priv fn slid(f: board.Field, s: f32) -> f32 {
+    if f is .Alpha { return ((0.05 + s * 0.95) * 20.0).round() / 20.0 }
+    let w = 0.5 + s * s * 29.5
+    if w < 6.0 { (w * 2.0).round() * 0.5 } else { w.round() }
+}
+
+priv fn along(f: board.Field, v: f32) -> f32 { (if f is .Alpha { (v - 0.05) / 0.95 } else { std.f32.sqrt(((v - 0.5) / 29.5).max(0.0)) }).max(0.0).min(1.0) }
+
+priv const THUMB: f32 = 8.0
+
+fn Bars.slide(b: Bars, f: board.Field, at: pixel.Box, x: f32, done: bool, mut d: desk.Desk) {
+    d.restyle(styled(f, slid(f, ((x - at.x - THUMB) / (at.w - THUMB * 2.0)).max(0.0).min(1.0))), done)
+}
+
+fn styled(f: board.Field, v: f32) -> board.Patch {
+    let i = carrier(f)
+    if f is .Alpha { i.alpha = v } else { i.width = v }
+    board.Patch.of(move i, [f])
+}
+
+fn value(i: board.Item, f: board.Field) -> f32 { if f is .Alpha { i.alpha } else { i.width } }
+
+fn steps(f: board.Field) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for k in 1..=100u64 {
+        let v = slid(f, (k - 1).to_f32() / 99.0)
+        if out.len() == 0 || v > out[out.len() - 1] { out.push(v) }
+    }
+    move out
+}
+
+fn Bars.has_style(b: Bars, d: desk.Desk) -> bool { d.picked.len() > 0 || !(d.tool is .Select | .Hand | .Eraser | .Lasso | .Laser) || d.doing is .Type { .. } }
+
+fn Bars.show_above_style(mut b: Bars, mut d: desk.Desk) {
+    let .Some(k) = d.shown.bounds_of(d.picked.items()) else { return }
+    d.arrive()
+    let top = b.frame().0 + GAP
+    for p in b.panes { if p.name is .Find { top = top.max(p.box.y + p.box.h + GAP) } }
+    let .Some(sheet) = b.panel(d, top, b.foot() - GAP) else { return }
+    if d.on_page(pixel.pt(k.x, k.y + k.h)).y + EDGE <= sheet.box.y { return }
+    let cam = pixel.pt(d.view.cam.x, board.center(k).y - (top + sheet.box.y) * 0.5 / d.view.k)
+    d.set_view(pixel.View { cam, k: d.view.k })
+}
+
+priv struct Flow { p: Pane, x: f32, w: f32, y: f32 }
+
+fn Bars.panel(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Option<Pane> {
+    if !b.has_style(d) { return .None }
+    let l = d.look()
+    let low = b.narrow()
+    let pad: f32 = if low { ((b.page.x - EDGE * 2.0 - TAP * 8.0) * 0.5).max(7.0).min(16.0) } else { 10.0 }
+    let w: f32 = if low { b.page.x - EDGE * 2.0 - pad * 2.0 } else { 264.0 }
+    let most = if low { ((foot - top) * 0.68).max(230.0).min(foot - top) } else { foot - top }
+    let head: f32 = if most < 300.0 { TAP } else if low { 56.0 } else { 68.0 }
+    let hue: board.Hue = if l.mixed.has(.Hue) { .Grey } else { l.item.hue }
+    if b.samples.plates.len() == 0 || b.samples.hue != hue || b.samples.dark != b.palette.dark {
+        let sample = if b.other_samples.hue == hue && b.other_samples.dark == b.palette.dark && b.other_samples.plates.len() > 0 {
+            std.mem.replace(mut b.other_samples, Samples.none())
+        } else { Samples.of(hue, b.palette.dark) }
+        b.other_samples = std.mem.replace(mut b.samples, move sample)
+    }
+    let h = (b.panel_high + head).min(most)
+    let y = if low { foot - h } else { top }
+    let by = rolled(b.rolls[0], b.panel_high, h - head)
+    let f = b.fields(d, l, EDGE + pad, w, y + head - by)
+    if (f.y - b.panel_high).abs() > 0.5 {
+        b.panel_high = f.y
+        return b.panel(d, top, foot)
+    }
+    b.rolls[0] = by
+    let p = std.mem.replace(mut f.p, Pane.new(.Panel))
+    let sheet = box(EDGE, y, w + pad * 2.0, h)
+    b.back(mut p, sheet, 12.0)
+    p.rolls(false)
+    let what = if d.picked.len() > 1 { "${d.picked.len()} items" } else if d.picked.len() == 0 { name_of(.Use(d.tool)) } else { kind_name(l.item.kind) }
+    let title = if d.picked.len() == 1 { l.item.text.trim().split("\n")[0].clone() } else { "" }
+    let mid = y + head * 0.5
+    let named = !title.is_empty() && head > TAP
+    if named { b.say(mut p, what, EDGE + 42.0, mid - 10.0, 11.0, 1, b.ruby()) }
+    b.heading(mut p, if named { title.clone() } else { what.clone() }, EDGE + 16.0, mid + (if named { 9.0 } else { 0.0 }), sheet.w - 76.0)
+    b.icon_tap(mut p, .Close, Tap { does: .Low, label: "Close the style", box: box(sheet.x + sheet.w - TAP - 6.0, mid - 22.0, TAP, TAP) }, .Bar)
+    b.roll(mut p, box(sheet.x + 1.0, y + head + 1.0, sheet.w - 2.0, h - head - 2.0), b.panel_high, by)
+    .Some(move p)
+}
+
+priv fn Bars.fields(b: Bars, d: desk.Desk, l: desk.Look, x: f32, w: f32, y: f32) -> Flow {
+    let f = Flow { p: Pane.new(.Panel), x, w, y: y + EDGE }
+    f.p.rolls(true)
+    let locked = d.is_on(.Lock)
+    if !locked {
+        if l.has.has(.Hue) { b.choices(mut f, "Colour", [.Hue], l) }
+        if l.has.has(.Fill) { b.choices(mut f, "Fill", [.Fill], l) }
+        let line = [k for k in [board.Field.Dash, .Rough] if l.has.has(k)]
+        if line.len() > 0 { b.choices(mut f, "Line", line, l) }
+        if l.has.has(.Width) { b.slider(mut f, "Width", .Width, l) }
+        if l.has.has(.Route) {
+            b.choices(mut f, "Arrow", [.Route], l)
+            b.choices(mut f, "Start", [.Tail], l)
+            b.choices(mut f, "End", [.Head], l)
+        }
+        if l.has.has(.Size) {
+            b.choices(mut f, "Text", [.Size], l)
+            f.y -= 6.0
+            b.choices(mut f, "", [.Bold, .Align], l)
+        }
+        if l.has.has(.Alpha) { b.slider(mut f, "Opacity", .Alpha, l) }
+    }
+    if d.picked.len() > 0 {
+        if !locked {
+            b.divider(mut f.p, x, f.y, w)
+            f.y += 11.0
+            b.acts(mut f, d, "Order", [.Order(.Back), .Order(.Backward), .Order(.Forward), .Order(.Front)], 4)
+            if d.can(.Align { to: .Left }) {
+                b.acts(mut f, d, "Align", [.Align(.Left), .Align(.Middle), .Align(.Right), .Spread { upright: false }], 4)
+                f.y -= 6.0
+                b.acts(mut f, d, "", [.Align(.Top), .Align(.Center), .Align(.Bottom), .Spread { upright: true }], 4)
+            }
+        }
+        let all: Vec<desk.Act> = if locked { [.Lock, .Copy] } else { [if d.can(.Ungroup) && !d.can(.Group) { .Ungroup } else { .Group }, .Lock, .Link, .Copy, .Duplicate, .Delete] }
+        b.acts(mut f, d, "", all, 6)
+    }
+    f.y += 2.0 - y
+    move f
+}
+
+priv fn Bars.cells(b: Bars, f: Flow, n: u64, most: u64) -> (Vec<pixel.Box>, f32) {
+    let across = pixel.least(n, most)
+    while f.w / across.to_f32() < TAP && across > 1 { across = (across + 1) / 2 }
+    let w = f.w / across.to_f32()
+    let out = [box(f.x + w * (i % across).to_f32(), f.y + TAP * (i / across).to_f32(), w, TAP) for i in 0..n]
+    (move out, TAP * ((n + across - 1) / across).to_f32())
+}
+
+priv fn Bars.choices(b: Bars, mut f: Flow, name: str, fields: Vec<board.Field>, l: desk.Look) {
+    b.titled(mut f, name)
+    let all: Vec<(board.Field, u64)> = []
+    for x in fields { for k in 0..count(x) { all.push((x, k)) } }
+    let gaps = if f.w >= all.len().to_f32() * TAP + 8.0 { 8.0 * (fields.len() - 1).to_f32() } else { 0.0 }
+    let (at, high) = b.cells(Flow { p: Pane.new(.Panel), x: f.x, w: f.w - gaps, y: f.y }, all.len(), 8)
+    for n in 0..all.len() {
+        let (field, k) = all[n]
+        let on = !l.mixed.has(field) && chosen(l.item, field, k)
+        let cell = at[n]
+        if gaps > 0.0 && at[n].y == at[0].y && field != fields[0] { cell.x += gaps }
+        let does: Do = .Style { field, at: k }
+        let ink = b.tap(mut f.p, Tap { does: does.clone(), label: name_of_choice(field, k), box: cell, on, tip: true }, if field is .Hue { .Bare } else { .Choice })
+        let mid = board.center(cell)
+        match field {
+            .Hue => {
+                f.p.rolls(true)
+                let over = b.is_over(.Panel, does)
+                let color = b.palette.dye(HUES[k]).line
+                if on || over { f.p.ring(dial(mid, 18.0), 18.0, 1.25, b.letter()) }
+                f.p.fill(dial(mid, 13.5), 13.5, color)
+                f.p.ring(dial(mid, 13.5), 13.5, 1.0, b.engraving())
+                if on { f.p.icon(.Tick, mid, 17.0, if look.contrast(color, INK) > look.contrast(color, CREAM) { INK } else { CREAM }) }
+            }
+            .Size => {
+                let size = 10.5 + k.to_f32() * 3.0
+                b.say_mid(mut f.p, "A", cell, size, 1, ink)
+            }
+            .Bold => f.p.icon(.Bold, mid, ICON, ink)
+            .Align => f.p.icon(ALIGNS[k].1, mid, ICON, ink)
+            _ => b.sample(mut f.p, field, k, cell)
+        }
+    }
+    f.y += high + 10.0
+}
+
+priv fn Bars.titled(b: Bars, mut f: Flow, name: str) {
+    if name.is_empty() { return }
+    b.head(mut f.p, name, f.x + 2.0, f.y + 6.0)
+    f.y += 16.0
+}
+
+priv fn Bars.sample(b: Bars, mut p: Pane, field: board.Field, k: u64, at: pixel.Box) {
+    for s in b.samples.plates {
+        if s.0 != field || s.1 != k { continue }
+        let mid = board.center(at)
+        let (cx, cy, z): (f32, f32, f32) = match field { .Fill | .Rough => (23.0, 17.0, 0.46), .Route => (26.0, 13.0, 0.5), .Tail => (18.0, 0.0, 0.55), .Head => (30.0, 0.0, 0.55), _ => (24.0, 0.0, 0.5) }
+        let clip = if field is .Tail { box(at.x, at.y, mid.x + 9.0 - at.x, at.h) } else if field is .Head { box(mid.x - 9.0, at.y, at.x + at.w - mid.x + 9.0, at.h) } else { at }
+        p.plates([s.2.clone()], pixel.pt(mid.x - cx * z, mid.y - cy * z), z, clip)
+    }
+}
+
+priv fn chosen(i: board.Item, f: board.Field, k: u64) -> bool {
+    match f {
+        .Hue => i.hue == HUES[k]
+        .Fill => i.fill == FILLS[k].0
+        .Dash => i.dash == DASHES[k].0
+        .Rough => i.rough == ROUGHS[k].0
+        .Route => i.line.route == ROUTES[k].0
+        .Tail => i.line.tail == HEADS[k].0
+        .Head => i.line.head == HEADS[k].0
+        .Size => i.size == SIZES[k].0
+        .Align => i.align == ALIGNS[k].0
+        _ => i.bold
+    }
+}
+
+priv fn Bars.slider(b: Bars, mut f: Flow, name: str, field: board.Field, l: desk.Look) {
+    let c = b.palette
+    let v = value(l.item, field)
+    let mixed = l.mixed.has(field)
+    b.head(mut f.p, name, f.x + 2.0, f.y + 6.0)
+    let says = if mixed { "Mixed" } else if field is .Alpha { "${(v * 100.0).round().to_u32()} %" } else { short(v) }
+    b.say(mut f.p, says, f.x + f.w - 2.0 - b.wide(says, 11.5, 0), f.y + 6.0, 11.5, 0, c.text)
+    f.y += 22.0
+    let high = TAP
+    let at = box(f.x, f.y, f.w, high)
+    let all = steps(field)
+    let _ = b.tap(mut f.p, Tap { does: .Slide { field }, label: name.clone(), box: at, level: .Some(Level { at: [0u8 for k in all if k < v - 0.001].len(), most: all.len() - 1, says: says.clone() }) }, .Bare)
+    let mid = f.y + high * 0.5
+    let (from, to) = (f.x + THUMB, f.x + f.w - THUMB)
+    if field is .Alpha {
+        f.p.fill(box(f.x, mid - 1.5, f.w, 3.0), 1.5, c.muted)
+    } else {
+        f.p.mark(.Fill { path: [
+            .Move { p: pixel.pt(f.x + 2.0, mid - 0.5) }, .Line { p: pixel.pt(f.x + f.w - 6.0, mid - 4.5) }
+            .Cubic { b: pixel.pt(f.x + f.w - 0.5, mid - 4.5), c: pixel.pt(f.x + f.w - 0.5, mid + 4.5), p: pixel.pt(f.x + f.w - 6.0, mid + 4.5) }
+            .Line { p: pixel.pt(f.x + 2.0, mid + 0.5) }, .Close
+        ], color: c.muted, alpha: 1.0 })
+    }
+    if !mixed {
+        let x = from + (to - from) * along(field, v)
+        let held = b.here.held is .Some(h) && h.grab is .Slide { field: g, .. } && g == field
+        let r = if held { THUMB + 1.0 } else { THUMB }
+        f.p.rolls(true)
+        let thumb = pixel.pt(x, mid)
+        f.p.icon(.Diamond, thumb, r * 3.0, c.card)
+        f.p.mark(.Fill { path: drawn("M9 0L18 9L9 18L0 9Z", pixel.pt(x - r, mid - r), r / 9.0), color: b.ruby(), alpha: 1.0 })
+        f.p.rolls(true)
+    }
+    f.y += high + 8.0
+}
+
+priv fn short(v: f32) -> str {
+    let tenths = (v * 10.0).round().to_u32()
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+priv fn Bars.acts(b: Bars, mut f: Flow, d: desk.Desk, name: str, acts: Vec<desk.Act>, most: u64) {
+    b.titled(mut f, name)
+    let (at, high) = b.cells(f, acts.len(), most)
+    for i in 0..acts.len() {
+        let a = acts[i]
+        let w = if acts.len() < 3 { TAP + 8.0 } else { at[i].w }
+        let cell = box(if acts.len() < 3 { f.x + w * i.to_f32() } else { at[i].x }, at[i].y, w, at[i].h)
+        b.icon_tap(mut f.p, act_icon(d, a), Tap { does: .Act { act: a }, label: act_name(d, a), keys: keys_of(a), box: cell, off: !d.can(a) }, .Choice)
+    }
+    f.y += high + 10.0
+}

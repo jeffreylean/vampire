@@ -1,0 +1,335 @@
+namespace bars
+
+fn Bars.popup(b: Bars, d: desk.Desk) -> Option<Pane> {
+    let f = b.here.front?
+    .Some(match f.what {
+        .Canvases => b.canvases(d, f)
+        .Export => b.exporting(d)
+        .Keys => b.keys(d, f)
+        .Link => b.linking(d, f)
+        .List { menu } => b.list(d, menu, f)
+    })
+}
+
+fn Blank.names(k: Blank) -> (str, str) {
+    match k {
+        .Find => ("find", "Find on this canvas")
+        .Canvas => ("canvas", "Find a canvas")
+        .Rename => ("rename", "Name")
+        .Link => ("link", "Paste an address, or find a canvas")
+        .Keys => ("keys", "Find a key")
+    }
+}
+
+fn Bars.typed_so_far(b: Bars, k: Blank) -> str {
+    if k is .Find { return if b.here.hunt is .Some(h) { h.text.clone() } else { "" } }
+    if b.here.front is .Some(f) && (f.field is .Some(.Rename)) == (k is .Rename) { f.words.clone() } else { "" }
+}
+
+fn field_box(at: pixel.Box, k: Blank) -> pixel.Box {
+    let left: f32 = if k is .Rename { 8.0 } else { 32.0 }
+    box(at.x + left, at.y + 2.0, at.w - left - 8.0, at.h - 4.0)
+}
+
+priv fn Bars.blank(b: Bars, mut p: Pane, k: Blank, at: pixel.Box) {
+    let on = b.typing() is .Some(o) && o == k
+    let c = b.palette
+    let _ = b.tap(mut p, Tap { does: .Type { blank: k }, label: k.names().1.clone(), box: at }, .Bare)
+    p.fill(at, 22.0, c.ground)
+    p.ring(at, 22.0, 1.0, b.engraving())
+    if on && b.lit() is .None { p.ring(at, 22.0, 1.5, b.ruby()) }
+    if !(k is .Rename) { p.icon(.Find, pixel.pt(at.x + 17.0, at.y + at.h * 0.5), 16.0, c.muted) }
+    if on { return }
+    let words = b.typed_so_far(k)
+    let inner = field_box(at, k)
+    let size: f32 = if b.facts.touch { 16.0 } else { 14.0 }
+    b.say(mut p, b.cut(if words.is_empty() { k.names().1.clone() } else { words.clone() }, size, 0, inner.w), inner.x, at.y + at.h * 0.5, size, 0, if words.is_empty() { c.muted } else { c.text })
+}
+
+fn ago(now: u64, then: u64) -> str {
+    let s = if now > then { (now - then) / 1000 } else { 0 }
+    if s < 60 { return "just now" }
+    if s < 3600 { return "${s / 60} min ago" }
+    if s < 86_400 { return "${s / 3600} h ago" }
+    let days = s / 86_400
+    if days == 1 { return "yesterday" }
+    if days < 31 { return "$days days ago" }
+    if days < 365 { return if days < 60 { "a month ago" } else { "${days / 30} months ago" } }
+    if days < 730 { "a year ago" } else { "${days / 365} years ago" }
+}
+
+priv fn things(n: u64) -> str { if n == 0 { "empty" } else if n == 1 { "1 thing" } else { "$n things" } }
+
+fn title_of(c: Canvas) -> str { if c.title.trim().is_empty() { "Untitled" } else { c.title.clone() } }
+
+priv fn Bars.matching(b: Bars) -> Vec<Canvas> {
+    let what = desk.folded(b.typed_so_far(.Canvas).trim())
+    [c.clone() for c in b.facts.canvases if c.name != "shelf" && desk.folded(title_of(c)).contains(what)]
+}
+
+priv fn Bars.new_name(b: Bars, w: f32) -> (str, str) {
+    let words: str = b.typed_so_far(.Canvas).trim()
+    if words.is_empty() { return ("New canvas", "") }
+    (b.cut("New canvas “$words”", 13.5, 0, w), words.clone())
+}
+
+priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
+    let p = Pane.new(.Pop)
+    let c = b.palette
+    let w = (b.page.x - EDGE * 2.0).min(if b.narrow() { 420.0 } else { 360.0 })
+    let (x, top) = (EDGE, if b.page.y < 400.0 { EDGE } else { 85.0f32 })
+    let pad: f32 = if w < 340.0 { 9.0 } else { 16.0 }
+    b.heading(mut p, "Canvases", x + pad, top + 32.0, w - 72.0)
+    b.icon_tap(mut p, .Close, Tap { does: .Close, label: "Close", box: box(x + w - 52.0, top + 10.0, TAP, TAP) }, .Bar)
+    let inner = w - pad * 2.0
+    b.blank(mut p, .Canvas, box(x + pad, top + 66.0, inner, TAP))
+    let y = top + 66.0 + TAP + 6.0
+    let (new, title) = b.new_name(inner - 50.0)
+    let line = TAP + 4.0
+    let t = box(x + pad, y, inner, line)
+    let all = b.matching()
+    let first = if b.typed_so_far(.Canvas).trim().is_empty() || f.on is .Some(_) { all.len() + 1 } else { 0 }
+    if first == all.len() { p.fill(t, 8.0, b.tone(0.07)) }
+    let _ = b.tap(mut p, Tap { does: .New { title }, label: new.clone(), box: t }, .Line)
+    p.icon(.Plus, pixel.pt(t.x + 17.0, y + line * 0.5), ICON, b.ruby())
+    b.say(mut p, new, t.x + 36.0, y + line * 0.5, 13.5, 1, b.ruby())
+    y += line + 5.0
+    b.divider(mut p, x + pad, y, inner)
+    y += 1.0
+    let (row, more) = (56.0f32, TAP + 8.0)
+    let full: f32 = pad * 2.0 - 4.0 + if all.len() == 0 { 52.0 } else { 0.0 }
+    for a in all { full += row + if a.name == f.row { more } else { 0.0 } }
+    let h = full.min(b.page.y - EDGE - y)
+    let by = rolled(b.rolls[2], full, h)
+    p.rolls(true)
+    let from = y
+    y += 4.0 - by
+    if all.len() == 0 { b.say(mut p, if b.facts.canvases.len() == 0 { "Reading the list…" } else { "No canvas is called that." }, x + pad + 10.0, y + 26.0, 13.5, 0, c.muted) }
+    let current = d.shown.title.clone()
+    for i in 0..all.len() {
+        let a = all[i]
+        let open = a.name == b.facts.name
+        let dots = TAP
+        let t = box(x + pad, y, inner - dots - 2.0, row)
+        let name = if open && !current.trim().is_empty() { std.mem.take(mut current) } else { title_of(a) }
+        if open && f.field is .Some(.Rename) {
+            b.blank(mut p, .Rename, box(t.x + 28.0, y + (row - TAP) * 0.5, inner - 28.0, TAP))
+            p.icon(.Logo, pixel.pt(t.x + 17.0, y + row * 0.5), 20.0, b.ruby())
+            y += row
+            continue
+        }
+        if first == i { p.fill(t, 8.0, b.tone(0.07)) }
+        let ink = b.tap(mut p, Tap { does: .Visit { name: a.name.clone() }, label: name.clone(), box: t, on: open }, .Line)
+        if open { p.icon(.Logo, pixel.pt(t.x + 17.0, y + row * 0.5), 20.0, b.ruby()) } else { p.icon(.Canvas, pixel.pt(t.x + 17.0, y + row * 0.5), ICON, c.muted) }
+        b.say(mut p, b.cut(name, 13.5, if open { 1 } else { 0 }, t.w - 44.0), t.x + 36.0, y + row * 0.5 - 8.0, 13.5, if open { 1 } else { 0 }, ink)
+        let when = ago(b.minute * 60_000, a.changed)
+        b.say(mut p, "${if open { "Open" } else { "Changed $when" }}  ·  ${things(if open { d.shown.len() } else { a.items })}", t.x + 36.0, y + row * 0.5 + 9.0, 11.5, 0, c.muted)
+        if i > 0 { b.rule(mut p, box(x + pad, y, inner, 1.0)) }
+        let on = f.row == a.name
+        b.icon_tap(mut p, .More, Tap { does: .Row { name: a.name.clone() }, label: "What to do with $name", box: box(t.x + t.w + 2.0, y + (row - dots) * 0.5, dots, dots), on }, .Choice)
+        y += row
+        if !on { continue }
+        let (bx, bh) = (t.x + 4.0, TAP)
+        if f.going {
+            b.say(mut p, "Move it to the trash?", bx + 2.0, y + bh * 0.5, 13.0, 0, c.text)
+            let cw = b.worded(mut p, .Trash { name: a.name.clone() }, "Move", x + pad + inner, y, bh, .Main, true)
+            let _ = b.worded(mut p, .KeepIt, "Keep", x + pad + inner - cw - 6.0, y, bh, .Quiet, true)
+        } else {
+            let at = bx
+            if open { at += b.worded(mut p, .Type { blank: .Rename }, "Rename", at, y, bh, .Quiet, false) + 6.0 }
+            at += b.worded(mut p, .Double { name: a.name.clone() }, "Copy", at, y, bh, .Quiet, false) + 6.0
+            let _ = b.worded(mut p, .Doubt { name: a.name.clone() }, "Trash", at, y, bh, .Quiet, false)
+        }
+        y += more
+    }
+    let sheet = box(x, top, w, from + h - top)
+    b.back(mut p, sheet, 12.0)
+    b.roll(mut p, box(x + 1.0, from, w - 2.0, h - 1.0), full, by)
+    move p
+}
+
+priv fn Bars.worded(b: Bars, mut p: Pane, does: Do, word: str, x: f32, y: f32, h: f32, face: Face, back: bool) -> f32 {
+    let w = (b.wide(word, 13.0, 1) + 20.0).max(TAP)
+    let at = box(if back { x - w } else { x }, y, w, h)
+    let ink = b.tap(mut p, Tap { does: does.clone(), label: word.clone(), box: at }, face)
+    b.say_mid(mut p, word, at, 13.0, 1, ink)
+    w
+}
+
+priv fn Bars.middle(b: Bars, w: f32) -> pixel.Pt { pixel.pt(((b.page.x - w) * 0.5).round(), (EDGE + TAP + PAD * 2.0 + GAP).max((b.page.y * 0.12).round())) }
+
+priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
+    let p = Pane.new(.Pop)
+    let c = b.palette
+    let w = (b.page.x - EDGE * 2.0).min(420.0)
+    let at = b.middle(w)
+    let pad = 8.0
+    let inner = w - pad * 2.0
+    let had: str = if d.only_picked() is .Some(i) { i.link.clone() } else { "" }
+    b.say(mut p, if d.picked.len() == 0 { "Put a link here" } else if had.is_empty() { "Link this to" } else { "Change the link" }, at.x + pad + 8.0, at.y + 26.0, 19.0, BOOK, b.letter())
+    b.icon_tap(mut p, .Close, Tap { does: .Close, label: "Close", box: box(at.x + w - TAP - 4.0, at.y + 4.0, TAP, TAP) }, .Bar)
+    b.blank(mut p, .Link, box(at.x + pad, at.y + 50.0, inner, TAP))
+    let y = at.y + 50.0 + TAP + 6.0
+    let from = y
+    let read = desk.read_link(f.words)
+    let list: Vec<(Do, Icon, str, str)> = []
+    if read is .Link { to, leads } { list.push((.LinkTo { to: "$to", title: f.words.trim() }, .Open, "$to", match leads { .Web => "Web address", .Mail => "Mail address", .Canvas => "Canvas" })) }
+    if read is .Refused { why } { list.push((.Stand, .Close, why.clone(), "")) }
+    for k in b.matching() {
+        if k.name == b.facts.name { continue }
+        let when = ago(b.minute * 60_000, k.changed)
+        list.push((.LinkTo { to: "canvas:${k.name}", title: title_of(k) }, if had == "canvas:${k.name}" { .Tick } else { .Canvas }, title_of(k), when))
+    }
+    if read is .Words {
+        let (new, title) = b.new_name(inner - 50.0)
+        list.push((.LinkNew { title }, .Plus, new, ""))
+    }
+    if !had.is_empty() { list.push((.LinkTo { to: "", title: "" }, .Unlink, "Remove the link", "")) }
+    let line = TAP + 4.0
+    let full = list.len().to_f32() * line + pad
+    let h = full.min(b.page.y - EDGE - y).min(line * 7.5)
+    let by = rolled(b.rolls[2], full, h)
+    p.rolls(true)
+    y -= by
+    let first = if f.words.trim().is_empty() || f.on is .Some(_) { list.len() } else { list.find_index({ x => x.0.links() }) ?? list.len() }
+    for i in 0..list.len() {
+        let (does, icon, name, more) = list[i].clone()
+        let t = box(at.x + pad, y, inner, line)
+        if first == i { p.fill(t, 8.0, b.tone(0.07)) }
+        let off = does is .Stand
+        if off { p.ring(t, line * 0.5, 1.0, b.ruby()) }
+        let ink = b.tap(mut p, Tap { does: move does, label: name.clone(), box: t, off }, .Line)
+        p.icon(icon, pixel.pt(t.x + 17.0, y + line * 0.5), ICON, if off || icon is .Tick { b.ruby() } else { ink })
+        let aside = b.wide(more, 11.5, 0) + 10.0
+        b.say(mut p, b.cut(name, 13.5, 0, t.w - 40.0 - aside), t.x + 36.0, y + line * 0.5, 13.5, 0, if off { b.ruby() } else { ink })
+        b.say(mut p, more, t.x + t.w - aside, y + line * 0.5, 11.5, 0, c.muted)
+        y += line
+    }
+    let sheet = box(at.x, at.y, w, from + h - at.y)
+    b.back(mut p, sheet, 14.0)
+    b.roll(mut p, box(sheet.x + 1.0, from, w - 2.0, h - 1.0), full, by)
+    move p
+}
+
+const FILES: [(File, str); 3] = [(.Png, "PNG"), (.Svg, "SVG"), (.Pdf, "PDF")]
+
+fn Bars.only_picked(b: Bars, d: desk.Desk) -> bool { b.some && d.picked.len() > 0 }
+
+priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
+    let p = Pane.new(.Pop)
+    let (w, pad) = (268.0f32, 12.0f32)
+    let x = b.page.x - EDGE - w
+    let top = (b.page.y - 299.0).min(80.0).max(EDGE)
+    let y = top + pad
+    let inner = w - pad * 2.0
+    let some = b.only_picked(d)
+    let parts: Vec<(str, Vec<(Do, str, bool, bool)>)> = [
+        ("Save as", [(.As { file: f.0 }, f.1.clone(), b.file == f.0, false) for f in FILES])
+        ("Of", [(.Some { picked: false }, "Everything", !some, false), (.Some { picked: true }, "Selection", some, d.picked.len() == 0)])
+        ("In", [(.Night { dark: false }, "Day colours", !b.night, false), (.Night { dark: true }, "Night colours", b.night, false)])
+    ]
+    for part in parts {
+        b.head(mut p, part.0, x + pad + 2.0, y + 6.0)
+        y += 17.0
+        let h = TAP
+        let n = part.1.len().to_f32()
+        for i in 0..part.1.len() {
+            let (does, word, on, off) = part.1[i].clone()
+            let t = box(x + pad + inner / n * i.to_f32(), y, inner / n, h)
+            let ink = b.tap(mut p, Tap { does: move does, label: word.clone(), box: t, on, off }, .Choice)
+            b.say_mid(mut p, word, t, 13.0, if on { 1 } else { 0 }, ink)
+        }
+        y += h + 10.0
+    }
+    y += 2.0
+    let h = TAP + 4.0
+    let half = (inner - 8.0) * 0.5
+    let nothing = d.shown.len() == 0
+    let save = box(x + pad + half + 8.0, y, half, h)
+    let copy = box(x + pad, y, half, h)
+    let word = "Save ${FILES[FILES.find_index({ f => f.0 == b.file }) ?? 0].1}"
+    let ink = b.tap(mut p, Tap { does: .CopyPicture, label: "Copy as a picture", box: copy, off: nothing }, .Quiet)
+    b.say_mid(mut p, "Copy picture", copy, 13.0, 1, ink)
+    ink = b.tap(mut p, Tap { does: .Save, label: word.clone(), box: save, off: nothing }, .Main)
+    b.say_mid(mut p, word, save, 13.0, 1, ink)
+    b.back(mut p, box(x, top, w, y + h + pad - top), 12.0)
+    move p
+}
+
+priv fn Bars.keys(b: Bars, d: desk.Desk, f: Front) -> Pane {
+    let p = Pane.new(.Pop)
+    let c = b.palette
+    let columns: u64 = if b.page.x >= 960.0 { 3 } else if b.page.x >= 640.0 { 2 } else { 1 }
+    let w = (b.page.x - EDGE * 2.0).min(306.0 * columns.to_f32() + (if columns == 1 { 114.0 } else { 24.0 }))
+    let at = b.middle(w)
+    let pad = 12.0
+    let what = desk.folded(f.words.trim())
+    let line = TAP
+    b.say(mut p, "Keys", at.x + pad + 4.0, at.y + 27.0, 20.0, BOOK, b.letter())
+    let side = TAP
+    b.icon_tap(mut p, .Close, Tap { does: .Close, label: "Close", box: box(at.x + w - side - 8.0, at.y + 27.0 - side * 0.5, side, side) }, .Bar)
+    let field = (w - 80.0 - side - 20.0).min(260.0)
+    b.blank(mut p, .Keys, box(at.x + w - side - 16.0 - field, at.y + 27.0 - TAP * 0.5, field, TAP))
+    let from = at.y + 54.0
+    let shares: Vec<Vec<desk.Part>> = if columns == 3 { [[.Tools, .View], [.Edit], [.Arrange]] } else if columns == 2 { [[.Tools, .Edit], [.Arrange, .View]] } else { [[.Tools, .Edit, .Arrange, .View]] }
+    let wide = (w - pad * 2.0 - 18.0 * (columns - 1).to_f32()) / columns.to_f32()
+    let rows = [r.clone() for r in desk.ACTS if !r.keys.is_empty() && (desk.folded(r.name).contains(what) || desk.folded(r.keys).contains(what))]
+    let full: f32 = 0.0
+    for s in shares {
+        let h: f32 = 8.0
+        for part in s {
+            let n = [0u8 for r in rows if r.part == part].len()
+            if n > 0 { h += 30.0 + n.to_f32() * line }
+        }
+        full = full.max(h)
+    }
+    if rows.len() == 0 { full = 70.0 }
+    let h = full.min(b.page.y - EDGE - from)
+    let by = rolled(b.rolls[2], full, h)
+    p.rolls(true)
+    if rows.len() == 0 { b.say(mut p, "Nothing is called that.", at.x + pad + 4.0, from + 26.0, 13.5, 0, c.muted) }
+    for i in 0..shares.len() {
+        let x = at.x + pad + (wide + 18.0) * i.to_f32()
+        let y = from - by
+        for part in shares[i] {
+            if !rows.any({ r => r.part == part }) { continue }
+            b.head(mut p, match part { .Tools => "Tools", .Edit => "Editing", .Arrange => "Arranging", .View => "View" }, x + 4.0, y + 18.0)
+            y += 30.0
+            for r in rows {
+                if r.part != part { continue }
+                let t = box(x, y, wide, line)
+                let ink = b.tap(mut p, Tap { does: .Act { act: r.act }, label: r.name.clone(), keys: r.keys.clone(), box: t }, .Line)
+                b.say(mut p, r.name, x + 4.0, y + line * 0.5, 13.0, 0, ink)
+                let right = x + wide - 4.0
+                let ways = r.keys.split(" ")
+                for k in 0..pixel.least(ways.len(), 2) { right = b.cap(mut p, ways[pixel.least(ways.len(), 2) - 1 - k], right, y + line * 0.5) - 4.0 }
+                y += line
+            }
+        }
+    }
+    let sheet = box(at.x, at.y, w, from + h - at.y)
+    b.back(mut p, sheet, 14.0)
+    b.roll(mut p, box(at.x + 1.0, from, w - 2.0, h - 1.0), full, by)
+    move p
+}
+
+fn Bars.finder(b: Bars, left: f32, right: f32, under: f32, aside: f32) -> Option<Pane> {
+    let h = b.here.hunt?
+    let p = Pane.new(.Find)
+    let side = TAP
+    let between = right - left >= 330.0
+    let w: f32 = if between { (right - left).min(400.0) } else { (b.page.x - EDGE - aside).min(400.0) }
+    let y = if between { EDGE } else { under }
+    let x = (if between { ((b.page.x - w) * 0.5).min(right - w).max(left) } else { b.page.x - EDGE - w }).round()
+    let count = if h.text.trim().is_empty() { "" } else if h.hits.len() == 0 { "Nothing" } else { "${h.at + 1} of ${h.hits.len()}" }
+    let n: f32 = 62.0
+    b.blank(mut p, .Find, box(x + PAD, y + PAD, w - PAD * 2.0 - side * 3.0 - n, side))
+    let at = x + w - PAD - side * 3.0
+    b.say_mid(mut p, count, box(at - n, y + PAD, n, side), 12.0, 0, b.palette.muted)
+    let none = h.hits.len() == 0
+    b.icon_tap(mut p, .Up, Tap { does: .Go { back: true }, label: "The one before", keys: "⇧↵", box: square(at, y, side), off: none }, .Bar)
+    b.icon_tap(mut p, .Down, Tap { does: .Go { back: false }, label: "The next", keys: "↵", box: square(at + side, y, side), off: none }, .Bar)
+    b.icon_tap(mut p, .Close, Tap { does: .EndHunt, label: "Stop looking", keys: "Esc", box: square(at + side * 2.0, y, side) }, .Bar)
+    b.back(mut p, box(x, y, w, side + PAD * 2.0), 12.0)
+    .Some(move p)
+}

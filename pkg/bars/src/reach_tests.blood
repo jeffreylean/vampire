@@ -1,0 +1,193 @@
+namespace bars
+
+fn Seat.lit(s: Seat) -> Option<Button> {
+    for x in s.b.buttons() { if x.lit { return .Some(x.clone()) } }
+    .None
+}
+
+fn Seat.lit_name(s: Seat) -> str { if s.lit() is .Some(x) { x.label.clone() } else { "" } }
+
+fn Seat.level(s: Seat, label: str) -> u64 { if s.button(label) is .Some(x) && x.level is .Some(l) { l.at } else { 99 } }
+
+fn Seat.reach(mut s: Seat, label: str) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    if s.button(label) is .Some(x) { s.b.reach(.Some(x.spot.clone()), mut s.d) }
+    let _ = s.frame(16)
+}
+
+fn Seat.push(mut s: Seat, label: str) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    s.reach(label)
+    let _ = s.key("Enter", NONE)
+}
+
+fn Seat.is_seen(s: Seat, x: Button) -> bool {
+    let .Some((i, k)) = s.b.find(x.spot) else { return false }
+    s.on_page(x.box) && x.box.h > s.b.panes[i].taps[k].box.h - 1.0 && s.b.pane_at(board.center(x.box)) == .Some(i)
+}
+
+test "Tab goes round all of what is in front, brings each into view, and leaves it nowhere else" {
+    provide { std.sys.Clock.Test } {
+        for h in [800.0f32, 300.0] {
+            for o in SHEETS {
+                for back in [false, true] {
+                    let s = (View { w: 1280.0, h, touch: false, what: .Some(o) }).seat()?
+                    let all: Set<str> = Set.new()
+                    let pane: Name = if o.1 is .Some(_) { .Sub } else { .Pop }
+                    for x in s.b.buttons() { if x.spot.pane == pane && !x.off { all.insert("${x.spot}") } }
+                    let seen: Set<str> = Set.new()
+                    for _ in 0..all.len() + 1 {
+                        assert s.key("Tab", desk.Mods { shift: back, alt: false, cmd: false })
+                        if s.lit() is .Some(x) {
+                            assert s.is_seen(x) && x.depth is .Front
+                            seen.insert("${x.spot}")
+                        } else {
+                            let .Some(field) = s.b.typing() else { fail board.Bad { why: "nothing has the keys" } }
+                            seen.insert("${Spot { pane, does: .Type { blank: field } }}")
+                        }
+                    }
+                    assert seen == all
+                }
+            }
+        }
+    }
+}
+
+test "every button there is can have the keys, and is in view when it has them" {
+    provide { std.sys.Clock.Test } {
+        for v in [View { w: 1280.0, h: 800.0, touch: false, what: .None }, View { w: 1280.0, h: 380.0, touch: false, what: .None }, View { w: 390.0, h: 500.0, touch: true, what: .None }] {
+            for shelf in [false, true] {
+                let s = v.seat()?
+                s.b.facts.shelf = .Some(board_with(SHELF)?)
+                if shelf { s.b.show_shelf(true) } else if v.w < 500.0 { assert s.press("Style") }
+                let _ = s.frame(16)
+                let all = [x.spot.clone() for x in s.b.buttons()]
+                assert !shelf || all.any({ x => x.does is .Unstow { .. } })
+                for x in all {
+                    s.b.reach(.Some(x.clone()), mut s.d)
+                    let _ = s.frame(16)
+                    assert s.lit() is .Some(k) && k.spot == x && s.is_seen(k) && k.depth is .Bar
+                }
+                s.b.reach(.None, mut s.d)
+                assert s.lit() is .None
+            }
+        }
+    }
+}
+
+test "a button does the same by Enter, by Space, by a screen reader and by the mouse, wherever it is" {
+    provide { std.sys.Clock.Test } {
+        for q in everywhere()? {
+            if q.0.touch { continue }
+            let by = [q.0.seat()?, q.0.seat()?, q.0.seat()?]
+            let x = by[0].b.buttons()[q.1].clone()
+            let does = x.spot.does
+            if x.box.h < 1.0 || does is .Type { .. } | .Beside { .. } | .Slide { .. } | .Doubt { .. } { continue }
+            by[0].tap(.Mouse, board.center(x.box))
+            for k in 1..3u64 { by[k].b.reach(.Some(x.spot.clone()), mut by[k].d) }
+            let _ = by[1].key(if q.1 % 2 == 0 { "Enter" } else { " " }, NONE)
+            by[2].b.push(x.spot, mut by[2].d)
+            let _ = by[2].frame(16)
+            assert by[2].outcome() == by[0].outcome() && (x.depth is .Behind || by[1].outcome() == by[0].outcome())
+        }
+    }
+}
+
+test "what a key opens has the keys, and what opened it has them again when it closes" {
+    provide { std.sys.Clock.Test } {
+        let n: u64 = 0
+        for v in [View { w: 1280.0, h: 800.0, touch: false, what: .None }, View { w: 390.0, h: 780.0, touch: false, what: .None }, View { w: 390.0, h: 780.0, touch: true, what: .None }] {
+            for x in (v.seat()?).b.buttons() {
+                if !(x.spot.does is .Show { .. } | .Shelf | .Low || x.label == "Find") { continue }
+                let s = v.seat()?
+                s.push(x.label)
+                assert s.lit() is .Some(y) && y.spot != x.spot || s.b.typing() is .Some(_)
+                assert s.key("Escape", NONE) && s.lit() is .Some(z) && z.spot == x.spot
+                n += 1
+            }
+        }
+        assert n > 12
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.push("Shelf")
+        assert s.lit_name() == "Close the shelf" && s.key("Enter", NONE) && s.lit_name() == "Shelf"
+        let t = sit(PAIR, 390.0, 780.0)?
+        t.d.pick(["a"])
+        let _ = t.frame(16)
+        t.push("Style")
+        assert t.lit_name() == "Close the style" && t.key("Escape", NONE) && t.lit_name() == "Style"
+    }
+}
+
+test "Enter in the export sheet does what is lit, and never the button that opened it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.push("Export")
+        assert s.front() is .Some(.Export) && s.lit() is .Some(x) && x.spot.does is .Save
+        let to = [y.label.clone() for y in s.b.buttons() if y.spot.does is .As { file: .Svg }][0].clone()
+        for _ in 0..12u64 { if s.lit_name() != to { let _ = s.key("Tab", NONE) } }
+        assert s.key(" ", NONE) && s.front() is .Some(.Export) && s.b.file is .Svg && s.wishes.len() == 0
+        for _ in 0..12u64 { if !(s.lit() is .Some(z) && z.spot.does is .Save) { let _ = s.key("Tab", NONE) } }
+        assert s.key("Enter", NONE) && s.front() is .None && s.wishes == [Wish.Save { as: .Svg, picked: false, dark: false }]
+    }
+}
+
+test "in the list of canvases the keys follow a doubt, and come back from it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.push("Canvases")
+        s.push("What to do with Plan for the week")
+        s.push("Trash")
+        assert s.lit_name() == "Keep" && s.key("Enter", NONE) && s.lit_name() == "What to do with Plan for the week" && s.wishes == [Wish.List]
+    }
+}
+
+test "the keys change a slider step by step, as one change until the key is let go" {
+    provide { std.sys.Clock.Test } {
+        for q in [("Opacity", 20u64), ("Width", 36)] {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            s.d.pick(["a"])
+            let _ = s.frame(16)
+            s.reach(q.0)
+            assert s.button(q.0) is .Some(x) && x.level is .Some(l) && l.most == q.1 - 1
+            assert s.key("Home", NONE) && s.level(q.0) == 0 && s.undos() == 0
+            for k in 1..q.1 { assert s.key("ArrowRight", NONE) && s.level(q.0) == k }
+            assert s.key("ArrowUp", NONE) && s.level(q.0) == q.1 - 1 && s.key("PageDown", NONE) && s.level(q.0) == q.1 - 6 && s.key("PageUp", NONE) && s.key("ArrowLeft", NONE) && s.level(q.0) == q.1 - 2 && s.undos() == 0
+            let _ = s.tell(.KeyUp { key: "ArrowLeft", mods: NONE })
+            assert s.undos() == 1 && s.level(q.0) == q.1 - 2
+            assert s.key("ArrowDown", NONE) && s.key("Escape", NONE) && s.level(q.0) == q.1 - 2 && s.undos() == 1
+            assert s.key("ArrowDown", NONE) && !s.key("Tab", NONE) && s.level(q.0) == q.1 - 3 && s.undos() == 2
+            assert s.key("ArrowDown", NONE) && !s.tell(.Blur) && s.undos() == 3
+            if s.button(q.0) is .Some(x) { s.b.slide_to(x.spot, 3, mut s.d) }
+            let _ = s.frame(16)
+            assert s.level(q.0) == 3 && s.undos() == 4
+        }
+    }
+}
+
+test "the menu opens from the keyboard, says where it is, and opens a link" {
+    provide { std.sys.Clock.Test } {
+        for q in [("ContextMenu", false), ("F10", true)] {
+            for lock in [false, true] {
+                let s = sit(PAIR, 1280.0, 800.0)?
+                s.d.pick(["a"])
+                s.d.set_link("https://example.com", "")
+                if lock { s.d.act(.Lock) }
+                assert s.key(q.0, desk.Mods { shift: q.1, alt: false, cmd: false }) && s.front() is .Some(.List(.Thing)) && s.lit() is .Some(_)
+                for _ in 0..20u64 { if s.lit_name() != "Link" && s.lit_name() != "Open the link" { assert s.key("ArrowDown", NONE) && s.lit() is .Some(_) } }
+                if !lock { assert s.lit_name() == "Link" && s.key("Enter", NONE) }
+                assert s.lit_name() == "Open the link" && s.key("Enter", NONE) && s.wishes.contains(.Follow { link: "https://example.com" }) && s.front() is .None
+            }
+        }
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.key("F10", desk.Mods { shift: true, alt: false, cmd: false }) && s.front() is .Some(.List(.Thing)) && s.lit() is .Some(_)
+        s.d.pick(["a"])
+        assert s.key("Escape", NONE) && s.lit() is .None && !s.key("Enter", NONE) && s.d.editing() is .Some(_) && !s.key("ContextMenu", NONE) && s.front() is .None
+    }
+}
+
+test "Tab leaves the search for the buttons beside it, and what is found stays" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.push("Find")
+        assert s.type("bat") && s.key("Tab", NONE) && s.lit() is .Some(x) && x.spot.pane is .Find && s.b.is_hunting()
+        assert s.key("Escape", NONE) && !s.b.is_hunting()
+    }
+}

@@ -1,0 +1,225 @@
+namespace bars
+
+priv struct Eye { s: Seat, kept: pixel.Surface, fresh: pixel.Surface, t: pixel.Type, worst: u64 }
+
+const DPR: f32 = 1.25
+
+priv fn Eye.of(move s: Seat) -> Eye {
+    let (w, h) = ((s.b.page.x * DPR).to_u64(), (s.b.page.y * DPR).to_u64())
+    let e = Eye { s: move s, kept: pixel.Surface.new(w, h), fresh: pixel.Surface.new(w, h), t: pixel.Type.new(), worst: 0 }
+    e.kept.clear(0xff80_8080)
+    e.s.b.draw(mut e.kept, DPR, mut e.t, pixel.Pictures.new())
+    move e
+}
+
+priv fn Eye.look(mut e: Eye, part: Option<pixel.Box>) {
+    if part is .Some(k) {
+        e.kept.clip_to(k, pixel.View { cam: pixel.pt(0.0, 0.0), k: DPR })
+        e.kept.clear(0xff80_8080)
+        e.s.b.draw(mut e.kept, DPR, mut e.t, pixel.Pictures.new())
+        e.kept.reset_clip()
+    }
+    e.fresh.clear(0xff80_8080)
+    e.s.b.draw(mut e.fresh, DPR, mut e.t, pixel.Pictures.new())
+    let off: u64 = 0
+    for i in 0..e.fresh.px.len() { if e.fresh.px[i] != e.kept.px[i] { off += 1 } }
+    e.worst = pixel.most(e.worst, off)
+}
+
+priv fn Eye.does(mut e: Eye, what: desk.Event) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let _ = e.s.hand(what)
+    let part = e.s.frame(16)
+    e.look(part)
+}
+
+priv fn Eye.press(mut e: Eye, label: str) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let at = e.s.at(label)
+    e.does(.Move { id: 1, at, press: 0.0, mods: NONE })
+    e.does(.Down { id: 1, by: .Mouse, button: 0, at, press: 0.5, mods: NONE })
+    e.does(.Up { id: 1, at, mods: NONE })
+}
+
+priv fn Eye.wait(mut e: Eye, ms: i64) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let part = e.s.frame(ms)
+    e.look(part)
+}
+
+test "drawing only what changed gives the page that drawing all of it does: bars and menus" {
+    provide { std.sys.Clock.Test } {
+        let e = Eye.of(sit(PAIR, 900.0, 640.0)?)
+        e.press("Pen")
+        e.wait(700)
+        e.press("Red")
+        e.press("Select")
+        e.s.d.pick(["a", "b"])
+        e.wait(16)
+        e.does(.Down { id: 1, by: .Mouse, button: 2, at: e.s.over("a"), press: 0.5, mods: NONE })
+        e.does(.Up { id: 1, at: e.s.over("a"), mods: NONE })
+        for k in ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowRight", "ArrowDown", "Escape", "Escape"] { e.does(.Key { key: k.clone(), code: "", mods: NONE }) }
+        let at = e.s.at("Width")
+        e.does(.Down { id: 1, by: .Mouse, button: 0, at, press: 0.5, mods: NONE })
+        e.does(.Move { id: 1, at: pixel.pt(at.x + 30.0, at.y), press: 0.5, mods: NONE })
+        e.does(.Up { id: 1, at: pixel.pt(at.x + 30.0, at.y), mods: NONE })
+        e.does(.Wheel { at, dx: 0.0, dy: 60.0, mods: NONE })
+        e.s.b.facts.dark = true
+        e.wait(16)
+        e.s.b.facts.link = .Away
+        e.wait(16)
+        e.s.b.ask(.Refused { why: "it is too large" }, mut e.s.d)
+        e.wait(16)
+        e.wait(9100)
+        assert e.worst == 0
+    }
+}
+
+test "drawing only what changed gives the page that drawing all of it does: sheets and the shelf" {
+    provide { std.sys.Clock.Test } {
+        let e = Eye.of(sit(PAIR, 900.0, 640.0)?)
+        e.s.b.facts.shelf = .Some(board_with(SHELF)?)
+        e.press("Shelf")
+        let from = e.s.at("Put “One” on the canvas")
+        e.does(.Move { id: 1, at: from, press: 0.0, mods: NONE })
+        e.does(.Down { id: 1, by: .Mouse, button: 0, at: from, press: 0.5, mods: NONE })
+        for x in [600.0f32, 400.0, 380.0] { e.does(.Move { id: 1, at: pixel.pt(x, 400.0), press: 0.5, mods: NONE }) }
+        e.does(.Up { id: 1, at: pixel.pt(380.0, 400.0), mods: NONE })
+        e.press("Canvases")
+        e.press("What to do with Plan for the week")
+        e.press("Trash")
+        e.does(.Words { text: "week" })
+        e.does(.Key { key: "Escape", code: "", mods: NONE })
+        e.press("Find")
+        e.does(.Words { text: "bat" })
+        e.does(.Key { key: "Escape", code: "", mods: NONE })
+        e.press("Keys")
+        e.does(.Wheel { at: pixel.pt(450.0, 400.0), dx: 0.0, dy: 200.0, mods: NONE })
+        e.does(.Words { text: "al" })
+        e.press("Close")
+        e.press("Export")
+        e.press("SVG")
+        e.does(.Size { w: 900.0, h: 640.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 })
+        assert e.worst == 0
+    }
+}
+
+test "a picture on the shelf is seen there" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 900.0, 640.0)?
+        s.b.facts.shelf = .Some(board_with("{\"id\":\"p\",\"kind\":\"image\",\"w\":100,\"h\":100,\"src\":\"a.png\"}")?)
+        assert s.press("Shelf")
+        let pics = pixel.Pictures.new()
+        let green = [[0u8, 200, 0, 255][i % 4] for i in 0..256u64]
+        assert pics.put("a.png", 8, 8, green)
+        let page = pixel.Surface.new(900, 640)
+        let t = pixel.Type.new()
+        s.b.draw(mut page, 1.0, mut t, pics)
+        let at = s.at("Put a drawing on the canvas")
+        assert page.px[at.y.to_u64() * 900 + at.x.to_u64()] & 0xff_ffff == 0x00c800
+    }
+}
+
+test "nothing is drawn again when nothing changed, nor while an item is dragged" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
+        for open in [Option<Open>.None, .Some(.Canvases), .Some(.Export), .Some(.Keys), .Some(.Link), .Some(.List(.Thing))] {
+            if open is .Some(what) { s.b.show(what, mut s.d) }
+            let _ = s.frame(16)
+            assert s.frame(16) is .None && s.frame(16) is .None && !s.b.is_busy()
+        }
+        s.b.shut(mut s.d)
+        let _ = s.press("Shelf")
+        let _ = s.point(pixel.pt(600.0, 600.0))
+        assert s.frame(16) is .None
+        let from = s.over("a")
+        let _ = s.down(from, 0)
+        let _ = s.tell(.Move { id: 1, at: pixel.pt(from.x + 20.0, from.y), press: 0.5, mods: NONE })
+        for x in 0..5u64 {
+            let _ = s.hand(.Move { id: 1, at: pixel.pt(from.x + 30.0 + x.to_f32() * 9.0, from.y), press: 0.5, mods: NONE })
+            assert s.d.is_dragging() && s.frame(16) is .None
+        }
+        let _ = s.up(from)
+    }
+}
+
+test "a new title from someone else is shown at once" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.frame(16) is .None
+        s.hear(.Title { to: "Owls" })
+        assert s.frame(16) is .Some(_) && s.frame(16) is .None
+    }
+}
+
+test "a small change has little drawn again" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.d.pick(["a"])
+        let _ = s.point(pixel.pt(600.0, 600.0))
+        let _ = s.frame(16)
+        let _ = s.hand(.Move { id: 1, at: s.at("Pen"), press: 0.0, mods: NONE })
+        assert s.frame(16) is .Some(k) && k.w < 60.0 && k.h < 60.0
+        let _ = s.hand(.Move { id: 1, at: s.at("Red"), press: 0.0, mods: NONE })
+        let _ = s.frame(16)
+        let _ = s.hand(.Move { id: 1, at: s.at("Green"), press: 0.0, mods: NONE })
+        let swatches = board.both(s.b.anchor(.Style { field: .Hue, at: 2 }), s.b.anchor(.Style { field: .Hue, at: 5 }))
+        assert s.frame(16) is .Some(q) && q.w <= swatches.w && q.h <= swatches.h
+        s.d.view.k = 0.5
+        assert s.frame(16) is .Some(z) && z.w < 60.0 && z.h < 60.0
+    }
+}
+
+test "an act that a bar and a menu both have lights up only where the pointer or the keyboard is" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.click(pixel.pt(640.0, 350.0), 2)
+        let find = [x.box for x in s.b.buttons() if x.label == "Find"]
+        assert find.len() == 2
+        let _ = s.hand(.Move { id: 1, at: board.center(find[1]), press: 0.0, mods: NONE })
+        assert s.frame(16) is .Some(k) && k.y > 100.0
+        let _ = s.hand(.Move { id: 1, at: board.center(find[0]), press: 0.0, mods: NONE })
+        assert s.frame(16) is .Some(all) && all.y < 60.0
+        let _ = s.point(pixel.pt(640.0, 700.0))
+        for _ in 0..5u64 {
+            let _ = s.hand(.Key { key: "ArrowDown", code: "", mods: NONE })
+            assert s.frame(16) is .Some(q) && q.y > 100.0
+        }
+    }
+}
+
+priv fn bench_frame(mut b: std.perf.Bencher, all: bool, open: Option<Open>) -> u64 {
+    provide { std.sys.Clock.Test } {
+        let s = try { sit(PAIR, 1600.0, 1000.0)? } catch { board.Bad { why: _ } => return 0 }
+        s.d.pick(["a", "w"])
+        if open is .Some(what) { s.b.show(what, mut s.d) }
+        let _ = s.frame(16)
+        let sum: u64 = 0
+        while b.step() {
+            if all { s.b.facts.dark = !s.b.facts.dark }
+            if s.b.tick(mut s.d) is .Some(_) { sum += 1 }
+        }
+        sum
+    }
+}
+
+pub fn bench_tick_nothing_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, false, .None) }
+
+pub fn bench_tick_everything_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .None) }
+
+pub fn bench_tick_everything_changed_with_the_keys(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .Some(.Keys)) }
+
+pub fn bench_lay_out_and_draw_arc(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.Clock.Test } {
+        let s = try { sit(PAIR, 1360.0, 820.0)? } catch { board.Bad { why: _ } => return 0 }
+        let t = pixel.Type.new()
+        let screen = pixel.Surface.new(2720, 1640)
+        let pics = pixel.Pictures.new()
+        let sum: u64 = 0
+        while b.step() {
+            s.b.stale = true
+            let _ = s.b.tick(mut s.d)
+            s.b.draw(mut screen, 2.0, mut t, pics)
+            sum += screen.px[1504 * 2720 + 1360].to_u64()
+        }
+        sum
+    }
+}

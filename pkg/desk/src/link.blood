@@ -1,0 +1,106 @@
+namespace desk
+
+/// A link as the board keeps it: never one to something that a browser would run.
+pub type Link = str where self.starts_with("https://") || self.starts_with("http://") || self.starts_with("mailto:") || self.starts_with("canvas:")
+
+impl std.Show for Link { fn show(l: Link, mut out: str) { out.push(l) } }
+
+@derive(Copy, Eq, Show)
+pub enum Leads { Web, Mail, Canvas }
+
+@derive(Eq, Show)
+pub enum Typed {
+    Link { to: Link, leads: Leads }
+    /// No address. It may still be what a canvas is called.
+    Words
+    Refused { why: str }
+}
+
+/// What is meant by this, typed or pasted where a link can stand.
+pub fn read_link(typed: str) -> Typed {
+    let s = typed.trim()
+    let .Some(n) = scheme_of(s) else { return bare(s) }
+    let scheme = std.text.ascii_lower_str(s[..n].clone())
+    let rest = s[n + 1..]
+    match scheme {
+        "https" | "http" => {
+            let from = 0u64
+            while from < rest.len() && (rest.byte(from) == '/' || rest.byte(from) == '\\') { from += 1 }
+            if is_word(upto(rest[from..], "/?#")) { link("$scheme://${escaped(rest[from..])}", .Web) } else { .Refused { why: "$scheme:// needs the name of a site after it" } }
+        }
+        "mailto" => if is_mail(upto(rest, "?")) { link("mailto:${escaped(rest)}", .Mail) } else { .Refused { why: "mailto: needs a mail address after it" } }
+        "canvas" => if board.is_id(rest) { link("canvas:$rest", .Canvas) } else { .Words }
+        _ => {
+            let said = bare(s)
+            if said is .Words { .Refused { why: "A link starts with https:// or http://, not $scheme:" } } else { said }
+        }
+    }
+}
+
+priv fn link(move to: str, leads: Leads) -> Typed {
+    let most = board.FIELDS[std.EnumTag.tag(board.Field.Link)].hi.to_u64()
+    if to.len() > most { .Refused { why: "A link can have at most $most bytes; this one has ${to.len()}" } } else { .Link { to: Link(to), leads } }
+}
+
+priv fn bare(s: str) -> Typed {
+    if !is_word(s) { return .Words }
+    if is_mail(s) { return link("mailto:$s", .Mail) }
+    let site = if s.starts_with("//") { s[2..] } else { s[0..] }
+    if scheme_for(upto(site, "/?#")) is .Some(scheme) { link("$scheme://$site", .Web) } else { .Words }
+}
+
+/// How a site is reached whose name stands alone. A machine nearby, or one known by its number
+/// only, hardly ever has a certificate.
+priv fn scheme_for(host: view str) -> Option<str> {
+    let name = upto(host, ":").to_owned()
+    if name.len() < host.len() && !is_number(host[name.len() + 1..], 65535) { return .None }
+    let parts = name.split(".")
+    if parts.any({ p => !is_label(p) }) { return .None }
+    let last = std.text.ascii_lower_str(parts[parts.len() - 1])
+    if last == "localhost" || parts.len() == 4 && !parts.any({ p => !is_number(p, 255) }) { return .Some("http") }
+    if parts.len() > 1 && !std.text.is_ascii_digit(last.byte(0)) { .Some("https") } else { .None }
+}
+
+priv fn is_label(s: view str) -> bool {
+    let b: [u8] = s
+    b.len() > 0 && b[0] != '-' && b[b.len() - 1] != '-' && !b.any({ c => !(std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c > 127) })
+}
+
+priv fn is_number(s: view str, most: u64) -> bool {
+    let b: [u8] = s
+    let n = 0u64
+    for c in b { if std.text.is_ascii_digit(c) && n <= most { n = n * 10 + (c - '0').to_u64() } else { return false } }
+    b.len() > 0 && n <= most
+}
+
+priv fn is_mail(s: view str) -> bool {
+    let name = upto(s, "@")
+    if name.len() == s.len() || !is_word(name) || upto(name, "/:?#,;").len() < name.len() { return false }
+    let host = s[name.len() + 1..]
+    !host.contains(":") && scheme_for(host) is .Some(_)
+}
+
+priv fn scheme_of(s: str) -> Option<u64> {
+    let n = upto(s, ":").len()
+    if n == 0 || n + 1 >= s.len() || s[n + 1..].trim().len() < s.len() - n - 1 { return .None }
+    let b: [u8] = s[..n]
+    if std.text.is_ascii_alpha(b[0]) && !b.any({ c => !(std.text.is_ascii_alnum(c) || c == '+' || c == '-' || c == '.') }) { .Some(n) } else { .None }
+}
+
+priv fn upto(s: view str, ends: str) -> view str from { s } {
+    let b: [u8] = s
+    let of: [u8] = ends
+    for i in 0..b.len() { if of.any({ c => c == b[i] }) { return s[0..i] } }
+    s
+}
+
+priv fn is_word(s: view str) -> bool {
+    for c in s.chars() { if c < 32 || c == 127 || std.text.is_whitespace(std.text.Char(c)) { return false } }
+    !s.is_empty()
+}
+
+priv fn escaped(s: view str) -> str {
+    let out = ""
+    for c in s.chars() { if c > 32 && c != 127 { out.push_char(std.text.Char(c)) } else { out.push("%${std.enc.hex_str([c.to_u8()])}") } }
+    move out
+}

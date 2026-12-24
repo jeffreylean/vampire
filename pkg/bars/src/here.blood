@@ -1,0 +1,137 @@
+/// What the bars remember of the canvas that is open, and what is in front of it.
+namespace bars
+
+struct Here { canvas: str, front: Option<Front>, keys: Keys, hunt: Option<Hunt>, held: Option<Held>, turn: Option<Turn>, pointer: Option<pixel.Pt> = .None, folded_style: bool = false }
+
+struct Front {
+    what: Open
+    at: Option<pixel.Pt>
+    /// Where what is selected was on the page when this opened: a wheel beside it stays there.
+    picked: Option<pixel.Box>
+    wheel_key: bool = false
+    sub: Option<Menu>
+    /// What is to be beside in place of `sub`, once the pointer has rested on the line that says so.
+    soon: Option<Option<Menu>>
+    field: Option<Blank>
+    on: Option<Spot>
+    words: str
+    /// `words` as they were when the field opened.
+    began: str
+    row: str
+    going: bool
+}
+
+@derive(Copy, Eq, Show)
+enum Open { Canvases, Export, Keys, Link, List { menu: Menu } }
+
+@derive(Copy, Eq, Show)
+enum Blank { Find, Canvas, Rename, Link, Keys }
+
+@derive(Eq, Show)
+enum Keys { Canvas, Button { at: Spot }, Search }
+
+@derive(Eq, Show)
+struct Spot { pane: Name, does: Do }
+
+struct Hunt { text: str, hits: Vec<str>, at: u64, view: pixel.View, picked: Vec<str>, from: Keys }
+
+@derive(Copy)
+struct Turn { field: board.Field, to: f32 }
+
+fn Here.new(canvas: str) -> Here { Here { canvas: canvas.clone(), front: .None, keys: .Canvas, hunt: .None, held: .None, turn: .None } }
+
+fn Bars.arrive(mut b: Bars) {
+    if b.here.canvas == b.facts.name { return }
+    b.here = Here.new(b.facts.name)
+    b.stale = true
+}
+
+fn Bars.keys_to(mut b: Bars, move to: Keys) {
+    if b.here.keys == to { return }
+    b.here.keys = to
+    b.stale = true
+}
+
+fn Bars.is_open(b: Bars, what: Open) -> bool { b.here.front is .Some(f) && f.what == what }
+
+fn Bars.is_list(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .List { .. } }
+
+fn Bars.is_hunting(b: Bars) -> bool { b.here.hunt is .Some(_) }
+
+fn Bars.in_front(mut b: Bars, change: |mut Front| -> ()) {
+    let .Some(was) = b.here.front.take() else { return }
+    let f = move was
+    change(mut f)
+    b.here.front = .Some(move f)
+    b.stale = true
+}
+
+fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
+    b.shut(mut d)
+    b.hush()
+    if !d.is_dragging() { d.finish() }
+    let picked: Option<pixel.Box> = if d.shown.bounds_of(d.picked.items()) is .Some(k) {
+        let at = d.on_page(pixel.pt(k.x, k.y))
+        .Some(box(at.x, at.y, k.w * d.view.k, k.h * d.view.k))
+    } else { .None }
+    let f = Front { what, at: .None, picked, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", going: false }
+    let field: Option<Blank> = if b.facts.touch && !(what is .Link) { .None } else { what.field() }
+    b.rolls[roll_of(.Pop)] = 0.0
+    b.stale = true
+    match what {
+        .Canvases => b.wishes.push(.List)
+        .Link => {
+            b.wishes.push(.List)
+            if d.only_picked() is .Some(i) && !i.link.starts_with("canvas:") { f.words = i.link.clone() }
+        }
+        .Export => {
+            b.some = d.picked.len() > 0
+            b.night = b.facts.dark
+        }
+        .Keys | .List { .. } => {}
+    }
+    f.field = field
+    f.began = f.words.clone()
+    b.here.front = .Some(move f)
+}
+
+priv fn Open.field(o: Open) -> Option<Blank> { match o { .Canvases => .Some(.Canvas), .Link => .Some(.Link), .Keys => .Some(.Keys), .Export | .List { .. } => .None } }
+
+/// Close what is in front. What is typed there to set something, such as a name, is set.
+pub fn Bars.shut(mut b: Bars, mut d: desk.Desk) {
+    b.end_turn(true, mut d)
+    b.settle(mut d)
+    b.drop_front()
+}
+
+fn Bars.drop_front(mut b: Bars) {
+    if b.here.front.take() is .None { return }
+    b.hover = .None
+    b.stale = true
+}
+
+priv fn Bars.settle(b: Bars, mut d: desk.Desk) {
+    let .Some(f) = b.here.front else { return }
+    if f.words == f.began { return }
+    let words = f.words.trim()
+    if f.field is .Some(.Rename) { if !words.is_empty() && words != d.shown.title { d.rename(words) } } else if f.what is .Link && desk.read_link(words) is .Link { to, .. } {
+        if d.only_picked() is .Some(i) && i.link == "$to" { return }
+        d.set_link(words, words)
+    }
+}
+
+fn Bars.type_in(mut b: Bars, to: Option<Blank>, mut d: desk.Desk) {
+    let from = b.typing()
+    if from == to { return }
+    let renames = to is .Some(.Rename)
+    let words: Option<str> = if renames { .Some(d.shown.title.clone()) } else if from is .Some(.Rename) { .Some("") } else { .None }
+    if from is .Some(.Rename) { b.settle(mut d) }
+    b.in_front() { mut f =>
+        f.field = to
+        if words is .Some(w) {
+            f.words = w.clone()
+            f.began = w.clone()
+        }
+        if renames { f.row = "" }
+    }
+}

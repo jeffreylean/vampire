@@ -11,8 +11,9 @@ the contract between its packages. Change it in the same commit as the code that
 | `pkg/board` | What is on a canvas, the ops that change it, the timed log, geometry | `pixel` |
 | `pkg/look` | How each item looks: an item in, a `pixel.Plate` out; the colours | `pixel`, `board` |
 | `pkg/scene` | 3D | `pixel`, `math` |
-| `pkg/desk` | Editing without a page: tools, selection, handles, snapping, undo, sync | `pixel`, `board`, `look` |
-| `pkg/page` | The browser build: bars and panels, and the `canvas_*` exports | `desk`, `scene`, `ui` |
+| `pkg/desk` | Editing without a page: tools, selection, handles, snapping, undo, sync | `pixel`, `board` |
+| `pkg/bars` | Everything around the canvas: bars, panels, menus, sheets | `desk`, `look` |
+| `pkg/page` | The browser build: puts it all together, and the `canvas_*` exports | `desk`, `look`, `bars` |
 | `pkg/server` | The `vampire` program: keeps canvases on disk, serves the page and its API | `look`, `http` |
 | `web/` | The page's HTML, fonts and the little JavaScript that forwards events | |
 
@@ -283,10 +284,68 @@ the same. What was made goes on this canvas, and so does what was done to things
 done to things that it doesn't have, the person is told, also when another canvas under that name goes further
 than that entry. While there is no canvas under that name, the page keeps the text.
 
+## The page
+
+`web/host.js` turns the browser's events into calls to `canvas_*` and does what comes back: requests,
+the clipboard, files, the camera. It decides nothing that Blood could.
+
+**Events** go to `Bars.feed` first, then to `Desk.feed` if the bars leave them. What the desk asks
+(`take_asks`) goes to `Bars.ask`, and what only a browser can do comes out of `Bars.take_wishes`. While
+`Bars.field` answers one, the keys the bars leave are the browser's to type with, and the desk isn't to
+have them.
+
+**The bars** are panes, each a few plates and the places to press on them. `Bars.tick` lays them out only
+when something they show has changed, compares the marks with those of the last time, and answers the box
+around what is different. An item being dragged isn't such a change until it is let go: `Desk.edits` counts
+the changes to a board, so nothing has to be compared to know. A page under 640 wide has the style as a
+low sheet, and the tools that don't fit in a menu. The arc and the two wheels use the same boxes for
+drawing, pointing and the buttons the browser exposes. The command wheel keeps unavailable commands
+in place. When the light changes, only the shadow on the moon keeps moving. With reduced motion it
+goes straight to its new position.
+
+**What is found, put down, pasted or zoomed to** goes to the middle of what the bars leave clear, also those
+that are open just now: `Bars.tick` tells the desk how much they cover. A view that is on its way there
+follows when a bar opens or grows meanwhile. What is pasted goes where the pointer is, from a menu where that was
+opened, and what is dropped stays where it is dropped. `Bars.landing` says where: the bars hear every move of the
+pointer. If one of them lies there, or the pointer has left the page, that is the middle.
+
+**Who has the keys** is one value in the bars. While a sheet or a menu is in front, it has them all; then
+one button of a bar, the search, or the canvas. What closes gives them back to the button that opened it,
+and what is remembered of a canvas goes when another is opened. What is typed in a field is kept however
+the field is left, except with Escape: the page calls `Bars.shut` before it leaves a canvas.
+
+**The first tap** uses the same targets as the mouse. The arc and wheels leave at least 44 pixels each
+way for a finger. The bars wait until the last pointer is up before changing how they show fields and hints.
+
+**A frame** has two surfaces. `ground` has the items, kept between frames and drawn only where they
+changed. `screen` is what is shown: for each part of it that changed, the ground is laid down, then what
+the desk puts on top (selection, handles, guides), then the bars. Only those parts are handed to the
+browser. The camera is moved by whole pixels of the screen, so a pan can slide the ground.
+
+**Typing.** One real text field lies over the words being typed, on the canvas or in a bar, so every
+language, the clipboard and spelling work as in any page. It has the page's fonts and turns with its item.
+
+**Letters.** The bars use a third face for titles. Both measurement and drawing fall back to bold Inter
+for letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks, and one large one
+of each goes to the server for its own pictures.
+
+**The address** is `/#<name>`, so a canvas can be bookmarked and Back works. The camera of each canvas, the
+light, and requests not yet answered are kept in the browser.
+
+**The shelf** is a canvas like any other, called `shelf`: each of its outermost groups, frames and loose
+items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,
+for as long as the shelf is open; `Wish.Shelve` has the ops for either. Agents can fill it as they fill any
+canvas. It isn't in the list.
+
+**Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
+ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The
+page tells the bars when one is pressed (`Bars.push`), when the browser moves the focus (`Bars.reach`), and
+when a slider is moved (`Bars.slide_to`). Keys go to the bars as always.
+
 ## Look
 
 What makes it Vampire's: cards with a coloured dot and a soft shadow; arrows that leave and enter
-sideways in a long S, from ring ports; fang-shaped heads; the fang mark. No blood, no drips, and red is
+sideways in a long S, from ring ports; fang-shaped heads; the winged V. No blood, no drips, and red is
 one ink among eight.
 
 | | Day | Night |

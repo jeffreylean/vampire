@@ -27,6 +27,7 @@ pub enum Mark {
 }
 
 /// Marks turned together by `turn` radians, clockwise on screen, about `about`, then faded.
+@derive(Eq)
 pub struct Plate { marks: Vec<Mark>, turn: f32, about: Pt, alpha: f32 }
 
 /// Where the plane sits on a picture: the plane point at its top left, and pixels to the unit.

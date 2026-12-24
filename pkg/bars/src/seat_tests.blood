@@ -1,0 +1,128 @@
+namespace bars
+
+struct Seat { b: Bars, d: desk.Desk, wishes: Vec<Wish> }
+
+const NONE: desk.Mods = desk.Mods { shift: false, alt: false, cmd: false }
+const CMD: desk.Mods = desk.Mods { shift: false, alt: false, cmd: true }
+
+const PAIR: str = r#"{"id":"a","kind":"rect","x":400,"y":300,"w":120,"h":80,"text":"Bat","fill":"solid"},{"id":"b","kind":"card","x":700,"y":300,"w":160,"h":80,"text":"Ball\nof a bat","hue":"red"},{"id":"w","kind":"arrow","from":"a","to":"b","hue":"blue"}"#
+
+const DAY: u64 = 86_400_000
+
+fn board_with(items: str) -> board.Board fails { board.Bad } { board.Board.of(board.Canvas.read("{\"title\":\"Bats\",\"items\":[$items]}")?, pixel.Measure.even()) }
+
+fn sit(items: str, w: f32, h: f32) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    let on = board_with(items)?
+    let d = provide { std.sys.Random.Fixed } { desk.Desk.new(move on, 0, "me") catch { std.os.Errno { .. } => fail board.Bad { why: "nothing to make ids from" } } }
+    let s = Seat { b: Bars.new(), d: move d, wishes: [] }
+    std.sys.Clock.Test.advance(std.time.seconds(400 * 86_400))
+    s.b.facts.name = "bats"
+    s.b.facts.canvases = [
+        Canvas { name: "bats", title: "Bats", changed: DAY * 400, items: 3 }, Canvas { name: "week", title: "Plan for the week", changed: DAY * 399, items: 31 }
+        Canvas { name: "shelf", title: "Shelf", changed: DAY * 398, items: 9 }, Canvas { name: "old", title: "", changed: DAY * 20, items: 0 }
+    ]
+    s.size(w, h)
+    move s
+}
+
+fn Seat.size(mut s: Seat, w: f32, h: f32) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    s.b.page = pixel.pt(w, h)
+    s.b.stale = true
+    let _ = s.frame(16)
+}
+
+fn Seat.hand(mut s: Seat, e: desk.Event) -> bool needs { std.sys.Clock } {
+    let mine = s.b.feed(e, mut s.d)
+    let for_browser = e is .Key { .. } && s.b.field() is .Some(_)
+    if !mine && !for_browser { let _ = s.d.feed(e) }
+    mine
+}
+
+fn Seat.tell(mut s: Seat, e: desk.Event) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let mine = s.hand(e)
+    let _ = s.frame(16)
+    mine
+}
+
+fn Seat.frame(mut s: Seat, ms: i64) -> Option<pixel.Box> needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    std.sys.Clock.Test.advance(std.time.millis(ms))
+    let _ = s.hand(.Tick)
+    for a in s.d.take_asks() { s.b.ask(a, mut s.d) }
+    let out = s.b.tick(mut s.d)
+    s.wishes.append_move(s.b.take_wishes())
+    out
+}
+
+fn Seat.button(s: Seat, label: str) -> Option<Button> {
+    for x in s.b.buttons() { if x.label == label { return .Some(x.clone()) } }
+    .None
+}
+
+fn Seat.is_on(s: Seat, label: str) -> bool { s.button(label) is .Some(x) && x.on }
+
+fn Seat.at(s: Seat, label: str) -> pixel.Pt { if s.button(label) is .Some(x) { board.center(x.box) } else { pixel.pt(-50.0, -50.0) } }
+
+fn Seat.point(mut s: Seat, p: pixel.Pt) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } { s.tell(.Move { id: 1, at: p, press: 0.0, mods: NONE }) }
+
+fn Seat.down(mut s: Seat, p: pixel.Pt, button: u32) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    if !s.b.facts.touch { let _ = s.point(p) }
+    s.tell(.Down { id: 1, by: if s.b.facts.touch { .Touch } else { .Mouse }, button, at: p, press: 0.5, mods: NONE })
+}
+
+fn Seat.up(mut s: Seat, p: pixel.Pt) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } { s.tell(.Up { id: 1, at: p, mods: NONE }) }
+
+fn Seat.drag(mut s: Seat, from: pixel.Pt, to: pixel.Pt) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } { [s.tell(.Move { id: 1, at: board.plus(from, board.from_to(from, to), k.to_f32() / 4.0), press: 0.5, mods: NONE }) for k in 1..=4u64].any({ x => x }) }
+
+fn Seat.press(mut s: Seat, label: str) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let .Some(x) = s.button(label) else { return false }
+    let at = board.center(x.box)
+    s.down(at, 0) && s.up(at) && !x.off
+}
+
+fn Seat.click(mut s: Seat, p: pixel.Pt, button: u32) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let _ = s.down(p, button)
+    let _ = s.up(p)
+}
+
+fn Seat.key(mut s: Seat, key: str, mods: desk.Mods) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } { s.tell(.Key { key: key.clone(), code: "", mods }) }
+
+fn Seat.type(mut s: Seat, words: str) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } { s.tell(.Words { text: words.clone() }) }
+
+/// Someone else does something to the canvas as it was at first.
+fn Seat.hear(mut s: Seat, move op: board.Op) { s.d.heard(board.Entry { n: 1, t: 1, by: "you", turn: "t", key: "k", ops: [move op] }) }
+
+fn Seat.over(s: Seat, id: str) -> pixel.Pt { if s.d.shown.box_of(id) is .Some(k) { s.d.on_page(board.center(k)) } else { pixel.pt(-50.0, -50.0) } }
+
+fn Seat.item(s: Seat, id: str) -> board.Item { s.d.shown.copy_of(id) ?? board.Item.new("missing", .Rect) }
+
+fn Seat.undos(s: Seat) -> u64 { s.d.sync.undos.len() }
+
+const SHEETS: [(Open, Option<Menu>); 15] = [
+    (.Canvases, .None), (.Export, .None), (.Keys, .None), (.Link, .None), (.List(.Thing), .None), (.List(.Thing), .Some(.Arrange)), (.List(.Thing), .Some(.Flip)), (.List(.Thing), .Some(.Style))
+    (.List(.Thing), .Some(.Link)), (.List(.Thing), .Some(.Export)), (.List(.Thing), .Some(.View)), (.List(.More), .None), (.List(.Tools), .None), (.List(.Picture), .None), (.List(.Wheel), .None)
+]
+
+fn Seat.open(mut s: Seat, what: (Open, Option<Menu>)) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    s.b.show(what.0, mut s.d)
+    let _ = s.frame(16)
+    if what.1 is .Some(_) {
+        s.b.open_beside(what.1)
+        let _ = s.frame(16)
+    }
+}
+
+fn Seat.go(mut s: Seat, name: str, items: str) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    s.d = (sit(items, s.b.page.x, s.b.page.y)?).d
+    s.b.facts.name = name.clone()
+}
+
+fn Seat.front(s: Seat) -> Option<Open> { if s.b.here.front is .Some(f) { .Some(f.what) } else { .None } }
+
+fn Seat.field(s: Seat) -> str { if s.b.field() is .Some(f) { f.key.clone() } else { "" } }
+
+fn overlap(a: pixel.Box, b: pixel.Box) -> bool {
+    let k = shared(a, b)
+    k.w > 0.5 && k.h > 0.5
+}
+
+fn Seat.on_page(s: Seat, a: pixel.Box) -> bool { a.x >= -0.1 && a.y >= -0.1 && a.x + a.w <= s.b.page.x + 0.1 && a.y + a.h <= s.b.page.y + 0.1 }

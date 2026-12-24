@@ -1,0 +1,444 @@
+namespace bars
+
+@derive(Eq, Show)
+enum Do {
+    Act { act: desk.Act }
+    Show { open: Open }
+    Beside { menu: Menu }
+    Back
+    Close
+    Light
+    Upload
+    Snapshot
+    Type { blank: Blank }
+    Style { field: board.Field, at: u64 }
+    Slide { field: board.Field }
+    Low
+    UnlockAll
+    PutCard { kind: board.Kind }
+    Go { back: bool }
+    EndHunt
+    New { title: str }
+    Visit { name: str }
+    Row { name: str }
+    Double { name: str }
+    Doubt { name: str }
+    Trash { name: str }
+    KeepIt
+    LinkTo { to: str, title: str }
+    LinkNew { title: str }
+    Shelf
+    Stow
+    Take { id: str }
+    Unstow { id: str }
+    As { file: File }
+    Some { picked: bool }
+    Night { dark: bool }
+    Save
+    SaveAs { file: File, picked: bool }
+    CopyPicture
+    Stand
+    Hush
+}
+
+fn Do.links(does: Do) -> bool { does is .LinkNew { .. } || does is .LinkTo { to, .. } && !to.is_empty() }
+
+fn Bars.narrow(b: Bars) -> bool { b.page.x < 640.0 }
+
+fn Bars.pane_at(b: Bars, p: pixel.Pt) -> Option<u64> {
+    for k in 0..b.panes.len() {
+        let i = b.panes.len() - 1 - k
+        let pane = b.panes[i]
+        if pane.name is .Tip | .Ghost || !board.holds(pane.box, p) { continue }
+        if pane.name is .Pop && b.showing_disc() && board.far(board.from_to(board.center(pane.box), p)) > DIAMETER * 0.5 { continue }
+        return .Some(i)
+    }
+    .None
+}
+
+priv fn Bars.name_at(b: Bars, p: pixel.Pt) -> Option<Name> { .Some(b.panes[b.pane_at(p)?].name) }
+
+priv fn Bars.tap_at(b: Bars, p: pixel.Pt) -> Option<Tap> {
+    let pane = b.panes[b.pane_at(p)?]
+    for k in 0..pane.taps.len() {
+        let t = pane.taps[pane.taps.len() - 1 - k]
+        if board.holds(pane.seen(t), p) { return .Some(t.clone()) }
+    }
+    .None
+}
+
+fn Bars.is_over(b: Bars, pane: Name, does: Do) -> bool { b.over is .Some(n) && n == pane && b.hover is .Some(h) && h == does }
+
+fn Bars.is_down(b: Bars, pane: Name, does: Do) -> bool { b.is_over(pane, does) && b.here.held is .Some(h) && h.grab is .Tap { does: d, .. } && d == does }
+
+fn Bars.hush(mut b: Bars) {
+    if b.tip.take() is .Some(h) && h.up { b.stale = true }
+}
+
+fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
+    b.hush()
+    b.end_turn(true, mut d)
+    b.finger = touch
+    let .Some(on) = b.pane_at(at) else {
+        let open = b.here.front is .Some(_)
+        b.shut(mut d)
+        b.keys_to(.Canvas)
+        if open && button == 0 {
+            b.ours.push(id)
+            return true
+        }
+        b.outside.push(id)
+        return false
+    }
+    b.ours.push(id)
+    if b.here.held is .Some(_) || button != 0 { return true }
+    let grab: Grab = .Nothing
+    let tap = b.tap_at(at)
+    if !(b.panes[on].name is .Pop | .Sub) && !(tap is .Some(t) && t.does is .Show { .. }) { b.shut(mut d) }
+    if tap is .Some(t) {
+        grab = .Tap { does: t.does.clone(), box: b.panes[on].seen(t) }
+        if t.off { grab = .Nothing } else if t.does is .Slide { field } { grab = .Slide { field, box: t.box } } else if t.does is .Take { id: thing } && !touch { grab = .Thing { id: thing.clone() } }
+    }
+    if grab is .Tap { does: .Show { open: .List(.Wheel) }, .. } {
+        b.show(.List(.Wheel), mut d)
+        b.in_front() { mut f => f.at = .Some(at) }
+    }
+    b.over = .Some(b.panes[on].name)
+    b.hover = if tap is .Some(t) { .Some(t.does.clone()) } else { .None }
+    b.here.held = .Some(Held { id, from: at, at, moved: false, touch, grab: grab.clone() })
+    if !touch && grab is .Slide { field, box: k } { b.slide(field, k, at.x, false, mut d) }
+    b.in_front() { mut f => f.on = .None }
+    b.stale = true
+    true
+}
+
+priv const SHAKE: f32 = 6.0
+
+fn Bars.motion(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool needs { std.sys.Clock } {
+    if b.outside.contains(id) { return false }
+    if b.here.held is .Some(h) && h.id == id {
+        b.drag(at, mut d)
+        return true
+    }
+    if b.ours.contains(id) { return true }
+    b.point(at, mut d)
+}
+
+priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { std.sys.Clock } {
+    let was = (b.over, b.hover.clone())
+    b.over = b.name_at(at)
+    if b.over is .Some(_) && was.0 is .None { let _ = d.feed(.Leave) }
+    b.hover = .None
+    let sub: Option<Menu> = .None
+    let (hinted, line) = (false, false)
+    if b.tap_at(at) is .Some(t) {
+        b.hover = .Some(t.does.clone())
+        hinted = t.tip && !t.off
+        if !t.off && t.does is .Beside { menu } { sub = .Some(menu) }
+        line = b.over is .Some(.Pop)
+    }
+    if b.hover != was.1 || board.far(board.from_to(b.rests.0, at)) > TREMBLE { b.rests = (at, b.now) }
+    if b.hover != was.1 || b.hover is .Some(_) && b.over != was.0 {
+        b.stale = true
+        let shown = b.tip is .Some(h) && h.up
+        b.tip = if hinted && b.hover is .Some(h) { .Some(Hint { does: h.clone(), since: b.now, up: shown }) } else { .None }
+        if b.is_list() {
+            let changes_side = line && b.has_side() && (sub is .Some(_) || !b.round_menu())
+            b.in_front() { mut f =>
+                if line { f.on = .None }
+                f.soon = if changes_side && f.sub != sub { .Some(sub) } else { .None }
+            }
+        }
+    }
+    b.over is .Some(_) || b.here.front is .Some(_)
+}
+
+fn Bars.leave(mut b: Bars) {
+    b.over = .None
+    if b.hover.take() is .Some(_) { b.stale = true }
+    b.in_front() { mut f => f.soon = .None }
+    b.hush()
+}
+
+priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
+    let .Some(was) = b.here.held.take() else { return }
+    let h = move was
+    let step = at.y - h.at.y
+    h.at = at
+    let far = board.far(board.from_to(h.from, at)) > SHAKE
+    if !h.moved && far {
+        h.moved = true
+        let is_across = (at.x - h.from.x).abs() > (at.y - h.from.y).abs()
+        let rolls = h.grab is .Tap { .. } | .Nothing || h.grab is .Slide { .. } && !is_across
+        if h.touch && rolls && b.pane_at(h.from) is .Some(i) && b.panes[i].roll is .Some(_) { h.grab = .Roll { pane: b.panes[i].name } }
+    }
+    if h.touch && h.grab is .Roll { pane: .Shelf } && b.pane_at(at) is .None && b.tap_at(h.from) is .Some(t) && t.does is .Take { id } { h.grab = .Thing { id: id.clone() } }
+    match h.grab {
+        .Slide { field, box: k } => if h.moved || !h.touch { b.slide(field, k, at.x, false, mut d) }
+        .Roll { pane } => if h.moved { b.scroll(pane, -step) }
+        .Tap { does: .Show { open: .List(.Wheel) }, .. } => if h.moved && b.showing_disc() { b.flick(h.from, at) }
+        .Tap { does, box: k } => {
+            let now: Option<Do> = if b.is_still_on(does, k, at) { .Some(does.clone()) } else { .None }
+            if now != b.hover {
+                b.hover = move now
+                b.stale = true
+            }
+        }
+        .Thing { .. } => b.stale = true
+        .Nothing => {}
+    }
+    b.here.held = .Some(move h)
+}
+
+priv fn Bars.is_still_on(b: Bars, does: Do, box: pixel.Box, at: pixel.Pt) -> bool { board.holds(box, at) || b.tap_at(at) is .Some(t) && t.does == does }
+
+fn Bars.lift(mut b: Bars, id: u32) -> bool {
+    let mine = b.ours.contains(id)
+    b.ours.retain { x => x != id }
+    b.outside.retain { x => x != id }
+    if b.ours.len() + b.outside.len() == 0 { b.facts.touch = b.finger }
+    mine
+}
+
+fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
+    if !b.lift(id) { return false }
+    if b.here.held is .Some(h) && h.id != id || b.here.held is .None { return true }
+    b.drag(at, mut d)
+    let .Some(h) = b.here.held.take() else { return true }
+    b.stale = true
+    match h.grab {
+        .Tap { does: .Show { open: .List(.Wheel) }, .. } => if h.moved {
+            if b.lit() is .Some(s) { b.push(s, mut d) } else { b.drop_front() }
+        }
+        .Tap { does, box: k } => if b.is_still_on(does, k, at) { b.press(does, mut d) }
+        .Slide { field, box: k } => b.slide(field, k, at.x, true, mut d)
+        .Thing { id: thing } => {
+            let from = b.pane_at(at)
+            if !h.moved { b.press(.Take { id: thing.clone() }, mut d) } else if from is .None { b.put(thing, d.plane(at), mut d) }
+        }
+        .Nothing | .Roll { .. } => {}
+    }
+    if h.touch { b.hover = .None }
+    true
+}
+
+fn Bars.let_go(mut b: Bars, mut d: desk.Desk) {
+    if b.here.held.take() is .Some(h) {
+        if h.grab is .Slide { .. } { d.drop_restyle() }
+        if h.grab is .Tap { does: .Show { open: .List(.Wheel) }, .. } { b.drop_front() }
+    }
+    b.hover = .None
+    b.stale = true
+}
+
+fn roll_of(n: Name) -> u64 { match n { .Panel => 0, .Shelf => 1, .Sub => 3, _ => 2 } }
+
+fn Bars.scroll(mut b: Bars, pane: Name, by: f32) {
+    let .Some(i) = b.panes.find_index({ p => p.name == pane }) else { return }
+    let .Some(r) = b.panes[i].roll else { return }
+    let k = roll_of(pane)
+    let to = rolled(b.rolls[k] + by, r.full, r.box.h)
+    if to == b.rolls[k] { return }
+    b.rolls[k] = to
+    b.stale = true
+}
+
+fn Bars.wheel(mut b: Bars, at: pixel.Pt, dy: f32, mods: desk.Mods) -> bool {
+    let .Some(i) = b.pane_at(at) else {
+        if b.is_list() { b.drop_front() }
+        return false
+    }
+    if !mods.cmd {
+        b.hush()
+        b.scroll(b.panes[i].name, dy)
+    }
+    true
+}
+
+fn Bars.open_beside(mut b: Bars, m: Option<Menu>) {
+    b.rolls[roll_of(.Sub)] = 0.0
+    b.in_front() { mut f =>
+        f.sub = m
+        f.soon = .None
+    }
+}
+
+fn Bars.show_shelf(mut b: Bars, on: bool) {
+    b.shelf = on
+    if !on { b.hand_back(.Shelf, Spot { pane: .Views, does: .Shelf }) }
+    b.rolls[1] = 0.0
+    b.things = Things.none()
+    if on {
+        b.low = false
+        b.wishes.push(.Shelf)
+    }
+    b.stale = true
+}
+
+fn Bars.close_low(mut b: Bars) {
+    b.low = false
+    b.hand_back(.Panel, Spot { pane: .Pick, does: .Low })
+    b.stale = true
+}
+
+fn Bars.search(mut b: Bars, mut d: desk.Desk) {
+    b.shut(mut d)
+    if b.here.hunt is .None { b.here.hunt = .Some(Hunt { text: "", hits: [], at: 0, view: d.view, picked: d.picked.items(), from: b.here.keys.clone() }) }
+    b.keys_to(.Search)
+    b.stale = true
+}
+
+fn Bars.go(mut b: Bars, back: bool, mut d: desk.Desk) {
+    let .Some(was) = b.here.hunt.take() else { return }
+    let h = move was
+    h.hits = d.find(h.text)
+    let n = h.hits.len()
+    if n > 0 {
+        h.at = if back { (h.at + n - 1) % n } else { (h.at + 1) % n }
+        d.go_to(h.hits[h.at])
+    }
+    b.here.hunt = .Some(move h)
+    b.stale = true
+}
+
+priv fn Bars.look_for(mut b: Bars, text: str, mut d: desk.Desk) {
+    let .Some(was) = b.here.hunt.take() else { return }
+    let h = move was
+    h.text = text.clone()
+    h.hits = d.find(text)
+    h.at = 0
+    if h.hits.len() > 0 { d.go_to(h.hits[0]) }
+    b.here.hunt = .Some(move h)
+}
+
+fn Bars.end_hunt(mut b: Bars, back: bool, mut d: desk.Desk) {
+    let .Some(h) = b.here.hunt.take() else { return }
+    if back {
+        d.glide_to(h.view)
+        d.pick([id.clone() for id in h.picked if d.shown.find(id) is .Some(_)])
+    }
+    b.keys_to(h.from.clone())
+    b.stale = true
+}
+
+fn Bars.typed(mut b: Bars, text: str, mut d: desk.Desk) -> bool {
+    if b.typing() is .Some(.Find) {
+        b.look_for(text, mut d)
+        b.stale = true
+        return true
+    }
+    b.in_front() { mut f => if f.field is .Some(_) {
+        f.words = text.clone()
+        f.on = .None
+    } }
+    b.rolls[roll_of(.Pop)] = 0.0
+    b.here.front is .Some(_)
+}
+
+fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
+    b.stale = true
+    b.hush()
+    let typed = d.doing is .Type { .. }
+    match does {
+        .Act { act } => {
+            let at: Option<pixel.Pt> = if b.here.front is .Some(f) { f.at } else { .None }
+            if b.is_list() || b.is_open(.Keys) { b.shut(mut d) }
+            // By the time the clipboard is read, the pointer is elsewhere.
+            if act is .Paste { b.wishes.push(.Paste { at: at ?? d.free_spot() }) } else { d.act(act) }
+        }
+        .Show { open } => {
+            if b.is_open(open) { b.shut(mut d) } else { b.show(open, mut d) }
+        }
+        .Beside { menu } => b.open_beside(.Some(menu))
+        .Back => b.in_front() { mut f => f.sub = .None }
+        .Close => if b.is_open(.Link) { b.drop_front() } else { b.shut(mut d) }
+        .Light => {
+            b.shut(mut d)
+            b.wishes.push(.Light { dark: !b.facts.dark })
+        }
+        .Upload | .Snapshot => {
+            b.shut(mut d)
+            b.wishes.push(if does is .Upload { .Upload } else { .Snapshot })
+        }
+        .Type { blank } => if blank is .Find { b.keys_to(.Search) } else { b.type_in(.Some(blank), mut d) }
+        .Style { field, at } => b.restyle(field, at, mut d)
+        .Slide { .. } | .Stand => {}
+        .Hush => b.note = .None
+        .Low => if !b.narrow() {
+            b.here.folded_style = !b.here.folded_style
+            if b.here.folded_style { b.hand_back(.Panel, Spot { pane: .Pick, does: .Low }) } else { b.hand_back(.Pick, Spot { pane: .Panel, does: .Low }) }
+        } else if b.low { b.close_low() } else {
+            b.low = true
+            b.show_shelf(false)
+            b.show_above_style(mut d)
+        }
+        .UnlockAll => {
+            b.shut(mut d)
+            d.pick([s.item.id.clone() for s in d.shown.slots if s.item.lock])
+            d.act(.Lock)
+        }
+        .PutCard { kind } => d.take_offer(kind)
+        .Go { back } => b.go(back, mut d)
+        .EndHunt => b.end_hunt(false, mut d)
+        .New { title } => {
+            b.shut(mut d)
+            b.wishes.push(.Make { title: title.clone(), link: false })
+        }
+        .Visit { name } => {
+            b.shut(mut d)
+            if name != b.facts.name { b.wishes.push(.Open { name: name.clone() }) }
+        }
+        .Row { name } => b.in_front() { mut f =>
+            f.row = if f.row == name { "" } else { name.clone() }
+            f.going = false
+        }
+        .Double { name } => {
+            b.shut(mut d)
+            b.wishes.push(.Double { name: name.clone() })
+        }
+        .Doubt { name } => b.in_front() { mut f =>
+            f.row = name.clone()
+            f.going = true
+        }
+        .Trash | .KeepIt => {
+            if does is .Trash { name } { b.wishes.push(.Trash { name: name.clone() }) }
+            b.in_front() { mut f =>
+                f.row = ""
+                f.going = false
+            }
+        }
+        .LinkTo { to, title } => {
+            b.drop_front()
+            d.set_link(to, title)
+        }
+        .LinkNew { title } => {
+            b.drop_front()
+            b.wishes.push(.Make { title: title.clone(), link: true })
+        }
+        .Shelf => b.show_shelf(!b.shelf)
+        .Stow => {
+            b.shut(mut d)
+            b.wishes.push(.Stow)
+            if !b.shelf { b.show_shelf(true) }
+        }
+        .Take { id } => b.put(id, d.plane(d.free_spot()), mut d)
+        .Unstow { id } => if b.facts.shelf is .Some(shelf) { b.wishes.push(.Shelve { ops: b.things.off_or_back(shelf, id) }) }
+        .As { file } => b.file = file
+        .Some { picked } => b.some = picked
+        .Night { dark } => b.night = dark
+        .Save => {
+            b.wishes.push(.Save { as: b.file, picked: b.only_picked(d), dark: b.night })
+            b.shut(mut d)
+        }
+        .SaveAs { file, picked } => {
+            b.shut(mut d)
+            b.wishes.push(.Save { as: file, picked, dark: b.facts.dark })
+        }
+        .CopyPicture => {
+            let sheet = b.is_open(.Export)
+            b.wishes.push(if sheet { .CopyPicture { picked: b.only_picked(d), dark: b.night } } else { .CopyPicture { picked: d.picked.len() > 0, dark: b.facts.dark } })
+            b.shut(mut d)
+        }
+    }
+    if !typed && d.doing is .Type { .. } { b.keys_to(.Canvas) }
+}

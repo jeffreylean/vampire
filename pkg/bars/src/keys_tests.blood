@@ -1,0 +1,133 @@
+namespace bars
+
+priv struct Stroke { act: desk.Act, key: str, mods: desk.Mods }
+
+priv const MARKS: [(str, str); 8] = [("←", "ArrowLeft"), ("→", "ArrowRight"), ("↑", "ArrowUp"), ("↓", "ArrowDown"), ("↵", "Enter"), ("⌫", "Backspace"), ("⌦", "Delete"), ("Esc", "Escape")]
+
+priv fn strokes() -> Vec<Stroke> {
+    let out: Vec<Stroke> = []
+    for r in desk.ACTS {
+        for way in r.keys.split(" ") {
+            if way.is_empty() { continue }
+            let mods = desk.Mods { shift: way.contains("⇧"), alt: way.contains("⌥"), cmd: way.contains("⌘") }
+            let key = way.replace("⇧", "").replace("⌥", "").replace("⌘", "")
+            for m in MARKS { if m.0 == key { key = m.1.clone() } }
+            out.push(Stroke { act: r.act, key: move key, mods })
+        }
+    }
+    move out
+}
+
+priv fn is_for_words(a: desk.Act) -> bool { a is .Cut | .Copy | .Paste | .SelectAll | .Undo | .Redo | .Align { .. } }
+
+priv fn is_untouched(d: desk.Desk, was: desk.Desk) -> bool {
+    d.shown == was.shown && d.picked.items() == was.picked.items() && d.tool == was.tool && d.keep == was.keep && d.view.cam == was.view.cam && d.view.k == was.view.k
+        && d.grid == was.grid && d.snap == was.snap && d.grid_snap == was.grid_snap && d.sync.undos.len() == was.sync.undos.len() && !d.space && !d.is_busy()
+}
+
+test "the table of keys is told as a browser tells them" {
+    let all = strokes()
+    assert all.len() > 70
+    for k in all { assert desk.act_for(k.key, "", k.mods) is .Some(a) && a == k.act }
+}
+
+test "while anything is in front of the canvas, no key and no word gets to the canvas" {
+    provide { std.sys.Clock.Test } {
+        for touch in [false, true] {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            s.b.facts.touch = touch
+            s.d.act(.SelectAll)
+            s.d.act(.Duplicate)
+            let was = s.d.clone()
+            let all = strokes()
+            for what in SHEETS {
+                s.open(what)
+                let typing = s.b.field() is .Some(_)
+                for k in all {
+                    let mine = s.hand(.Key { key: k.key.clone(), code: "", mods: k.mods })
+                    assert is_untouched(s.d, was)
+                    if typing { if k.mods.cmd { assert mine != is_for_words(k.act) } } else { assert mine }
+                    if s.b.stale { s.open(what) }
+                }
+                assert s.key(" ", NONE) != typing
+                assert s.type("x") && is_untouched(s.d, was) && s.b.is_open(what.0)
+            }
+        }
+    }
+}
+
+test "what the canvas has no use for is left to the browser" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        for what in SHEETS {
+            s.open(what)
+            for key in ["r", "t", "w", "n"] { assert !s.key(key, CMD) && s.b.is_open(what.0) }
+        }
+    }
+}
+
+test "words being typed on the canvas are kept when something opens in front of it" {
+    provide { std.sys.Clock.Test } {
+        for what in SHEETS {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            s.d.type_into("a")
+            assert !s.type("Owl")
+            s.open(what)
+            assert s.d.editing() is .None && s.item("a").text == "Owl"
+        }
+    }
+}
+
+test "what the bars remember of a canvas is gone when another opens" {
+    provide { std.sys.Clock.Test } {
+        for what in SHEETS {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            s.open(what)
+            let _ = s.type("bat")
+            s.go("week", SHELF)?
+            let _ = s.frame(16)
+            assert s.front() is .None && s.b.field() is .None && !s.key("Escape", NONE)
+        }
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        assert s.press("Find") && s.type("ball")
+        s.go("week", SHELF)?
+        let was = s.d.view
+        assert !s.key("Escape", NONE) && s.button("Stop looking") is .None && s.b.field() is .None
+        let _ = s.frame(1000)
+        assert s.d.view.cam == was.cam && s.d.view.k == was.k && s.d.picked.len() == 0
+    }
+}
+
+test "a slider held while another canvas opens does nothing there" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        let from = s.at("Width")
+        let _ = s.down(from, 0)
+        s.go("week", PAIR)?
+        s.d.pick(["a"])
+        let was = s.d.shown.clone()
+        let to = pixel.pt(from.x + 30.0, from.y)
+        assert s.drag(from, to) && s.up(to) && s.d.shown == was && s.undos() == 0
+    }
+}
+
+test "Escape while a slider is held puts the slider back, and keeps the words being typed" {
+    provide { std.sys.Clock.Test } {
+        for new in [false, true] {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            if new { let _ = s.key("t", NONE) }
+            let at = if new { pixel.pt(600.0, 600.0) } else { s.over("a") }
+            s.click(at, 0)
+            if !new { s.click(at, 0) }
+            let id = if s.d.editing() is .Some(e) { e.id.clone() } else { "" }
+            assert !s.type("and more words")
+            let was = s.at("Opacity")
+            let _ = s.down(was, 0)
+            assert s.drag(was, pixel.pt(was.x - 30.0, was.y)) && s.item(id).alpha < 1.0 && s.key("Escape", NONE)
+            assert s.item(id).alpha == 1.0 && s.d.look().item.alpha == 1.0 && s.d.editing() is .Some(k) && k.text == "and more words"
+            assert s.up(pixel.pt(was.x - 30.0, was.y)) && !s.key("Escape", NONE) && s.item(id).text == "and more words" && s.item(id).alpha == 1.0
+        }
+    }
+}

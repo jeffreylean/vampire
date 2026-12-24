@@ -1,0 +1,317 @@
+namespace bars
+
+test "the list of canvases: open, make, find, copy, and trash after a question" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.press("Canvases") && s.wishes.contains(.List) && s.field() == "canvas" && s.button("Bats") is .Some(b) && b.on
+        assert s.button("Shelf") is .Some(_) && s.button("What to do with Shelf") is .None && s.button("What to do with Untitled") is .Some(_)
+        assert s.press("Plan for the week") && s.wishes.contains(.Open { name: "week" }) && s.front() is .None
+        assert s.press("Canvases") && s.press("New canvas") && s.wishes.contains(.Make { title: "", link: false })
+        s.wishes = []
+        assert s.press("Canvases") && s.type("WEEK") && s.button("Bats") is .None && s.key("Enter", NONE) && s.wishes.contains(.Open { name: "week" })
+        assert s.press("Canvases") && s.type("Garden") && s.key("Enter", NONE) && s.wishes.contains(.Make { title: "Garden", link: false })
+        assert s.press("Canvases") && s.type("week") && s.key("ArrowDown", NONE) && s.key("ArrowUp", NONE) && s.key("Enter", NONE) && s.wishes.contains(.Make { title: "week", link: false })
+        assert s.press("Canvases") && s.press("What to do with Plan for the week") && s.button("Rename") is .None && s.press("Copy") && s.wishes.contains(.Double { name: "week" })
+        assert s.press("Canvases") && s.press("What to do with Plan for the week") && s.press("Trash") && !s.wishes.contains(.Trash { name: "week" })
+        assert s.press("Keep") && s.button("Move") is .None && s.press("What to do with Plan for the week") && s.press("Trash") && s.press("Move") && s.wishes.contains(.Trash { name: "week" })
+    }
+}
+
+test "renaming the open canvas" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.press("Canvases") && s.press("What to do with Bats") && s.press("Rename")
+        assert s.b.field() is .Some(f) && f.key == "rename" && f.text == "Bats" && s.type("Owls") && s.d.shown.title == "Bats"
+        assert s.key("Escape", NONE) && s.d.shown.title == "Bats" && s.front() is .Some(.Canvases) && s.field() == "canvas"
+        assert s.press("What to do with Bats") && s.press("Rename") && s.type(" Owls ") && s.key("Enter", NONE) && s.d.shown.title == "Owls" && s.front() is .None
+    }
+}
+
+test "finding goes to each in turn, and Escape back to where it was" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        let was = s.d.view
+        assert s.key("f", CMD) == false && s.field() == "find" && s.type("bat")
+        let _ = s.frame(1000)
+        assert !s.hand(.Key { key: "p", code: "KeyP", mods: NONE }) && s.b.field() is .Some(_)
+        let first = s.d.picked.items()
+        assert s.key("Enter", NONE) && s.d.picked.items() != first && s.key("Enter", NONE) && s.d.picked.items() == first
+        assert s.key("Enter", desk.Mods { shift: true, alt: false, cmd: false }) && s.d.picked.items() != first && s.press("The next") && s.d.picked.items() == first
+        let _ = s.frame(1000)
+        assert s.type("nobody") && s.button("The next") is .Some(n) && n.off
+        assert s.key("Escape", NONE) && !s.b.is_hunting()
+        let _ = s.frame(1000)
+        assert s.d.view.k == was.k && s.d.view.cam == was.cam && s.d.picked.len() == 0 && s.b.field() is .None
+        assert s.press("Find") && s.type("ball") && s.press("Stop looking") && s.d.picked.contains("b")
+    }
+}
+
+test "words typed into what was found go there, and not into the search" {
+    provide { std.sys.Clock.Test } {
+        for w in [390.0f32, 1280.0] {
+            for by in ["mouse", "keys"] {
+                let s = sit(PAIR, w, 844.0)?
+                assert s.press("Find") && s.type("ball") && s.d.picked.contains("b") && s.field() == "find"
+                let _ = s.frame(1000)
+                s.b.ask(.Menu { at: s.over("b") }, mut s.d)
+                let _ = s.frame(16)
+                if by == "mouse" { assert s.press("Edit text") } else { s.push("Edit text") }
+                assert s.b.field() is .None && !s.type("Moth")
+                s.d.finish()
+                assert s.item("b").text == "Moth"
+            }
+        }
+    }
+}
+
+test "linking to an address, to a canvas, to a new one, and to nothing" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Add a link…") && s.field() == "link" && s.type("example.com/bats") && s.key("Enter", NONE) && s.item("a").link == "https://example.com/bats" && s.front() is .None
+        assert s.press("Change the link…") && s.b.field() is .Some(f) && f.text == "https://example.com/bats" && s.type("week") && s.press("Plan for the week") && s.item("a").link == "canvas:week"
+        assert s.press("Change the link…") && s.b.field() is .Some(g) && g.text.is_empty() && s.press("Remove the link") && s.item("a").link.is_empty()
+        assert s.press("Add a link…") && s.type("Caves") && s.press("New canvas “Caves”") && s.wishes.contains(.Make { title: "Caves", link: true })
+        s.d.pick([])
+        let _ = s.frame(16)
+        let n = s.d.shown.len()
+        assert !s.key("k", CMD) && s.type("week") && s.key("ArrowDown", NONE) && s.key("Enter", NONE) && s.d.shown.len() == n + 1
+    }
+}
+
+test "the link sheet says where an address leads, or why it can't, and Enter does as it says" {
+    provide { std.sys.Clock.Test } {
+        for q in [
+            ("localhost:3000/x", "http://localhost:3000/x"), ("me@example.com", "mailto:me@example.com"), ("mailto:me@example.com", "mailto:me@example.com"), ("HTTPS://EXAMPLE.COM", "https://EXAMPLE.COM"), ("//example.com", "https://example.com")
+            ("javascript:alert(1.5)", ""), ("file:///etc/hosts.txt", ""), ("data:text/html,<b>1.5</b>", ""), ("https://", "")
+        ] {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            s.d.pick(["a"])
+            assert !s.key("k", CMD) && s.type(q.0) && s.button("New canvas “${q.0}”") is .None
+            if q.1.is_empty() {
+                let .Refused { why } = desk.read_link(q.0) else { fail board.Bad { why: "${q.0} is read as a link" } }
+                assert s.button(why) is .Some(x) && x.off && s.key("Enter", NONE) && s.undos() == 0 && s.front() is .Some(.Link)
+            } else { assert s.button(q.1) is .Some(_) && s.key("Enter", NONE) && s.item("a").link == q.1 && s.front() is .None }
+        }
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        s.d.set_link("canvas:week", "")
+        assert !s.key("k", CMD) && s.type("javascript:x") && s.key("Enter", NONE) && s.item("a").link == "canvas:week"
+        assert s.type("notes about v1.2") && s.key("Enter", NONE) && s.wishes.contains(.Make { title: "notes about v1.2", link: true })
+    }
+}
+
+test "the link sheet is left without linking by its Close, and leaves a link alone that nobody touched" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(r#"{"id":"a","kind":"rect","x":400,"y":300,"link":"https://example.com/a b"}"#, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        assert !s.key("k", CMD) && s.b.field() is .Some(f) && f.text == "https://example.com/a b"
+        s.click(pixel.pt(900.0, 700.0), 0)
+        assert s.front() is .None && s.undos() == 0
+        s.d.pick(["a"])
+        assert !s.key("k", CMD) && s.type("example.com") && s.press("Close") && s.front() is .None && s.undos() == 0
+    }
+}
+
+test "a link for something locked isn't offered, and is refused aloud if it was locked meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        assert !s.key("k", CMD) && s.type("example.com")
+        s.d.act(.Lock)
+        assert s.key("Enter", NONE) && s.item("a").link.is_empty()
+        let _ = s.frame(16)
+        assert s.button("Close the message") is .Some(_) && !s.key("k", CMD) && s.front() is .None
+    }
+}
+
+test "what a message lies over stays within reach of the keys" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 320.0, 320.0)?
+        s.d.pick(["a"])
+        assert !s.key("k", CMD)
+        let labels = [x.label.clone() for x in s.b.buttons() if x.depth is .Front]
+        s.b.ask(.Refused { why: "the canvas is full" }, mut s.d)
+        let _ = s.frame(16)
+        assert labels.len() > 3 && [x.label.clone() for x in s.b.buttons() if x.depth is .Front] == labels
+    }
+}
+
+const SHELF: str = r#"{"id":"n","kind":"note","x":0,"y":0,"w":100,"h":100,"text":"To do"},{"id":"g1","kind":"card","x":300,"y":0,"w":120,"text":"One","group":"g"},{"id":"g2","kind":"card","x":500,"y":0,"w":120,"text":"Two","group":"g"},{"id":"gw","kind":"arrow","from":"g1","to":"g2","group":"g"},{"id":"f","kind":"frame","x":0,"y":300,"w":300,"h":200,"text":"Week"},{"id":"in","kind":"rect","x":50,"y":350,"w":50,"h":50}"#
+
+test "things from the shelf, by pressing and by dragging" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.press("Shelf") && s.wishes.contains(.Shelf) && s.button("Put “To do” on the canvas") is .None
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
+        let _ = s.frame(16)
+        assert s.b.things.all.len() == 3 && s.press("Put “One” on the canvas") && s.d.shown.len() == 6 && s.d.picked.len() == 3 && s.undos() == 1
+        let new = [s.item(id) for id in s.d.picked.items_view()]
+        assert !new[0].group.is_empty() && new[0].group == new[1].group && new[2].line.from.id == new[0].id && new[0].id != "g1"
+        let (from, to) = (s.at("Put “Week” on the canvas"), pixel.pt(400.0, 600.0))
+        assert s.down(from, 0) && s.drag(from, to) && s.b.panes.any({ p => p.name is .Ghost }) && s.up(to) && s.d.shown.len() == 8
+        let mid = board.center(s.d.shown.bounds_of(s.d.picked.items()) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+        let want = s.d.plane(to)
+        assert (mid.x - want.x).abs() < 1.0 && (mid.y - want.y).abs() < 1.0 && !s.b.panes.any({ p => p.name is .Ghost })
+        assert s.down(from, 0) && s.drag(from, pixel.pt(from.x, from.y + 40.0)) && s.up(pixel.pt(from.x, from.y + 40.0)) && s.d.shown.len() == 8
+    }
+}
+
+test "a selection is kept on the shelf from the menu and from the shelf itself" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
+        s.click(s.over("a"), 2)
+        assert s.press("Keep on the shelf") && s.b.shelf && s.press("Keep the selection here") && s.wishes.filter({ w => w is .Stow }).len() == 2
+    }
+}
+
+fn Seat.shelve(mut s: Seat) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    for w in std.mem.take(mut s.wishes) {
+        if w is .Shelve { ops } && s.b.facts.shelf is .Some(b) {
+            let now = b.clone()
+            let _ = now.apply(ops)
+            s.b.facts.shelf = .Some(move now)
+        }
+    }
+    let _ = s.frame(16)
+}
+
+fn Seat.shelved(s: Seat) -> Vec<str> { if s.b.facts.shelf is .Some(b) { ["${b.slots[k].item}" for k in b.order] } else { [] } }
+
+test "what is taken off the shelf is put back from the same place, whole and in any order" {
+    provide { std.sys.Clock.Test } {
+        let names = ["“To do”", "“One”", "“Week”"]
+        let ways: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+        for touch in [false, true] {
+            for off in ways {
+                for on in ways {
+                    let s = sit(PAIR, 1280.0, 800.0)?
+                    s.b.facts.touch = touch
+                    s.b.facts.shelf = .Some(board_with(SHELF)?)
+                    assert s.press("Shelf")
+                    let (was, at) = (s.shelved(), [s.at("Put $n on the canvas") for n in names])
+                    for k in off {
+                        if !touch { let _ = s.point(at[k]) }
+                        assert s.press("Take ${names[k]} off the shelf")
+                        s.shelve()
+                        assert s.at("Put ${names[k]} back on the shelf") == at[k] && s.button("Put ${names[k]} on the canvas") is .None
+                    }
+                    assert s.shelved().len() == 0
+                    s.b.facts.dark = true
+                    for k in on {
+                        assert s.press("Put ${names[k]} back on the shelf")
+                        s.shelve()
+                        assert s.at("Put ${names[k]} on the canvas") == at[k]
+                    }
+                    assert s.shelved() == was && s.undos() == 0
+                }
+            }
+        }
+    }
+}
+
+test "the keys stay where a thing is taken off the shelf, and Enter puts it back" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
+        s.push("Shelf")
+        let was = s.shelved()
+        s.push("Take “One” off the shelf")
+        s.shelve()
+        assert s.shelved().len() == 3 && s.lit_name() == "Put “One” back on the shelf" && s.key("Enter", NONE)
+        s.shelve()
+        assert s.shelved() == was && s.lit_name() == "Take “One” off the shelf"
+    }
+}
+
+test "putting a thing back on the shelf leaves what others did there meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        let on = board_with("{\"id\":\"a\",\"kind\":\"note\",\"text\":\"A\"},{\"id\":\"b\",\"kind\":\"note\",\"x\":400,\"text\":\"B\"},{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}")?
+        s.b.facts.shelf = .Some(on.clone())
+        s.push("Shelf")
+        s.push("Take “A” off the shelf")
+        s.shelve()
+        let .Some(now) = s.b.facts.shelf else { return }
+        let theirs = now.clone()
+        let _ = theirs.apply([.Put { item: board.Item { text: "New", ..board.Item.new("c", .Note) }, top: true }])
+        let _ = theirs.apply(now.drop(["b"]))
+        s.b.facts.shelf = .Some(move theirs)
+        let _ = s.frame(16)
+        s.push("Put “A” back on the shelf")
+        s.shelve()
+        assert s.button("Take “A” off the shelf") is .Some(_) && s.button("Take “New” off the shelf") is .Some(_) && s.button("Take “B” off the shelf") is .None
+        assert s.b.facts.shelf is .Some(b) && b.copy_of("w") is .Some(w) && w.line.from.id == "a" && w.line.to.id == ""
+    }
+}
+
+test "a shelf that is opened again shows only what is on it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
+        s.push("Shelf")
+        s.push("Take “One” off the shelf")
+        s.shelve()
+        assert s.press("Close the shelf") && s.press("Shelf") && s.button("Put “One” back on the shelf") is .None && s.button("Put “Week” on the canvas") is .Some(_)
+    }
+}
+
+test "a finger scrolls the shelf, or takes a thing out of it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 390.0, 640.0)?
+        s.b.facts.touch = true
+        s.b.facts.shelf = .Some(board_with(std.text.join([r#"{"id":"n@","kind":"note","x":@00,"y":0,"text":"Note @"}"#.replace("@", "${k + 2}") for k in 0..15u64], ","))?)
+        let _ = s.frame(16)
+        assert s.press("Shelf") && s.b.things.all.len() == 15
+        let from = s.at("Put “Note 2” on the canvas")
+        let up = pixel.pt(from.x, from.y - 40.0)
+        assert s.down(from, 0) && s.drag(from, up) && s.b.rolls[1] > 30.0 && s.up(up) && s.d.shown.len() == 3
+        let _ = s.tell(.Wheel { at: from, dx: 0.0, dy: -500.0, mods: NONE })
+        let to = pixel.pt(200.0, 150.0)
+        assert s.down(from, 0) && s.drag(from, to) && s.up(to) && s.d.shown.len() > 3
+    }
+}
+
+test "saving a file and copying a picture" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.press("Export") && s.button("Selection") is .Some(x) && x.off && s.press("SVG") && s.press("Night colours") && s.press("Save SVG")
+        assert s.wishes.contains(.Save { as: .Svg, picked: false, dark: true }) && s.front() is .None
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Export") && s.is_on("Selection") && s.is_on("Day colours") && s.press("Copy as a picture") && s.wishes.contains(.CopyPicture { picked: true, dark: false })
+        assert s.press("Export")
+        s.d.pick([])
+        let _ = s.frame(16)
+        assert s.is_on("Everything") && !s.is_on("Selection") && s.press("Save SVG") && s.wishes[s.wishes.len() - 1] == Wish.Save { as: .Svg, picked: false, dark: false }
+        s.d.pick(["a"])
+        s.click(s.over("a"), 2)
+        let line = [x.clone() for x in s.b.buttons() if x.label == "Export"]
+        s.click(board.center(line[line.len() - 1].box), 0)
+        assert s.press("Save as PDF") && s.wishes.contains(.Save { as: .Pdf, picked: true, dark: false })
+    }
+}
+
+test "the keys are found by name and by key, and do what they say" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert !s.key("?", desk.Mods { shift: true, alt: false, cmd: false }) && s.front() is .Some(.Keys) && s.field() == "keys" && s.button("Nudge left") is .Some(_)
+        assert s.type("high") && s.button("Nudge left") is .None && s.key("Enter", NONE) && s.d.tool is .Highlighter && s.front() is .None
+        assert s.press("Keys") && s.type("⌘a") && s.press("Select all") && s.d.picked.len() == 3
+        assert s.press("Keys") && s.press("Close") && s.front() is .None
+    }
+}
+
+test "Tab goes around in a sheet, and Enter presses" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.press("Export")
+        let n = s.b.panes[s.b.panes.len() - 1].taps.len()
+        for _ in 0..n - 1 { assert s.key("Tab", NONE) && s.b.lit() is .Some(_) }
+        assert s.b.lit() is .Some(f) && f.does is .Save
+        assert s.key("Tab", desk.Mods { shift: true, alt: false, cmd: false }) && s.key("Enter", NONE) && s.wishes[s.wishes.len() - 1] is .CopyPicture { .. }
+        assert s.press("Canvases") && s.field() == "canvas" && s.key("Tab", NONE) && s.field().is_empty() && s.key("Tab", desk.Mods { shift: true, alt: false, cmd: false }) && s.field() == "canvas"
+    }
+}

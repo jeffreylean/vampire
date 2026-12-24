@@ -10,6 +10,8 @@ pub struct Desk {
     over_ids: Set<str>
     /// Ids that look different since the page last asked.
     changed: Set<str>
+    /// How often anything has: whoever shows something of it needn't look again until this moves on.
+    edits: u64
     /// The plane point at the page's top left, and pixels to the unit.
     view: pixel.View
     /// The page's size, and the part of it that is clear of the bars.
@@ -101,7 +103,7 @@ pub fn Desk.new(move on: board.Board, n: u64, by: str) -> Desk
     mark.hue = .Yellow
     mark.width = 18.0
     Desk {
-        shown: on.clone(), over: [], over_ids: Set.new(), changed: Set.new(), sync: Sync.new(move on, n, by)?
+        shown: on.clone(), over: [], over_ids: Set.new(), changed: Set.new(), edits: 0, sync: Sync.new(move on, n, by)?
         view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, page: pixel.pt(1280.0, 800.0), clear: pixel.Box { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 }, glide: .None, now: 0.0, ticked: 0.0
         tool: .Select, keep: false, grid: false, grid_snap: false, snap: true
         picked: Set.new(), inside: "", doing: .Nothing, was_picked: [], was_inside: "", pan: .Still, fingers: [], stylus: false, space: false
@@ -142,8 +144,7 @@ pub fn Desk.feed(mut d: Desk, e: Event) -> bool needs { std.sys.Clock } {
             if d.doing is .Nudge { .. } { d.finish() }
         }
         .Size { w, h, top, right, bottom, left } => {
-            d.page = pixel.pt(w.max(1.0), h.max(1.0))
-            d.clear = pixel.Box { x: left, y: top, w: (w - left - right).max(1.0), h: (h - top - bottom).max(1.0) }
+            d.size(pixel.pt(w.max(1.0), h.max(1.0)), pixel.Box { x: left, y: top, w: (w - left - right).max(1.0), h: (h - top - bottom).max(1.0) })
         }
         .Tick => d.tick()
     }
@@ -204,7 +205,10 @@ priv fn Desk.forget_gone(mut d: Desk) {
     if !d.inside.is_empty() && !d.shown.slots.any({ s => within_group(s.item.group, d.inside) }) { d.inside = "" }
 }
 
-fn Desk.saw(mut d: Desk, move ids: Vec<str>) { for id in move ids { d.changed.insert(move id) } }
+fn Desk.saw(mut d: Desk, move ids: Vec<str>) {
+    if ids.len() > 0 { d.edits += 1 }
+    for id in move ids { d.changed.insert(move id) }
+}
 
 /// Show ops on top of `base` in place of those shown so far.
 fn Desk.show(mut d: Desk, move raw: Vec<board.Op>) {

@@ -1,0 +1,87 @@
+namespace bars
+
+fn separate(places: Vec<pixel.Box>, page: pixel.Pt) -> bool {
+    for i in 0..places.len() {
+        let a = places[i]
+        if a.x < 0.0 || a.y < 0.0 || a.x + a.w > page.x || a.y + a.h > page.y || a.w < TAP || a.h < TAP { return false }
+        for j in 0..i {
+            let k = shared(a, places[j])
+            if k.w > 0.0 && k.h > 0.0 { return false }
+        }
+    }
+    true
+}
+
+test "the arc fits from the smallest phone through a wide desk" {
+    let b = Bars.new()
+    for w in 320..=2560u64 {
+        b.page = pixel.pt(w.to_f32(), 320.0)
+        let a = b.arc()
+        let taps = a.places(b.page)
+        assert separate(taps, b.page)
+        assert taps.len() == a.slots + (if b.narrow() { 0 } else { 1 })
+    }
+}
+
+test "the engraving, type and icons stand out in both lights" {
+    let b = Bars.new()
+    for dark in [true, false] {
+        b.facts.dark = dark
+        let c = look.Palette.of(dark)
+        b.palette = c.clone()
+        for paper in [b.selected_paper(), b.tone(0.16), b.tone(0.07)] {
+            for ink in [b.letter(), b.ruby(), c.text] { assert look.contrast(ink, paper) >= 4.5 }
+        }
+        for i in board.HUES {
+            let line = c.dye(i.1).line
+            assert look.contrast(line, INK).max(look.contrast(line, CREAM)) >= 3.0
+        }
+        for paper in [c.ground, c.card] {
+            for ink in [b.letter(), b.ruby(), c.muted, c.text] { assert look.contrast(ink, paper) >= 4.5 }
+            assert look.contrast(b.engraving(), paper) >= 3.0
+        }
+    }
+    assert look.contrast(CREAM, INK) >= 4.5 && look.contrast(CREAM, BLOOD) >= 4.5 && look.contrast(RIM, INK) >= 3.0
+}
+
+test "only the shadow moves, stops, and stays still with reduced motion" {
+    provide { std.sys.Clock.Test } {
+        for w in [390.0f32, 1360.0] {
+            let s = sit(PAIR, w, 820.0)?
+            let moon = s.at("Switch to night colours")
+            s.b.facts.dark = true
+            let _ = s.frame(16)
+            assert s.b.is_busy() && s.at("Switch to day colours") == moon
+            assert s.frame(70) is .Some(q) && q.w < 60.0 && q.h < 60.0 && board.holds(q, moon)
+            let _ = s.frame(130)
+            assert !s.b.is_busy() && s.frame(20) is .None
+            s.b.facts.reduced_motion = true
+            s.b.facts.dark = false
+            let _ = s.frame(16)
+            assert !s.b.is_busy() && s.frame(20) is .None
+        }
+    }
+}
+
+test "opening Style makes room for a selected card without changing the scale" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 390.0, 844.0)?
+        s.d.view.cam = pixel.pt(585.0, -130.0)
+        s.d.pick(["b"])
+        let _ = s.frame(16)
+        assert s.press("Style")
+        let panel = s.b.panes[s.b.panes.find_index({ p => p.name is .Panel }) ?? 0]
+        assert s.over("b").y + 40.0 < panel.box.y && s.over("b").y > 94.0
+        assert s.d.view.k == 1.0 && s.d.view.cam.x == 585.0
+        let view = s.d.view
+        assert s.press("Close the style") && s.press("Style") && s.d.view.cam == view.cam
+    }
+}
+
+test "a pen stroke beside the panel starts on the paper" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1360.0, 820.0)?
+        assert s.press("Pen")
+        assert !s.down(pixel.pt(300.0, 400.0), 0)
+    }
+}

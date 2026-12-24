@@ -1,0 +1,425 @@
+/// The bars, panels, menus and sheets around the canvas. The page hands events here before the desk,
+/// draws this above the canvas, and does what `take_wishes` answers. All measures are CSS pixels from
+/// the page's top left.
+namespace bars
+
+/// What there is to know besides the desk. The page keeps it up to date and calls `Bars.tick`.
+pub struct Facts {
+    /// The canvas that is open.
+    name: str = ""
+    /// Every canvas, the one changed last first.
+    canvases: Vec<Canvas> = []
+    /// The things that can be put on a canvas ready made: see `Wish.Shelf`. None until it is read.
+    shelf: Option<board.Board> = .None
+    link: Link = .Live
+    dark: bool = false
+    reduced_motion: bool = false
+    /// The last press was a finger’s. The bars set this after all pointers are up.
+    touch: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Canvas { name: str, title: str, changed: u64, items: u64 }
+
+/// How it stands with the server: all is there, some is on its way, or it can't be reached.
+@derive(Copy, Eq, Show)
+pub enum Link { Live, Sending, Away }
+
+@derive(Copy, Eq, Show)
+pub enum File { Png, Svg, Pdf }
+
+/// What only the page can do.
+@derive(Eq, Show)
+pub enum Wish {
+    /// Open a canvas, or make one and open it. With `link` on, make one and link the selection to it.
+    Open { name: str }
+    Make { title: str, link: bool }
+    /// Copy a canvas and open the copy.
+    Double { name: str }
+    Trash { name: str }
+    /// Read the list of canvases, and the shelf, again: they are about to be shown.
+    List
+    Shelf
+    /// Keep the selection on the shelf as one thing, or do some ops there: they take a thing off, or put it back.
+    Stow
+    Shelve { ops: Vec<board.Op> }
+    /// A web address in a tab of its own, or `canvas:<name>`.
+    Follow { link: str }
+    /// Choose pictures on this computer, or take one with the camera.
+    Upload
+    Snapshot
+    Cut
+    Copy
+    /// Paste at a place on the page: hand it to `Bars.landing` once the clipboard is read.
+    Paste { at: pixel.Pt }
+    /// Save a file of everything or of the selection, or put a picture of it on the clipboard.
+    Save { as: File, picked: bool, dark: bool }
+    CopyPicture { picked: bool, dark: bool }
+    Light { dark: bool }
+}
+
+/// A text field for the page to lay a real one over: what is typed there comes back as
+/// `desk.Event.Words`. Keys come here first all the same: see `Bars.feed`.
+pub struct Field {
+    /// Which field. When it changes, the page fills the real one with `text` and moves the caret there.
+    key: str
+    label: str
+    text: str
+    hint: str
+    box: pixel.Box
+    size: f32
+    bold: bool
+    color: u32
+    /// The colour of `hint`.
+    quiet: u32
+}
+
+/// A button for those who can't see it or have no pointer: the page keeps a hidden one of its own for
+/// each, in this order, and gives the browser's focus to the one that is `lit`. Hand it to `Bars.push`
+/// when it is pressed, and to `Bars.reach` when the browser moves the focus to it.
+@derive(Eq, Show)
+pub struct Button {
+    spot: Spot
+    label: str
+    /// What there is to see of it. A list may have scrolled it away.
+    box: pixel.Box
+    on: bool
+    off: bool
+    /// It has the keys.
+    lit: bool
+    depth: Depth
+    level: Option<Level>
+}
+
+/// What is `Behind` a sheet or a menu isn't to be reached by Tab. What is in `Front` shows itself that it is lit.
+@derive(Copy, Eq, Show)
+pub enum Depth { Bar, Behind, Front }
+
+/// Where a slider stands, in steps from 0 to `most`: see `Bars.slide_to`.
+@derive(Eq, Show)
+pub struct Level { at: u64, most: u64, says: str }
+
+pub struct Bars {
+    facts: Facts
+    wishes: Vec<Wish>
+    page: pixel.Pt
+    now: f64
+    /// Where the pointer came to rest, and when. A hand that trembles is at rest.
+    rests: (pixel.Pt, f64)
+    eclipse: Option<f64> = .None
+    minute: u64
+    palette: look.Palette
+    measure: pixel.Measure
+    panes: Vec<Pane>
+    /// Grows whenever `buttons` may answer something else.
+    laid: u64
+    seen: Seen
+    stale: bool
+    here: Here
+    shelf: bool
+    low: bool
+    file: File
+    some: bool
+    night: bool
+    note: Option<Note>
+    late: Option<f64>
+    ours: Vec<u32>
+    outside: Vec<u32>
+    finger: bool
+    over: Option<Name>
+    hover: Option<Do>
+    tip: Option<Hint>
+    rolls: [f32; 4]
+    panel_high: f32
+    other_samples: Samples
+    samples: Samples
+    things: Things
+    listed: Vec<Canvas>
+}
+
+@derive(Eq)
+struct Seen {
+    edits: u64, picked: Vec<str>, tool: desk.Tool, keep: bool, percent: u32, undo: bool, redo: bool
+    offer: Option<pixel.Pt>, typing: bool, grid: bool, snap: bool, grid_snap: bool
+    link: Link, dark: bool, touch: bool, name: str, title: str, minute: u64
+}
+
+struct Note { text: str, until: f64 }
+
+struct Hint { does: Do, since: f64, up: bool }
+
+struct Held { id: u32, from: pixel.Pt, at: pixel.Pt, moved: bool, touch: bool, grab: Grab }
+
+@derive(Eq)
+enum Grab { Nothing, Tap { does: Do, box: pixel.Box }, Slide { field: board.Field, box: pixel.Box }, Roll { pane: Name }, Thing { id: str } }
+
+pub fn Bars.new() -> Bars {
+    Bars {
+        facts: Facts {}, wishes: [], page: pixel.pt(1280.0, 800.0), now: 0.0, rests: (pixel.pt(0.0, 0.0), 0.0), minute: 0, palette: look.Palette.of(false), measure: pixel.Measure.even()
+        panes: [], laid: 0, stale: true
+        seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", title: "", minute: 0 }
+        here: Here.new(""), shelf: false, low: false
+        file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], finger: false, over: .None, hover: .None, tip: .None
+        rolls: [0.0; 4], panel_high: 0.0, other_samples: Samples.none(), samples: Samples.none(), things: Things.none(), listed: []
+    }
+}
+
+/// Answers whether the event was for the bars: the desk isn't to have it then. `Size` and `Tick` are
+/// for both. While there is a `Bars.field`, keys not taken here are the browser's, not the desk's.
+/// An event goes by what the last `tick` laid out, so there is to be one after each.
+pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { std.sys.Clock } {
+    b.now = desk.now_ms()
+    b.arrive()
+    match e {
+        .Down { id, by, button, at, .. } => {
+            let mine = b.down(id, by is .Touch, button, at, mut d)
+            if !mine { b.here.pointer = .Some(at) }
+            mine
+        }
+        .Move { id, at, .. } => {
+            // A finger that is lifted from a button points at nothing: what it touched last on the canvas still counts.
+            if !(b.finger && b.ours.contains(id)) { b.here.pointer = .Some(at) }
+            if b.here.front is .Some(f) && f.wheel_key && f.at is .Some(from) {
+                b.flick(from, at)
+                return true
+            }
+            b.motion(id, at, mut d)
+        }
+        .Up { id, at, .. } => b.up(id, at, mut d)
+        .Cancel { id } => {
+            if !b.lift(id) { return false }
+            if b.here.held is .Some(h) && h.id == id { b.let_go(mut d) }
+            true
+        }
+        .Leave => {
+            b.here.pointer = .None
+            b.leave()
+            false
+        }
+        .Wheel { at, dy, mods, .. } => b.wheel(at, dy, mods)
+        .Key { key, code, mods } => b.key(key, code, mods, mut d)
+        .Words { text } => b.typed(text, mut d)
+        .Blur => {
+            if b.here.front is .Some(f) && f.wheel_key { b.drop_front() }
+            b.hush()
+            b.end_turn(true, mut d)
+            false
+        }
+        .Size { w, h, .. } => {
+            b.page = pixel.pt(w.max(1.0), h.max(1.0))
+            b.stale = true
+            false
+        }
+        .KeyUp { key, .. } => {
+            b.end_turn(true, mut d)
+            if key == "`" && b.here.front is .Some(f) && f.wheel_key {
+                b.in_front() { mut f => f.wheel_key = false }
+                if b.lit() is .Some(s) { b.push(s, mut d) } else { b.light_first(mut d) }
+                return true
+            }
+            key == " " && !d.space && b.lit() is .Some(_)
+        }
+        .Tick => false
+    }
+}
+
+/// Take up something the desk asked: a menu, a link, a search, the keys, bad news. What only the page
+/// can do comes out as a wish.
+pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Clock } {
+    b.now = desk.now_ms()
+    b.arrive()
+    b.stale = true
+    match a {
+        .Do { act } => match act {
+            .Cut => b.wishes.push(.Cut)
+            .Copy => b.wishes.push(.Copy)
+            .Paste => b.wishes.push(.Paste { at: b.landing(d, .None) })
+            .Link => b.show(.Link, mut d)
+            .Help => b.show(.Keys, mut d)
+            .Search => b.search(mut d)
+            .Shelf => b.show_shelf(!b.shelf)
+            _ => {}
+        }
+        .Open { link } => b.wishes.push(.Follow { link: link.clone() })
+        .Menu { at } => {
+            b.show(.List(.Thing), mut d)
+            b.in_front() { mut f => f.at = .Some(at) }
+        }
+        .Refused { why } => b.note = .Some(Note { text: "That change couldn’t be kept, and was undone: $why", until: b.now + 9000.0 })
+    }
+}
+
+/// Lay out again if anything shown here has changed, and tell the desk how much of each side the bars cover, so
+/// that what is found or zoomed to can be seen. Answers the part of the page to draw again.
+pub fn Bars.tick(mut b: Bars, mut d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
+    let out = b.refresh(d)
+    let (top, right, bottom, left) = b.sides()
+    let _ = d.feed(.Size { w: b.page.x, h: b.page.y, top, right, bottom, left })
+    out
+}
+
+/// Where on the page to put something down: `at` a place that was pointed out, or where the pointer is now.
+/// When it is off the page, or a bar lies there, that is the middle.
+pub fn Bars.landing(b: Bars, d: desk.Desk, at: Option<pixel.Pt>) -> pixel.Pt {
+    let on = (if at is .Some(_) { at } else { b.here.pointer }) ?? return d.free_spot()
+    if !board.holds(box(0.0, 0.0, b.page.x, b.page.y), on) || b.covers(on) { d.free_spot() } else { on }
+}
+
+/// Whether one of the bars lies at a place on the page. What goes away by itself, or with the next press, doesn't count.
+priv fn Bars.covers(b: Bars, at: pixel.Pt) -> bool { b.panes.any({ p => !(p.name is .Pop | .Sub | .Offer | .Note | .Ghost | .Tip) && board.holds(p.box, at) }) }
+
+priv fn Bars.refresh(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
+    b.now = desk.now_ms()
+    b.arrive()
+    b.wait()
+    if b.facts.dark != b.seen.dark && b.panes.len() > 0 { b.eclipse = .Some(b.now) }
+    if b.eclipse is .Some(start) {
+        if b.facts.reduced_motion || b.now - start >= CROSSING { b.eclipse = .None }
+        b.stale = true
+    }
+    if b.lists() { b.minute = (std.sys.Clock.wall().ns / MINUTE).to_u64() }
+    if !b.stale && b.is_same(d) { return .None }
+    b.stale = false
+    if b.palette.dark != b.facts.dark { b.palette = look.Palette.of(b.facts.dark) }
+    b.measure = d.shown.measure.clone()
+    b.note_seen(d)
+    let was = std.mem.take(mut b.panes)
+    b.lay_out(d)
+    b.laid += 1
+    b.put_out()
+    let page = box(0.0, 0.0, b.page.x, b.page.y)
+    let out = shared(apart(was, b.panes, b.measure)?, page)
+    if out.w > 0.0 && out.h > 0.0 { .Some(out) } else { .None }
+}
+
+/// Whether anything here moves by itself, so that `tick` is needed at the next frame too.
+pub fn Bars.is_busy(b: Bars) -> bool {
+    b.stale || b.eclipse is .Some(_) || b.here.front is .Some(f) && f.soon is .Some(_) || b.note is .Some(_) || b.tip is .Some(h) && !h.up || b.late is .Some(since) && b.now - since < LATE + 50.0
+}
+
+/// Draw everything, inside the surface's clip, at `dpr` pixels to a CSS pixel. `tick` doesn't know when a picture arrives:
+/// have the bars drawn again then.
+pub fn Bars.draw(mut b: Bars, mut s: pixel.Surface, dpr: f32, mut t: pixel.Type, pics: pixel.Pictures) {
+    let c = s.clip
+    let part = box(c.x0.to_f32() / dpr, c.y0.to_f32() / dpr, (c.x1 - c.x0).to_f32() / dpr, (c.y1 - c.y0).to_f32() / dpr)
+    for p in b.panes { if p.reach(b.measure) is .Some(r) && board.meets(r, part) { p.draw(mut s, dpr, mut t, pics) } }
+}
+
+/// The least of the page's width that the style and the shelf may leave to show something in.
+priv const ROOM: f32 = 240.0
+
+/// How much of each side of the page the bars cover now: top, right, bottom, left.
+pub fn Bars.sides(b: Bars) -> (f32, f32, f32, f32) {
+    let (top, bottom) = b.frame()
+    let (right, left): (f32, f32) = (0.0, 0.0)
+    for p in b.panes {
+        match p.name {
+            .Find => if b.narrow() { top = top.max(p.box.y + p.box.h) }
+            .Panel | .Shelf => if b.narrow() { bottom = bottom.max(b.page.y - p.box.y) } else if p.name is .Panel { left = p.box.x + p.box.w } else { right = b.page.x - p.box.x }
+            _ => {}
+        }
+    }
+    if b.page.x - right - left < ROOM { (top, 0.0, bottom, 0.0) } else { (top, right, bottom, left) }
+}
+
+/// How much the bars that are always there cover at the top and at the bottom.
+fn Bars.frame(b: Bars) -> (f32, f32) { if b.narrow() { (54.0, 120.0) } else { (62.0, 104.0) } }
+
+/// The pointer to show while it is over the bars; none while it isn't.
+pub fn Bars.cursor(b: Bars) -> Option<desk.Cursor> {
+    if b.here.held is .Some(h) { return .Some(if h.grab is .Thing { .. } && h.moved { .Grabbing } else if h.grab is .Nothing | .Roll { .. } { .Plain } else { .Press }) }
+    if b.over is .None { return .None }
+    .Some(match b.hover {
+        .Some(does) => match does { .Type { .. } => .Text, .Take { .. } => .Grab, _ => .Press }
+        .None => .Plain
+    })
+}
+
+pub fn Bars.field(b: Bars) -> Option<Field> {
+    let on = b.typing()?
+    for p in b.panes {
+        for t in p.taps {
+            if !(t.does is .Type { blank } && blank == on) { continue }
+            let (key, hint) = on.names()
+            return .Some(Field { key: key.clone(), label: t.label.clone(), text: b.typed_so_far(on), hint: hint.clone(), box: field_box(t.box, on), size: if b.facts.touch { 16.0 } else { 14.0 }, bold: false, color: b.palette.text, quiet: b.palette.muted })
+        }
+    }
+    .None
+}
+
+pub fn Bars.buttons(b: Bars) -> Vec<Button> {
+    let front = b.here.front is .Some(_)
+    let lit = b.lit()
+    let out: Vec<Button> = []
+    for i in 0..b.panes.len() {
+        let p = b.panes[i]
+        for t in p.taps {
+            let at = p.seen(t)
+            if t.rolls && p.roll is .Some(r) { at.y = at.y.min(r.box.y + r.box.h) }
+            if at.w > 0.0 && at.h > 0.0 && b.pane_at(board.center(at)) is .Some(k) && k != i && !(b.panes[k].name is .Note) { continue }
+            let spot = Spot { pane: p.name, does: t.does.clone() }
+            out.push(Button { label: t.label.clone(), box: at, on: t.on, off: t.off, lit: lit is .Some(s) && s == spot, depth: if p.name is .Pop | .Sub { .Front } else if front { .Behind } else { .Bar }, level: t.level.clone(), spot: move spot })
+        }
+    }
+    move out
+}
+
+pub fn Bars.take_wishes(mut b: Bars) -> Vec<Wish> { std.mem.take(mut b.wishes) }
+
+const LATE: f64 = 1000.0
+priv const LINGER: f64 = 550.0
+priv const REST: f64 = 140.0
+const TREMBLE: f32 = 3.0
+
+priv fn Bars.wait(mut b: Bars) {
+    if b.facts.link is .Sending {
+        if b.late is .None { b.late = .Some(b.now) }
+    } else { b.late = .None }
+    if b.is_late() != (b.seen.link is .Sending) { b.stale = true }
+    if b.note is .Some(n) && b.now > n.until {
+        b.note = .None
+        b.stale = true
+    }
+    if b.tip is .Some(h) && !h.up && b.now - h.since > LINGER {
+        h.up = true
+        b.tip = .Some(h.clone())
+        b.stale = true
+    }
+    if b.here.front is .Some(f) && f.soon is .Some(sub) && b.now - b.rests.1 > REST { b.open_beside(sub) }
+}
+
+fn Bars.is_late(b: Bars) -> bool { b.late is .Some(since) && b.now - since >= LATE }
+
+fn Bars.standing(b: Bars) -> Link { if b.facts.link is .Away { .Away } else if b.is_late() { .Sending } else { .Live } }
+
+fn percent(d: desk.Desk) -> u32 { (d.view.k * 100.0).round().to_u32() }
+
+priv const MINUTE: i64 = 60_000_000_000
+
+priv fn Bars.lists(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Canvases | .Link }
+
+priv fn Bars.is_same(b: Bars, d: desk.Desk) -> bool {
+    let s = b.seen
+    if s.tool != d.tool || s.keep != d.keep || s.percent != percent(d) || s.link != b.standing() || s.dark != b.facts.dark || s.touch != b.facts.touch || s.name != b.facts.name || s.title != d.shown.title { return false }
+    if s.undo != d.sync.undos.len() > 0 || s.redo != d.sync.redos.len() > 0 || s.grid != d.grid || s.snap != d.snap || s.grid_snap != d.grid_snap || s.minute != b.minute { return false }
+    if s.offer != offered(d) || s.typing != (d.doing is .Type { .. }) { return false }
+    if !d.is_dragging() {
+        if s.edits != d.edits || s.picked.len() != d.picked.len() { return false }
+        let ids = d.picked.items_view()
+        for i in 0..ids.len() { if ids[i] != s.picked[i] { return false } }
+    }
+    if b.lists() && b.facts.canvases != b.listed { return false }
+    !b.shelf || b.things.is_of(b.facts.shelf, b.facts.dark)
+}
+
+priv fn offered(d: desk.Desk) -> Option<pixel.Pt> { if d.offer is .Some(o) { .Some(d.on_page(o.at)) } else { .None } }
+
+priv fn Bars.note_seen(mut b: Bars, d: desk.Desk) {
+    b.seen = Seen {
+        edits: d.edits, picked: d.picked.items(), tool: d.tool, keep: d.keep, percent: percent(d), undo: d.sync.undos.len() > 0, redo: d.sync.redos.len() > 0
+        offer: offered(d), typing: d.doing is .Type { .. }, grid: d.grid, snap: d.snap, grid_snap: d.grid_snap
+        link: b.standing(), dark: b.facts.dark, touch: b.facts.touch, name: b.facts.name.clone(), title: d.shown.title.clone(), minute: b.minute
+    }
+    if b.lists() { b.listed = b.facts.canvases.clone() }
+    if b.shelf && !b.things.is_of(b.facts.shelf, b.facts.dark) { b.things.show(b.facts.shelf, b.facts.dark) }
+}

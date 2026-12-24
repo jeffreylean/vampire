@@ -1,0 +1,8 @@
+/// Draws the bars over a board as a picture, to look at. `run.sh` builds it.
+Package {
+    name: "draw"
+    version: "0.1.0"
+    src: "src"
+    entry: "draw.main"
+    deps: [Dep { name: "pixel" }, Dep { name: "board" }, Dep { name: "look" }, Dep { name: "desk" }, Dep { name: "bars" }]
+}
