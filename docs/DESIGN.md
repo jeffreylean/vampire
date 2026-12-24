@@ -354,6 +354,11 @@ editable element with a line in each `div`.
 for letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks, and one large one
 of each goes to the server for its own pictures.
 
+**Files and pictures** are made of the board as it was when they were asked for, once its pictures and
+letters are in. A picture has two pixels to a unit, or fewer if a side would be over 32,767 or the whole over
+64 million, and then the person is told; under a quarter of a pixel nobody could read it, so none is made.
+Copied items go on the clipboard at once. A picture of them follows if four million pixels are enough for it.
+
 **The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens
 the canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first,
 as the server's names are: a text that can't be one goes into no request and isn't kept.

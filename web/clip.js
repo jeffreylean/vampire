@@ -23,23 +23,29 @@ for (const name of ['copy', 'cut']) {
 const safe = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt()};`)
 const html_of = (text, page) => `<div data-vampire="${safe(page)}">${safe(text).replaceAll('\n', '<br>')}</div>`
 
-export function copy(text, page) {
+const put = async kinds => navigator.clipboard.write([new ClipboardItem(kinds)])
+
+export function copy(text, page, pictured) {
   const kinds = page ? { 'text/plain': text, 'text/html': html_of(text, page) } : {}
-  if (now) for (const k in kinds) if (kinds[k]) now.setData(k, kinds[k])
+  for (const k in kinds) if (!kinds[k]) delete kinds[k]
+  const event = !!now
+  if (event) for (const k in kinds) now.setData(k, kinds[k])
+  const all = Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, new Blob([v], { type: k })]))
+  // The words and items go first by themselves, so that they don't wait for the picture.
+  if (page && !event) {
+    const done = writing = put(all)
+      .catch(() => navigator.clipboard.writeText(text))
+      .catch(() => trouble('This browser didn’t let the page use the clipboard. Press ⌘C instead.'))
+      .finally(() => { if (writing === done) writing = null })
+  }
   picture_due?.()
+  if (!pictured) return
   const png = new Promise((yes, no) => {
     picture_due = yes
     setTimeout(no, 8000)
   })
   png.catch(() => {})
-  const event = !!now
-  try {
-    const all = Object.entries(kinds).filter(([, v]) => v).map(([k, v]) => [k, new Blob([v], { type: k })])
-    const done = writing = navigator.clipboard.write([new ClipboardItem({ ...Object.fromEntries(all), 'image/png': png })]).catch(() => {
-      if (!event && !page) trouble('This browser didn’t let the page put a picture on the clipboard.')
-      else if (!event) navigator.clipboard.writeText(text).catch(() => trouble('This browser didn’t let the page use the clipboard. Press ⌘C instead.'))
-    }).finally(() => { if (writing === done) writing = null })
-  } catch {}
+  put({ ...all, 'image/png': png }).catch(() => { if (!page) trouble('This browser didn’t let the page put a picture on the clipboard.') })
 }
 
 const page_in = html => html.includes('data-vampire') ? new DOMParser().parseFromString(html, 'text/html').querySelector('[data-vampire]')?.dataset.vampire ?? '' : ''
@@ -225,6 +231,7 @@ export function file(name, kind, data) {
 export async function art(name, data, w) {
   const g = draw(w, data.length / 4 / w)
   g.putImageData(new ImageData(data, w), 0, 0)
-  const png = await g.canvas.convertToBlob()
-  if (name) file(name, png.type, png); else picture_due?.(png)
+  const png = g.canvas.convertToBlob()
+  if (!name) return picture_due?.(png)
+  try { file(name, 'image/png', await png) } catch { trouble('This browser couldn’t make a picture that large. Save it as SVG or PDF instead.') }
 }

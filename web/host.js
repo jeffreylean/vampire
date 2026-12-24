@@ -169,7 +169,7 @@ const host = {
   host_light: dark => { root.dataset.light = dark ? 'dark' : 'day' },
   host_field: (a, n) => field(JSON.parse(words(a, n))),
   host_buttons: (a, n) => buttons(JSON.parse(words(a, n))),
-  host_copy: (w, wn, p, pn) => copy(words(w, wn), words(p, pn)),
+  host_copy: (w, wn, p, pn, pictured) => copy(words(w, wn), words(p, pn), pictured),
   host_paste: paste,
   host_visit: (a, n) => { const to = words(a, n); if (/^(https?|mailto):/.test(to)) window.open(to, to.startsWith('mailto:') ? '_self' : '_blank', 'noopener') },
   host_choose: choose,

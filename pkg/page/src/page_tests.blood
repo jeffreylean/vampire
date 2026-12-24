@@ -13,14 +13,14 @@ layer Draws: std.sys.Random {
     }
 }
 
-struct World { p: Page, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str }
+struct World { p: Page, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32> }
 
 fn put(id: str, more: str) -> board.Op fails { board.Bad } { board.Canvas.read("{\"items\":[{\"id\":\"$id\"$more}]}")?.items.map({ i => board.Op.Put { item: i.clone(), top: false } })[0].clone() }
 
 fn World.new(names: Vec<str>) -> World needs { std.sys.Random } {
     let logs: Map<str, Vec<board.Entry>> = Map.new()
     for n in names { logs.insert(n.clone(), []) }
-    World { p: Page.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "" }
+    World { p: Page.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "", drawn_at: [] }
 }
 
 /// Write to a canvas's log, once for each key, and tell the page if it follows that canvas.
@@ -155,6 +155,12 @@ fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, st
 }
 
 /// Draw something as a person does: a rectangle, or an arrow where one starts.
+fn World.give_glyph(mut w: World, line: str) needs { Browser } {
+    let size = (std.num.parse_u64(line.split(" ")[2]) ?? 0).to_u32()
+    w.drawn_at.push(size)
+    w.p.glyph(pixel.Lack { c: 0x4f1a, face: 0, size }, 1, 1, 0.0, 0.0, [0, 0, 0, 255])
+}
+
 fn World.draw(mut w: World, at: pixel.Pt) needs { Browser, std.sys.Clock, std.sys.Random } {
     let _ = w.p.tell(.Key { down: true, key: "r", code: "KeyR", mods: 0 })
     for (what, by) in [(Phase.Move, 0.0f32), (.Down, 0.0), (.Move, 30.0), (.Move, 60.0), (.Up, 60.0)] { let _ = w.p.tell(.Point { what, id: 1, by: .Mouse, button: 0, x: at.x + by, y: at.y + by, press: 0.5, mods: 0, trail: [] }) }

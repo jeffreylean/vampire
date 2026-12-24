@@ -28,9 +28,9 @@ pub shareable service Browser {
     fn field(f: Option<Field>);
     /// Buttons and sliders for those who can't see the bars or have no pointer. The one that is lit gets the focus.
     fn buttons(all: Vec<bars.Button>);
-    /// Put words on the clipboard, with the same as the canvas's own items, and a picture that
+    /// Put words on the clipboard, with the same as the canvas's own items. When `pictured`, a picture
     /// follows from `art` with no name.
-    fn copy(words: str, items: str);
+    fn copy(words: str, items: str, pictured: bool);
     fn paste();
     fn visit(link: str);
     /// Choose pictures from files, or take one. Each comes as `News.Image`.
@@ -98,7 +98,7 @@ shareable extern service Js {
     fn light(dark: u32) = "host_light";
     fn field(json: [u8]) = "host_field";
     fn buttons(json: [u8]) = "host_buttons";
-    fn copy(words: [u8], items: [u8]) = "host_copy";
+    fn copy(words: [u8], items: [u8], pictured: u32) = "host_copy";
     fn paste() = "host_paste";
     fn visit(link: [u8]) = "host_visit";
     fn choose() = "host_choose";
@@ -131,7 +131,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn light(dark: bool) { Js.light(bit(dark)) }
     fn field(f: Option<Field>) { Js.field(std.json.encode(f)) }
     fn buttons(all: Vec<bars.Button>) { Js.buttons(std.json.encode([hidden(b) for b in all])) }
-    fn copy(words: str, items: str) { Js.copy(words, items) }
+    fn copy(words: str, items: str, pictured: bool) { Js.copy(words, items, bit(pictured)) }
     fn paste() { Js.paste() }
     fn visit(link: str) { Js.visit(link) }
     fn choose() { Js.choose() }
@@ -190,7 +190,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn light(dark: bool) { note(m, "light $dark") }
     fn field(f: Option<Field>) { note(m, "field ${std.json.encode(f)}") }
     fn buttons(all: Vec<bars.Button>) { note(m, "buttons ${all.len()}") }
-    fn copy(words: str, items: str) { note(m, "copy $words $items") }
+    fn copy(words: str, items: str, _pictured: bool) { note(m, "copy $words $items") }
     fn paste() { note(m, "paste") }
     fn visit(link: str) { note(m, "visit $link") }
     fn choose() { note(m, "choose") }
