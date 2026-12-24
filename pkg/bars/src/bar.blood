@@ -10,6 +10,8 @@ fn Bars.lay_out(mut b: Bars, d: desk.Desk) {
     if !b.has_style(d) { b.here.folded_style = false }
     let foot = tools.box.y - GAP
     let panel: Option<Pane> = if b.narrow() || b.here.folded_style { .None } else { b.panel(d, under, foot) }
+    b.style_at = if panel is .Some(p) { .Some(p.box) } else { .None }
+    if b.is_in_way(d) { panel = .None }
     let aside = if panel is .Some(p) { p.box.x + p.box.w + GAP } else { EDGE }
     let found = b.finder(title.box.x + title.box.w + GAP, views.box.x - GAP, under, aside)
     let below = if found is .Some(p) && p.box.y >= under { p.box.y + p.box.h + GAP } else { under }

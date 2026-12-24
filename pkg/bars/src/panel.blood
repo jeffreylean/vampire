@@ -127,6 +127,9 @@ fn steps(f: board.Field) -> Vec<f32> {
 
 fn Bars.has_style(b: Bars, d: desk.Desk) -> bool { d.picked.len() > 0 || !(d.tool is .Select | .Hand | .Eraser | .Lasso | .Laser) || d.doing is .Type { .. } }
 
+/// Whether the words being typed, which are drawn over everything, lie where the style stands. It makes way then.
+fn Bars.is_in_way(b: Bars, d: desk.Desk) -> bool { b.style_at is .Some(k) && d.types_in(k) }
+
 fn Bars.show_above_style(mut b: Bars, mut d: desk.Desk) {
     let .Some(k) = d.shown.bounds_of(d.picked.items()) else { return }
     d.arrive()

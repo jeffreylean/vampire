@@ -29,22 +29,23 @@ fn Desk.words_at(d: Desk, p: pixel.Pt) -> Option<str> {
 fn Desk.type_into(mut d: Desk, id: str) {
     let .Some(i) = d.shown.copy_of(id) else { return }
     d.pick([id.clone()])
-    d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: false }
+    d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: false, cut: false }
 }
 
 fn Desk.write_at(mut d: Desk, p: pixel.Pt) {
     d.clear_picked()
     let i = d.styled(.Text)
     pin(mut i, 0.0, 0.5, p, d.shown.measure)
-    d.doing = .Type { item: move i, made: true, opened: "", text: "" }
+    d.doing = .Type { item: move i, made: true, opened: "", text: "", cut: false }
     d.step()
 }
 
 fn Desk.words(mut d: Desk, now: str) {
-    if d.doing is .Type { item, made, opened, text: was } {
+    if d.doing is .Type { item, made, opened, cut: told, .. } {
         let text = cut_at(now, board.TEXT_MAX.to_u64())
-        if text.len() < now.len() && text != was { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
-        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text }
+        let cut = text.len() < now.len()
+        if cut && !told { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
+        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text, cut }
     }
     d.step()
 }
@@ -86,4 +87,15 @@ pub fn Desk.editing(d: Desk) -> Option<Editing> {
         words = [i.label(at, m) ?? board.Words { box: pixel.Box { x: at.x - 4.0, y: at.y - i.size * 0.7, w: 8.0, h: i.size * pixel.LEADING }, face: if i.bold { 1 } else { 0 }, size: i.size, align: .Center, from: 0, to: 0 }]
     }
     .Some(Editing { id: item.id.clone(), text: i.text.clone(), words: move words, turn: if i.kind is .Arrow { 0.0 } else { i.turn }, about: board.center(box) })
+}
+
+/// Whether some of the words being typed lie in a box of the page.
+pub fn Desk.types_in(d: Desk, box: pixel.Box) -> bool {
+    let .Some(e) = d.editing() else { return false }
+    let part = board.span([d.plane(pixel.pt(box.x, box.y)), d.plane(pixel.pt(box.x + box.w, box.y + box.h))])
+    for w in e.words {
+        let ends = [board.spin(pixel.pt(w.box.x + w.box.w * x, w.box.y + w.box.h * y), e.about, e.turn) for (x, y) in [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]]
+        if board.meets(board.span(ends), part) { return true }
+    }
+    false
 }
