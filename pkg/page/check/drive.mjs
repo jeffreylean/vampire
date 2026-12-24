@@ -99,7 +99,7 @@ async function copied(s, b, full) {
     await until("the page to say so", () => u.eval(() => /couldn't be kept: it isn't on any canvas any more/.test(document.getElementById("say").textContent)))
     await one(s, third.name, i => i.kind === "image")
   }
-  u.errors = [...without_server(t), ...without_server(u)].filter(e => !/404 .*\/(assets\/|live|log)/.test(e))
+  u.errors = [...without_server(t), ...without_server(u)].filter(e => !/404 .*\/api\/canvases\//.test(e))
   return u
 }
 
@@ -366,11 +366,12 @@ const parts = {
     assert.equal(all[1].kind ?? "rect", "rect")
     await t.key("x", META, ["cut"])
     await has(s, name, all => all.length === 1)
-    // The picture of what was cut may get on the clipboard while it is being read.
+    // The picture of what was cut may get on the clipboard while it is being read, and so may another thing.
     await t.eval(() => {
       const c = navigator.clipboard, read = c.read.bind(c)
+      let times = 0
       c.read = async () => {
-        c.read = read
+        if (++times === 2) c.read = read
         const [old] = await read(), [now] = await read()
         await c.write([new ClipboardItem(Object.fromEntries(await Promise.all(now.types.map(async k => [k, await now.getType(k)]))))])
         return [old]
@@ -495,8 +496,9 @@ const parts = {
       }, foot, paint)
     }
     await press("Shelf")
-    const [x, y] = await t.button("Close the shelf")
+    // The sheet grows once the shelf is there.
     const violet = await until("a tile on the shelf", async () => {
+      const [x, y] = await t.button("Close the shelf")
       const paint = await t.pixel(x - 240, y + 70), [r, g, b] = paint.match(/../g).map(c => parseInt(c, 16))
       return b > g + 40 && r > g && paint
     })
@@ -541,19 +543,22 @@ const parts = {
   async covered(s, b) {
     const { t, name } = await canvas(s, b, [{ id: "a", x: 127, y: 173, w: 120, h: 60, text: "Bat" }], { w: 1280, h: 800, at: [0, 0] })
     await t.eval(() => { window.downs = []; addEventListener("pointerdown", () => downs.push(performance.now()), true) })
+    const opens = () => until("the item to be open", () => t.eval(() => document.activeElement.id === "area"), 1000).catch(() => false)
     for (const [i, gap] of [60, 200].entries()) {
-      await until("two quick clicks", async () => {
+      await until("a double click", async () => {
         await t.click(187, 203)
         await wait(gap)
         await t.down(0, "left", 2)
         await t.up(0, "left", 2)
-        if (await t.eval(() => downs.at(-1) - downs.at(-2) < 380)) return true
+        if (await opens()) return true
+        const took = await t.eval(() => downs.at(-1) - downs.at(-2))
+        assert(took > 380, `a double click of ${took} ms doesn't open the item`)
         // This computer was too busy, so they were two clicks. The second was for the style.
         await t.key("z", META)
         await t.key("Escape")
-        await wait(500)
+        await t.key("Escape")
+        await t.still()
       })
-      await until("the item to be open", () => t.eval(() => document.activeElement.id === "area"))
       await t.type(`${i}`)
       await t.still()
       await shots(t, `covered-${i}`)
