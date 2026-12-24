@@ -112,14 +112,19 @@ pub fn Page.read(mut p: Page, canvas: str, kept: Option<Kept>) needs { Browser, 
     if p.seats.find_index({ s => s.name.text == canvas }) is .Some(i) {
         p.seats[i].reading = false
         if kept is .Some(k) {
+            let waited = p.seats[i].new || p.seats[i].desk.sync.pending.len() > 0
             p.seats[i].new = false
             p.take_in(i, k)
+            if p.full && waited && p.seats.all({ s => s.again is .None && s.desk.sync.pending.len() == 0 }) {
+                p.full = false
+                Browser.say("Everything you did here is kept now.", false)
+            }
         } else if p.seats[i].name.is_shelf() { p.take_in(i, Kept {}) } else if !p.seats[i].new { p.gone(i) }
     }
     p.rouse()
 }
 
-priv fn Page.take_in(mut p: Page, i: u64, k: Kept) needs { Browser, std.sys.Clock } {
+priv fn Page.take_in(mut p: Page, i: u64, k: Kept) needs { Browser } {
     let had = p.seats[i].ready
     p.seats[i].hear(k) catch { board.Bad { why } => return Browser.say("This canvas can't be read: $why", false) }
     if !had && !p.seats[i].look() { p.seats[i].desk.fit() }
@@ -138,7 +143,7 @@ priv fn Seat.keep_up(mut s: Seat, k: Kept) needs { Browser } {
     if s.desk.sync.pending.len() == 0 && s.again is .None && k.changed <= s.t && (k.title != on.title || k.items != on.len() || k.changed < s.t) { s.append(s.t, false, []) }
 }
 
-priv fn Seat.hear(mut s: Seat, k: Kept) needs { Browser } fails { board.Bad } {
+priv fn Seat.hear(mut s: Seat, k: Kept) fails { board.Bad } {
     if !s.ready && s.desk.sync.n == 0 && !k.board.is_empty() {
         let c = board.Canvas.read(k.board)?
         s.t = c.t
@@ -151,23 +156,18 @@ priv fn Seat.hear(mut s: Seat, k: Kept) needs { Browser } fails { board.Bad } {
     s.desk.heard(move log)
 }
 
-/// The entries of a log that come after entry `n`, up to the first that can't be read, which a newer page
-/// made: whoever went on after it would take the canvas for another one than it is.
+/// The entries of a log that come after entry `n`. One that can't be read is passed over, as is one that
+/// isn't allowed.
 priv fn entries_of(log: str, n: u64) -> Vec<board.Entry>
-    needs { Browser }
     ensures { out => desk.goes_on(n, out) }
 {
     let (out, last): (Vec<board.Entry>, u64) = ([], n)
     for line in log.split("\n") {
         let cut = line.find(" ") ?? continue
-        let n = std.num.parse_u64(line[0..cut]) ?? 0
-        if n <= last { continue }
-        let e = board.Entry.read(line[cut + 1..]) catch { board.Bad { why } => {
-            Browser.say("Something on this canvas can't be read: $why. Load the page again.", false)
-            break
-        } }
-        last = n
-        out.push(board.Entry { n, ..move e })
+        let at = std.num.parse_u64(line[0..cut]) ?? 0
+        if at <= last { continue }
+        out.push(board.Entry { n: at, ..board.Entry.read(line[cut + 1..]) ?? continue })
+        last = at
     }
     move out
 }
@@ -182,24 +182,25 @@ fn Seat.board(s: Seat) -> str {
 /// Something was kept for a canvas, here or by another page.
 fn Page.stirred(mut p: Page, canvas: str) {
     for s in mut p.seats { if s.name.text == canvas { s.stale = true } }
-    p.full = p.seats.any({ s => s.again is .Some(_) })
 }
 
 /// The browser couldn't keep something for a canvas, and takes no more for it until all of it comes again.
 fn Page.unkept(mut p: Page, canvas: str) needs { Browser, std.sys.Clock } {
     for s in mut p.seats { if s.name.text == canvas { s.again = .Some(desk.now_ms() + RETRY) } }
-    if !p.full { Browser.say("This browser has no room left for what you do here. It is lost when the page closes.", false) }
-    p.full = true
+    if p.keeps && !p.full {
+        p.full = true
+        Browser.say("This browser has no room left for what you do here. It is lost when the page closes.", false)
+    }
 }
 
 fn Page.listed(mut p: Page, all: Vec<Row>) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.bars.facts.canvases = [bars.Canvas { name: r.name.clone(), title: r.title.clone(), changed: r.changed, items: r.items } for r in all]
     if !p.seats[0].name.is_none() { return }
-    if all.get_view(0) is .Some(r) { p.go(r.name, false) } else { let _ = p.make("", []) }
+    if all.get_view(0) is .Some(r) { p.go(r.name, false) } else { let _ = p.open_new("", []) }
 }
 
 /// Make a canvas of a title and some items, the lowest first, and open it.
-fn Page.make(mut p: Page, title: str, items: Vec<board.Item>) -> Name needs { Browser, std.sys.Clock, std.sys.Random } {
+fn Page.open_new(mut p: Page, title: str, items: Vec<board.Item>) -> Name needs { Browser, std.sys.Clock, std.sys.Random } {
     let name = Name.by_chance()
     let s = p.new_seat(name)
     s.desk.fill(title, items)
@@ -219,7 +220,7 @@ fn Page.go_on(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.seats[i].double = false
     let on = p.seats[i].desk.shown.clone()
     let title = if on.title.is_empty() { "" } else { "${on.title[0..on.title.floor_char_boundary(pixel.least(on.title.len(), board.TITLE_MAX - COPY.len()))]}$COPY" }
-    let _ = p.make(title, [on.slots[s].item.clone() for s in on.order])
+    let _ = p.open_new(title, [on.slots[s].item.clone() for s in on.order])
 }
 
 /// Link items whatever is selected now; without any, a card is put down for the link.

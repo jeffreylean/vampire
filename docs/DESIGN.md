@@ -144,8 +144,9 @@ own, so one that is given twice is there once. What a canvas showed at a time is
 time: replay, lectures and drawing timed to speech all stand on this, so nothing that shows may change without
 an entry.
 
-An entry that isn't allowed on the board it lands on, by `Entry.check`, is passed over. Everybody who reads the
-log passes over the same ones, so all have the same board. Whoever did it is told.
+An entry that can't be read, or that isn't allowed on the board it lands on, by `Entry.check`, is passed over.
+Everybody who reads the log passes over the same ones, so all have the same board. Whoever did it is told. For a
+page to keep what an older one can't read, the version of the database has to go up: that shuts out older pages.
 
 One gesture is one entry. A drag gives its result when it ends, not every step. Only words are kept while they
 are being typed, in several entries of one `turn`. An entry has only the fields that a gesture changed, so two
@@ -282,7 +283,8 @@ A browser may drop what a page asks for in the moment it goes. So when `pagehide
 `Leave` and hands over all it has in that call: words that are being typed, what couldn't be kept before, and
 what waits for the shelf. JavaScript then writes every append that isn't through yet into `localStorage`, which
 is done at once, under `left/<uuid>`. Each page that opens puts what it finds there in the database before it
-reads anything. What got there after all is passed over by its key.
+reads anything. What got there after all is passed over by its key. A page that was open all the while has it
+once it is seen again, or hears of something else on that canvas.
 
 ## The page's copy
 
@@ -294,8 +296,8 @@ does ever waits. What is done before a canvas has been read is put on top of wha
 comes, the page reads on, and `Desk.heard` takes the entries in their order. A desk knows its own by their key,
 takes them out of `pending`, and works out what is left on top of the new `truth`. A page seen again reads all
 its canvases again. `Desk.unkept` makes all that isn't in `truth` come out of `next` once more. The page does
-that 5 seconds after an append came back, or with the next change, and until it is through the bars say "Not
-saved".
+that 5 seconds after an append came back, or with the next change, and until all of it is in `truth` the bars
+say "Not saved".
 
 Words are kept while they are typed, by `Desk.keep_words`: once nothing was typed for a second, at least every
 five, and at once when the page is hidden. All entries of one typing are one turn. A new text that ends empty is
@@ -308,8 +310,7 @@ high.
 
 Two pages that append at once each work out the row from what they know, and the one that knew less may come
 last. So a page that has read all there is and has nothing on its way puts the row right if it differs. A row
-that is later than the last entry the page has is left alone: it is of a page that knows more. An entry that
-can't be read was made by a newer Vampire. The page reads no further and tells the person to load it again.
+that is later than the last entry the page has is left alone: it is of a page that knows more.
 
 `pkg/desk/src/proof_tests.blood` proves for two desks on one log, whatever the order in which they do things,
 hear and open again, and whatever couldn't be kept, that both show the same, and the same as the log replayed;
@@ -388,7 +389,7 @@ Copied items go on the clipboard at once. A picture of them follows if four mill
 canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first: a
 text that can't be one is never asked for and isn't kept.
 
-**Making a canvas** is `Page.make`, from a title and a list of items. It has its name at once and is open before
+**Making a canvas** is `Page.open_new`, from a title and a list of items. It has its name at once and is open before
 anything of it is kept. A copy is made that way from what the other one shows.
 
 **Pictures** are PNG, JPEG or WebP. The page names one by a hash of its bytes, so its item is put down at once

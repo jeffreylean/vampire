@@ -10,7 +10,7 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
         .Open { name } => p.go(name, true)
         .Make { title, link } => {
             let (on, ids) = (p.seats[0].name.clone(), p.seats[0].desk.picked.items())
-            let name = p.make(title, [])
+            let name = p.open_new(title, [])
             if link && p.seat(on) is .Some(i) { link_items(mut p.seats[i].desk, ids, "canvas:${name.text}", title) }
         }
         .Double { name } => if Name.of(name) is .Some(of) { p.seats[p.fetch(of)].double = true }

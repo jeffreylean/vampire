@@ -268,15 +268,16 @@ test "a browser without room is told of once, everything goes on, and all of it 
         }
         w.rest()
         assert starting(w.said, "say This browser has no room left").len() == 1 && w.p.bars.facts.saving is .Failed && w.open_board().len() == 3 && w.board("a").len() == 0
-        w.serve()
         // Another page has just had room.
         let _ = w.p.tell(.Stirred { canvas: "a" })
-        assert w.p.bars.facts.saving is .Failed
+        w.serve()
+        assert w.p.bars.facts.saving is .Failed && !w.heard("say Everything you did here is kept now")
         w.full = false
         pass(6000)
         w.p.frame()
         w.rest()
         assert w.is_even() && w.board("a").len() == 3 && w.p.bars.facts.saving is .Done
+        assert starting(w.said, "say Everything you did here is kept now").len() == 1
         w.full = true
         w.draw(pixel.pt(400.0, 500.0))
         w.serve()
@@ -284,6 +285,21 @@ test "a browser without room is told of once, everything goes on, and all of it 
         w.draw(pixel.pt(500.0, 500.0))
         w.rest()
         assert w.is_even() && w.board("a").len() == 5 && w.store.log.len() == 5
+    }
+}
+
+test "what was done on a canvas that is then thrown away isn't said to be kept when there was no room" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a", "b"])
+        w.open("a")
+        w.rest()
+        w.full = true
+        w.draw(pixel.pt(400.0, 300.0))
+        w.serve()
+        w.store.trash.insert("a")
+        let _ = w.p.tell(.Stirred { canvas: "a" })
+        w.rest()
+        assert w.name() == "b" && !w.heard("say Everything you did here is kept now")
     }
 }
 
@@ -391,18 +407,17 @@ test "a page that is seen again reads what it may have missed, and the row of a 
     }
 }
 
-test "what a newer page wrote and this one can't read ends what it takes in, and nothing of it is written over" {
+test "an entry that can't be read is passed over, and what follows it counts" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
         w.store.add("a", "k1", [put("x", "")?])
         w.store.log.push(Logged { n: 2, canvas: "a", key: "k2", text: "{\"ops\":[{\"op\":\"later\"}]}" })
         w.store.add("a", "k3", [put("y", "")?])
-        for k in 0..250u64 { w.store.add("a", "m$k", [put("m", ",\"x\":$k")?]) }
-        let row = std.json.encode(w.store.rows.get("a")?)
         w.open("a")
         w.rest()
-        assert w.heard("say Something on this canvas can't be read") && w.open_board().len() == 1 && w.open_board().slots[0].item.id == "x"
-        assert std.json.encode(w.store.rows.get("a")?) == row && w.store.boards.len() == 0
+        w.draw(pixel.pt(400.0, 300.0))
+        w.rest()
+        assert w.is_even() && w.open_board().len() == 3
     }
 }
 

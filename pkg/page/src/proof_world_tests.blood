@@ -76,8 +76,8 @@ impl verify.Model<Moment, Step> for Plan {
                 m.left = []
             }
             .Straggler { at } => if m.stragglers.try_remove(at) is .Some(all) {
-                // Nobody is told, but a page that is seen again reads what it may have missed.
-                if p.flaw is .KeepsKeysTwice { for c in all { if c is .Append { a } { for e in a.entries { m.store.log.push(Logged { n: m.store.log.len() + 1, canvas: a.canvas.clone(), key: e.key.clone(), text: e.text.clone() }) } } } }
+                // Nobody is told of it, but a page that is seen again reads it. Here that is taken as one.
+                if p.flaw is .KeepsKeysTwice { for c in all { if c is .Append { a: too } { for e in too.entries { m.store.log.push(Logged { n: m.store.log.len() + 1, canvas: too.canvas.clone(), key: e.key.clone(), text: e.text.clone() }) } } } }
                 m.stir(m.store.keep(all))
             }
             .Look { at } => {
@@ -274,6 +274,7 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
 fn Tab.listen(mut t: Tab, p: Plan) needs { Asked } {
     for line in Asked.take() {
         if line.starts_with("say This browser has no room") { t.warned = true }
+        if line.starts_with("say Everything you did here is kept") { t.warned = false }
         if line.starts_with("wake ") { t.wakes = (std.num.parse_f64(line[5..]) ?? std.f64.MAX) < LONG }
         let _ = t.way.take(line)
     }
