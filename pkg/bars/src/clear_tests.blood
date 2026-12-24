@@ -106,6 +106,17 @@ test "a finger that pressed a button leaves what it pointed at on the canvas" {
     }
 }
 
+test "a tap that closes a menu points at the canvas too" {
+    provide { std.sys.Clock.Test } {
+        let s = sit("", 390.0, 844.0)?
+        s.click(pixel.pt(120.0, 300.0), 2)
+        assert s.front() is .Some(_)
+        let on = pixel.pt(60.0, 660.0)
+        s.tap(.Touch, on)
+        assert s.front() is .None && board.far(board.from_to(s.paste(.None), on)) < 1.0
+    }
+}
+
 test "what is pasted after a bar has opened over the pointer can be seen" {
     provide { std.sys.Clock.Test } {
         for w in [390.0f32, 1280.0] {

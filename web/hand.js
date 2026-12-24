@@ -30,7 +30,9 @@ export function listen(canvas) {
       point(what, e)
     })
   }
-  canvas.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') point('Leave', e) })
+  // The text field may appear under a mouse at rest, which is still on the page then, and go away again.
+  document.documentElement.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') point('Leave', e) })
+  canvas.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') point('Move', e) })
   // The keyboard stays where the page puts it, and nothing is selected or dragged by the browser.
   canvas.addEventListener('mousedown', e => e.preventDefault())
   addEventListener('contextmenu', e => { if (!typing(e.target)) e.preventDefault() })

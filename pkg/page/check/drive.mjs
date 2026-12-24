@@ -542,6 +542,13 @@ const parts = {
     await t.move(960, 560)
     await t.key("Escape")
     await lands(keys, 960, 560)
+    // The text field was under the mouse, and is gone.
+    await t.key("t")
+    await t.click(620, 660)
+    await t.type("Typed")
+    await t.key("Escape")
+    await has(s, name, all => all.some(i => i.text === "Typed"))
+    await lands(keys, 620, 660)
     await lands(async () => {
       for (const type of ["dragEnter", "dragOver", "drop"]) await t.send("Input.dispatchDragEvent", { type, x: 800, y: 640, data: { items: [{ mimeType: "text/plain", data: "Word" }], dragOperationsMask: 1 } })
     }, 800, 640)

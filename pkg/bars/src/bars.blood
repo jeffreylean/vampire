@@ -172,9 +172,8 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
     b.arrive()
     match e {
         .Down { id, by, button, at, .. } => {
-            let mine = b.down(id, by is .Touch, button, at, mut d)
-            if !mine { b.here.pointer = .Some(at) }
-            mine
+            if b.pane_at(at) is .None { b.here.pointer = .Some(at) }
+            b.down(id, by is .Touch, button, at, mut d)
         }
         .Move { id, at, .. } => {
             // A finger that is lifted from a button points at nothing: what it touched last on the canvas still counts.
