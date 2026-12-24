@@ -31,9 +31,9 @@ struct Seat {
 @derive(std.Json)
 pub struct Row { name: str, title: str, changed: u64, items: u64, sure: bool }
 
-/// A canvas in the trash, and when it got there.
+/// A canvas in the trash, and when it got there. Each time one does, `id` is another.
 @derive(std.Json)
-pub struct Thrown { row: Row, at: u64 }
+pub struct Thrown { row: Row, at: u64, id: str }
 
 /// What the browser keeps of a canvas: whether its row is sure, the board after entry `n` if all was asked
 /// for and there is one, and the entries that follow, one a line with its number before it.
@@ -247,7 +247,7 @@ fn Page.listed(mut p: Page, all: Vec<Row>, trashed: Vec<Thrown>) needs { Browser
     for r in all { p.look_up(r) }
     for t in trashed { p.look_up(t.row) }
     p.bars.facts.canvases = [r.shown() for r in all]
-    p.bars.facts.trashed = [bars.Thrown { canvas: t.row.shown(), at: t.at } for t in trashed]
+    p.bars.facts.trashed = [bars.Thrown { canvas: t.row.shown(), at: t.at, id: t.id.clone() } for t in trashed]
     if !p.seats[0].name.is_none() { return }
     if all.get_view(0) is .Some(r) { p.go(r.name, false) } else { let _ = p.open_new("", []) }
 }

@@ -29,7 +29,7 @@ enum Do {
     ShowTrash
     BringBack { name: str }
     DoubtAll
-    Empty { all: Vec<Thrown> }
+    Empty
     LinkTo { to: str, title: str }
     LinkNew { title: str }
     Shelf
@@ -417,16 +417,13 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             f.row = name.clone()
             f.asks = .Some(.Row)
         }
-        .DoubtAll => {
-            let all = b.facts.trashed.clone()
-            b.in_front() { mut f =>
-                f.row = ""
-                f.asks = .Some(.Trash { all: all.clone() })
-            }
+        .DoubtAll => b.in_front() { mut f =>
+            f.row = ""
+            f.asks = .Some(.Trash)
         }
         .Trash | .Empty | .KeepIt => {
             if does is .Trash { name } { b.wishes.push(.Trash { name: name.clone() }) }
-            if does is .Empty { all } { b.wishes.push(.Empty { all: all.clone() }) }
+            if does is .Empty { b.wishes.push(.Empty { ids: [t.id.clone() for t in b.listed.1] }) }
             b.in_front() { mut f =>
                 f.row = ""
                 f.asks = .None

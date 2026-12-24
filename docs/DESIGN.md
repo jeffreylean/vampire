@@ -233,13 +233,14 @@ The database `vampire` in IndexedDB, version 3:
 | Store | Key | Value |
 |---|---|---|
 | `canvases` | name | `{title, changed, items, sure}`, the canvas's row in the list |
-| `trash` | name | when it was thrown away, in milliseconds |
+| `trash` | name | `{at, id}`: when it was thrown away, in milliseconds, and a UUID for that one time |
 | `log` | `n`, which the browser counts up | `{n, canvas, key, text}`, `text` as `Entry.write` writes it with an `n` of 0; no two have one `key` |
 | `boards` | name | `{n, text}`, the board after entry `n` as `Board.write` writes it |
 | `pictures` | `src` | the file, for all canvases |
 
-Version 2 had the same stores, and they stay as they are. Its pages didn't know that a canvas can be deleted for good
-and would put pictures back, so the new number has them close the database and ask to be loaded again.
+Version 2 had the same stores, with a number in `trash`. Its pages didn't know that a canvas can be deleted for good,
+so the new number has them close the database and ask to be loaded again. What they had under way is taken in as what
+any page left, see "A page that goes".
 
 The browser puts the log in order. A page adds to its end at once, without reading it first or asking anybody,
 and every page reads what comes after the last entry it has. Transactions that write run one after the other
@@ -251,8 +252,8 @@ did on it but couldn't keep before still goes there. The canvas called `shelf` i
 read and fill like any other, and empty until something is put on it. It isn't in the list and can't be thrown away.
 
 `localStorage` has what is small and read before anything else: the camera of each canvas (`view/<name>`), the
-canvas used last (`last`), the light once it is chosen (`light`), and what a page that went had under way
-(`left/<nth>-<uuid>`).
+canvas used last (`last`), the light once it is chosen (`light`), what a page that went had under way
+(`left/<nth>-<uuid>`), and whether there may be pictures that nothing names any more (`litter`).
 
 ### Between the page and `web/store.js`
 
@@ -261,13 +262,13 @@ waits.
 
 | Blood asks | What it does | What comes of it |
 |---|---|---|
-| `list()` | | `News.Canvases { all, trashed }`, rows with their name and `{ row, at }`, the one changed or thrown away last first |
+| `list()` | | `News.Canvases { all, trashed }`, rows with their name and `{ row, at, id }`, the one changed or thrown away last first |
 | `read(canvas, after)` | reads the kept board and what follows it, or only what comes after an entry | `canvas_read` |
 | `append(Append)` | adds entries to the log and puts the row in place of the one before, all of it or nothing | `News.Stirred { canvas, pictured }` on every page, or `News.Unkept { canvas }` |
 | `board(canvas, n, text)` | keeps the board after entry `n` in place of the one before | |
 | `trash(canvas, on)` | puts a canvas in the trash, or takes it out | `News.Stirred` on every page |
-| `empty_trash(known)` | deletes those of the canvases `known`, each `{canvas, at}`, for good that have been in the trash since `at` | `News.Stirred` on every page, for each |
-| `own(src, bytes)` | keeps a picture, together with the first append that names it | |
+| `empty_trash(known)` | deletes the canvases in the trash for good whose `id` is one of `known` | `News.Stirred` on every page, for each |
+| `own(src, bytes)` | keeps a picture, together with the next append that names it | |
 | `save(name, head, pictures, lost)` | saves a canvas as a file, with the bytes of its pictures | `News.Trouble`, when some are missing |
 | `picture(src, side)` | loads a picture, at most `side` pixels long | `canvas_picture`, or `News.Lost { src, none }` |
 
@@ -275,22 +276,31 @@ What is asked for in one go is one transaction, and one runs after the other. Af
 kept, JavaScript drops all that come for that canvas until an append has `again`: that one has everything the page
 hasn't seen in the log. So an entry never gets there ahead of an earlier one.
 
-Emptying the trash is a transaction of its own that only deletes: the rows, logs and boards of the canvases in it,
-and each picture they name that no entry of another canvas does. So it works when there is no room. The page says in
-`known` which canvases were in the trash when the person was asked, and since when. So one that another page has
-thrown away since stays, and so does one that was brought back, also when it is in the trash again.
+Emptying the trash is a transaction of its own that only deletes: the rows, logs and boards of the canvases in it. So
+it works when there is no room. The page says in `known` what was in the trash when the person was asked. So a canvas
+that another page has thrown away since stays, and so does one that was brought back, also when it is in the trash
+again: each time has an `id` of its own, since a clock can say the same twice.
 
-A picture goes in with the entries that name it, unless it is there. So the database has the pictures that its logs
-name, and no others. An entry that waits for room may name one that is there only for a canvas that another page then
-deletes. So every append takes the files of the pictures it names along, wherever the page has them at that moment, and
-puts in again what is gone by then. Those of appends that couldn't be kept wait for the one that comes `again`.
-JavaScript also holds the files in what was copied or pasted last. A picture that is nowhere can still be named, by
-something pasted from another page. It is kept as soon as its file is put down, on any canvas.
+A picture goes in with the entries that name it, unless it is there. Until then JavaScript has its file, and it goes in
+with the next append that names it if that one couldn't be kept.
+
+A page can need a picture that nothing in the database names: its entry waits for room, or it was copied and will be
+pasted. Other pages can't see that. So a picture that nothing names is deleted only while no other page is open. Every
+page holds the Web Lock `vampire page`, shared, for as long as it is open, and takes `vampire door` before that, shared
+as well. A page that finds `litter` takes `vampire door` for itself, so none comes in, and if it is alone it deletes
+the pictures that no log names. It spares those it needs, which are those in what pages left, in what isn't kept yet
+and in what was copied or pasted here, and `litter` stays while there are any. It does this once for each time the
+trash is emptied and once after it is loaded: when it has nothing left to read, or when something finds no room. A
+browser without Web Locks keeps the pictures.
+
+A picture that is nowhere can still be named, by something pasted from another page. It is kept as soon as its file is
+put down, on any canvas.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its
 beginning is worse than none, so an `Append` says whether it `follows` others. One that does is dropped when there is
 no such canvas, and so is a board. Only a page that has read an empty log, or made the canvas, can hand over its
-beginning. What was left in `localStorage` for a canvas that is deleted goes with it.
+beginning. What was left in `localStorage` for a canvas that is deleted goes with it. Pages of version 2 didn't say
+`follows` in what they left: there it does if they had `heard` something.
 
 An append says which entry was the last its page had `heard`. When the log has more of that canvas by then, the
 page couldn't know what they make together, so the row isn't `sure`.
@@ -386,9 +396,10 @@ is sure. Once nothing more is to come, every page has all there is, the list it 
 warns any more. And that always comes, unless the browser never has room again.
 
 When a page empties the trash with a canvas in it that another works on, nothing of that canvas comes back, and both
-leave it. One that another page has brought back since the person saw it in the trash isn't deleted. The pictures that
-are kept are those that the logs name, also when one was put on a second canvas while the first was deleted, or when one
-was pasted that is nowhere and its file is put down later.
+leave it. One that another page has brought back since the person saw it in the trash isn't deleted. Every picture that
+a log names is kept, also when it was put on a second canvas while the first was deleted, or pasted where it is nowhere
+and its file is put down later. Once a page is alone and nothing more is to come, no others are kept but those it still
+needs.
 
 ## The page
 
@@ -471,6 +482,10 @@ put on a canvas. What is taken off it can be put back from the same place, as it
 is open; `Wish.Shelve` has the ops for either. The page reads it when it is first wanted, and puts each thing
 kept there to the right of the others. What is kept there before it is read waits at its seat (`stows`) until it
 is, or until the page goes.
+
+**What the page tells a person** (`Browser.say`) is up for six seconds above the arc of tools, up to three
+messages at once and each below those before it. More wait until there is a place, and all wait while the page is
+hidden. A press on one takes it away. What is said again while it is up is said once.
 
 **Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
 ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The

@@ -64,7 +64,7 @@ fn title_of(c: Canvas) -> str { if c.title.trim().is_empty() { "Untitled" } else
 
 priv fn Bars.matching(b: Bars) -> Vec<Canvas> {
     let what = desk.folded(b.typed_so_far(.Canvas).trim())
-    [c.clone() for c in b.facts.canvases if c.name != "shelf" && desk.folded(title_of(c)).contains(what)]
+    [c.clone() for c in b.listed.0 if c.name != "shelf" && desk.folded(title_of(c)).contains(what)]
 }
 
 priv fn Bars.new_name(b: Bars, w: f32) -> (str, str) {
@@ -106,7 +106,7 @@ priv fn Bars.question(b: Bars, mut p: Pane, words: str, does: Do, yes: str, x: f
 
 /// The trash, below the list. It is there only when there is something in it.
 priv fn Bars.trash(b: Bars, mut p: Pane, f: Front, x: f32, top: f32, w: f32) {
-    let n = b.facts.trashed.len()
+    let n = b.listed.1.len()
     if n == 0 { return }
     let c = b.palette
     let y = top
@@ -119,7 +119,7 @@ priv fn Bars.trash(b: Bars, mut p: Pane, f: Front, x: f32, top: f32, w: f32) {
     b.say(mut p, "$n", x + w - TAP - b.wide("$n", 13.5, 0), mid, 13.5, 0, c.muted)
     y += LINE
     if !f.trash { return }
-    for a in b.facts.trashed {
+    for a in b.listed.1 {
         let name = title_of(a.canvas)
         b.rule(mut p, box(x, y, w, 1.0))
         let bw = b.wide("Bring back", 13.0, 1) + 20.0
@@ -131,7 +131,7 @@ priv fn Bars.trash(b: Bars, mut p: Pane, f: Front, x: f32, top: f32, w: f32) {
     }
     b.rule(mut p, box(x, y, w, 1.0))
     y += 4.0
-    if f.asks is .Some(.Trash { all }) { b.question(mut p, "Delete them for good?", .Empty { all: all.clone() }, "Delete", x, y, w) } else { let _ = b.worded(mut p, .DoubtAll, "Empty the trash", x + 4.0, y, TAP, .Quiet, false) }
+    if f.asks is .Some(.Trash) { b.question(mut p, "Delete them for good?", .Empty, "Delete", x, y, w) } else { let _ = b.worded(mut p, .DoubtAll, "Empty the trash", x + 4.0, y, TAP, .Quiet, false) }
 }
 
 priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
@@ -158,7 +158,7 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
     b.divider(mut p, x + pad, y, inner)
     y += 1.0
     let high = b.list_high()
-    let trashed = b.facts.trashed.len()
+    let trashed = b.listed.1.len()
     let full: f32 = pad * 2.0 - 4.0 + high + if trashed == 0 { 0.0 } else if f.trash { LINE + trashed.to_f32() * ROW + MORE } else { LINE }
     let h = full.min(b.page.y - EDGE - y)
     let by = rolled(b.rolls[2], full, h)
@@ -166,7 +166,7 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let from = y
     y += 4.0 - by
     let below = y + high
-    if all.len() == 0 { b.say(mut p, if b.facts.canvases.len() == 0 { "Reading the list…" } else { "No canvas is called that." }, x + pad + 10.0, y + 26.0, 13.5, 0, c.muted) }
+    if all.len() == 0 { b.say(mut p, if b.listed.0.len() == 0 { "Reading the list…" } else { "No canvas is called that." }, x + pad + 10.0, y + 26.0, 13.5, 0, c.muted) }
     let current = d.shown.title.clone()
     for i in 0..all.len() {
         let a = all[i]

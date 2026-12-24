@@ -18,6 +18,7 @@ impl verify.Named<Step> for Plan {
             .Give { at } => "$tab gets what it reads (${at + 1})"
             .Hear => "$tab hears that something was kept"
             .Wake => "$tab has waited long enough"
+            .Sweep => "$tab, which is the only one, deletes the pictures that nothing names"
             .Straggler { at: _ } => "what a page that is gone had under way is kept after all"
         }
     }
@@ -48,7 +49,7 @@ enum Goal { Rest }
 @derive(Copy, Eq)
 struct Carrier { who: u64, what: u64 }
 
-const CARRIES: u64 = 9
+const CARRIES: u64 = 10
 
 /// Whatever happens by itself comes to an end, unless the browser has no room for ever.
 impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
@@ -69,6 +70,7 @@ impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
             .TakeUp => 6
             .See => 7
             .List => 8
+            .Sweep => 9
             _ => return .None
         }
         .Some(Carrier { who: a.who, what })
@@ -159,15 +161,17 @@ test "a page lists the canvases while another throws one away or empties the tra
 }
 
 test "a picture is put on a second canvas while another page deletes the first for good: it is there as long as a canvas shows it" {
-    assert verdict(Plan { pages: [[does(PICTURED)], [Deed.Throw, Deed.Empty]], on: ["b", "a"], start: [PICTURED] }) == "proved"
+    assert verdict(Plan { pages: [[does(PICTURED)], [Deed.Throw, Deed.Empty]], on: ["b", "a"], start: [PICTURED], goes: true }) == "proved"
+    assert verdict(Plan { pages: [[does(PICTURED), Deed.List, Deed.Empty]], on: ["b"], start: [PICTURED], thrown: true, fills: true }) == "proved"
 }
 
-test "a new picture is on its way or finds no room, and its canvas is deleted for good meanwhile: nothing keeps it after that" {
+test "a new picture is on its way or finds no room, and its canvas is deleted for good meanwhile: nothing comes back of that" {
     assert verdict(Plan { pages: [[Deed.Drop], [Deed.Throw, Deed.Empty]], on: ["a", "a", "b"], fills: true }) == "proved"
 }
 
-test "a picture that is nowhere any more is pasted, and then the same one is dropped from a file: from then on it is there" {
+test "a picture is pasted that is nowhere yet: it is there from when its file is put down, or another page has kept it" {
     assert verdict(Plan { pages: [[does(red_again()), Deed.Drop], []], at_once: 1, fills: true }) == "proved"
+    assert verdict(Plan { pages: [[Deed.Drop, Deed.Throw, Deed.Empty], [does(red_again())]], on: ["a", "b"], fills: true, roomy: 1 }) == "proved"
 }
 
 test "a page empties the trash while another brings a canvas back and throws it away once more: what was brought back since the person saw it in there stays" {
@@ -205,9 +209,10 @@ test "these checks catch a browser that keeps something twice or in another orde
         two.catches(.TrustsEveryRow, .Sure)
         Plan { pages: [[Deed.List]], on: ["b"], start: [CARD], behind: true }.catches(.ListsWhatIsNotSure, .Even)
         fills.catches(.WarnsForEver, .Even)
-        Plan { pages: [[does(PICTURED)], [Deed.Throw, Deed.Empty]], on: ["b", "a"], start: [PICTURED] }.catches(.TrustsThatAPictureStays, .Pictures)
-        Plan { pages: [[Deed.Drop], [Deed.Throw, Deed.Empty]], on: ["a", "a", "b"] }.catches(.KeepsEveryPicture, .Pictures)
-        Plan { pages: [[does(red_again()), Deed.Drop]] }.catches(.LooksForAPictureOnce, .Pictures)
+        Plan { pages: [[does(PICTURED)], [Deed.Throw, Deed.Empty]], on: ["b", "a"], start: [PICTURED] }.catches(.SweepsBesideOthers, .Pictures)
+        Plan { pages: [[does(PICTURED)], [Deed.Throw, Deed.Empty]], on: ["b", "a"], start: [PICTURED], goes: true }.catches(.SweepsWhatIsLeft, .Pictures)
+        Plan { pages: [[does(PICTURED), Deed.List, Deed.Empty]], on: ["b"], start: [PICTURED], thrown: true, fills: true }.catches(.SweepsWhatItNeeds, .Pictures)
+        Plan { pages: [[Deed.Drop]], fills: true }.catches(.ForgetsAPictureAtOnce, .Pictures)
         Plan { pages: [[Deed.List, Deed.Empty], [Deed.BringBack, Deed.Throw]], on: ["b", "b"], thrown: true }.catches(.KnowsThemByName, .Meant)
     ])
 }

@@ -16,11 +16,11 @@ pub shareable service Browser {
     fn append(a: Append);
     /// Keep the board after entry `n` in place of the one before, so that nobody replays the log up to there.
     fn board(canvas: str, n: u64, text: str);
-    /// Put a canvas in the trash, or take it out.
+    /// Put a canvas in the trash, with an `id` of its own for that, or take it out.
     fn trash(canvas: str, on: bool);
-    /// Delete those of the canvases `known` for good that have been in the trash since then: with their logs, where the
-    /// person was on them, and the pictures that no other canvas names.
-    fn empty_trash(known: Vec<Tossed>);
+    /// Delete canvases for good, with their logs and where the person was on them. `known` has the `id`s: one that was
+    /// brought back since has another, or none. The pictures that no other canvas names go once this is the only page.
+    fn empty_trash(known: Vec<str>);
     /// Keep a text beyond this page, or forget it with "".
     fn keep(key: str, value: str);
     fn kept(key: str) -> str;
@@ -69,10 +69,6 @@ pub struct Append { canvas: str, title: str, changed: u64, items: u64, heard: u6
 /// An entry as `board.Entry.write` writes it. One whose key is there already is passed over.
 @derive(Eq, Show, std.Json)
 pub struct LogLine { key: str, text: str }
-
-/// A canvas in the trash, and when it got there: each time it does is another.
-@derive(Eq, Show, std.Json)
-pub struct Tossed { canvas: str, at: u64 }
 
 /// A real text field over words that are drawn, laid out in the units of the words and then put in
 /// place by the matrix `at`, as CSS writes it.
@@ -152,7 +148,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn append(a: Append) { Js.append(std.json.encode(a)) }
     fn board(canvas: str, n: u64, text: str) { Js.board(canvas, n.to_f64(), text) }
     fn trash(canvas: str, on: bool) { Js.trash(canvas, bit(on)) }
-    fn empty_trash(known: Vec<Tossed>) { Js.empty_trash(std.json.encode(known)) }
+    fn empty_trash(known: Vec<str>) { Js.empty_trash(std.json.encode(known)) }
     fn keep(key: str, value: str) { Js.keep(key, value) }
     fn kept(key: str) -> str {
         let out: Vec<u8> = Vec.filled(Js.kept(key).to_u64(), 0)
@@ -223,7 +219,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn append(a: Append) { note(m, "append ${std.json.encode(a)}") }
     fn board(canvas: str, n: u64, text: str) { note(m, "board $canvas $n $text") }
     fn trash(canvas: str, on: bool) { note(m, "trash $canvas $on") }
-    fn empty_trash(known: Vec<Tossed>) { note(m, "empty ${std.json.encode(known)}") }
+    fn empty_trash(known: Vec<str>) { note(m, "empty ${std.json.encode(known)}") }
     fn address(name: str, push: bool) { note(m, "address $name $push") }
     fn title(text: str) { note(m, "title $text") }
     fn say(text: str, _quiet: bool) { note(m, "say $text") }

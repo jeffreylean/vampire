@@ -49,14 +49,31 @@ function address(name, push) {
 const named = () => { const text = location.hash.slice(1); try { return decodeURIComponent(text) } catch { return text } }
 addEventListener('popstate', () => tell({ Went: { name: named() } }))
 
-const line = document.getElementById('say')
-let hush
+// Each message is there for a while, below those before it, or until a press takes it away. Those that find no
+// place wait. A page that nobody sees keeps them.
+const said = document.getElementById('say'), PLACES = 3
+let to_say = []
 function say(text, quiet) {
-  line.textContent = ''
-  line.textContent = text
-  line.classList.toggle('up', !quiet)
-  clearTimeout(hush)
-  hush = setTimeout(() => line.classList.remove('up'), 6000)
+  const p = document.createElement('p')
+  p.textContent = text
+  p.className = quiet ? 'quiet' : ''
+  p.onclick = () => over(p)
+  // The same once more is no other message.
+  for (const x of [...said.children]) if (x.textContent === text) x.remove()
+  to_say = [...to_say.filter(x => x.textContent !== text), p]
+  say_next()
+}
+function say_next() {
+  while (to_say.length && (to_say[0].className || said.querySelectorAll(':not(.quiet)').length < PLACES)) {
+    const p = to_say.shift()
+    said.append(p)
+    hold(p)
+  }
+}
+const hold = p => setTimeout(() => document.hidden ? hold(p) : over(p), 6000)
+function over(p) {
+  p.remove()
+  say_next()
 }
 
 const hidden = document.getElementById('buttons')

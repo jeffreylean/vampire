@@ -3,6 +3,8 @@
 import { call, tell } from './wasm.js'
 
 let db
+// When a canvas was thrown away, and which time that was: a clock can say the same twice.
+const thrown = at => ({ at, id: crypto.randomUUID() })
 export const tabs = new BroadcastChannel('vampire')
 
 const done = asked => new Promise((yes, no) => {
@@ -14,11 +16,19 @@ const lost = () => window.fail('Vampire can’t get at your canvases any more. L
 /** Answers whether this browser keeps anything, which it may be set not to. */
 export async function open() {
   try {
+    await enter()
     const asked = indexedDB.open('vampire', 3)
     asked.onupgradeneeded = e => {
       const made = asked.result
       // The second has all this. But its pages know of no canvas that is deleted for good, so they have to go.
-      if (e.oldVersion === 2) return
+      if (e.oldVersion === 2) {
+        asked.transaction.objectStore('trash').openCursor().onsuccess = ({ target: { result: c } }) => {
+          if (!c) return
+          c.update(thrown(c.value))
+          c.continue()
+        }
+        return
+      }
       if (e.oldVersion) {
         made.deleteObjectStore('lines')
         for (const name of Object.keys(localStorage)) if (/^(light|last|view\/.*)$/.test(name)) localStorage.removeItem(name)
@@ -46,25 +56,51 @@ export async function open() {
   return true
 }
 
-// The pictures the page was given, until an append names them, and those in what was copied or pasted last.
-const given = new Map()
-let clip = new Map()
-export const own = (src, bytes) => given.set(src, new Blob([bytes]))
-export async function find(src) {
-  const kept = db && done(db.transaction('pictures').objectStore('pictures').get(src))
-  kept?.catch(() => {})
-  for (const files of [given, clip, ...failed.values(), ...[...now, ...asked].map(c => c.files)]) {
-    const file = await files?.get(src)
-    if (file) return file
-  }
-  return kept
+// Every page that is open holds the lock `HERE`, so that one can tell whether it is alone. None comes in while
+// another sweeps.
+const HERE = 'vampire page', DOOR = 'vampire door'
+const enter = () => navigator.locks?.request(DOOR, { mode: 'shared' }, () => new Promise(is_in => {
+  navigator.locks.request(HERE, { mode: 'shared' }, () => { is_in(); return new Promise(() => {}) })
+}))
+
+// Delete the pictures that nothing names any more, once this is the only page: another may have something to keep
+// with them still, or have copied them. `LITTER` is there as long as there may be such. A page does it once for each
+// time that the trash is emptied, for it goes through all that is kept.
+const LITTER = 'litter'
+let due = true
+async function sweep() {
+  try {
+    if (due && localStorage.getItem(LITTER)) await navigator.locks?.request(DOOR, async () => {
+      if ((await navigator.locks.query()).held.filter(l => l.name === HERE).length === 1 && await at_once(sweep_all)) localStorage.removeItem(LITTER)
+    })
+  } catch {}
 }
+// Answers whether nothing is left to do: what this page still needs stays, and goes with the next page.
+async function sweep_all(into) {
+  const loose = new Set(await done(into('pictures').getAllKeys())), spare = src => loose.delete(src)
+  left().flatMap(left_in).flatMap(srcs_of).forEach(spare)
+  for (const canvas of await done(into('canvases').getAllKeys())) {
+    if (!loose.size) break
+    for (const { text } of await log_of(into, canvas)) srcs(text).forEach(spare)
+  }
+  // What waits for a canvas to be read isn't known here yet.
+  if (reading) return false
+  due = false
+  const needed = new Set([...given.keys(), ...clip, ...[...failed.values()].flat(), ...[...now, ...asked].flatMap(srcs_of)])
+  for (const src of loose) if (!needed.has(src)) into('pictures').delete(src)
+  return ![...loose].some(src => needed.has(src))
+}
+
+// The pictures the page was given, until they are kept.
+const given = new Map()
+export const own = (src, bytes) => given.set(src, new Blob([bytes]))
+export const find = async src => given.get(src) ?? (db && await done(db.transaction('pictures').objectStore('pictures').get(src)))
 
 const srcs = text => Array.from(text.matchAll(/"src":"(.*?)"/g), m => m[1])
 const srcs_of = c => (c.entries ?? []).flatMap(e => srcs(e.text))
-// The files of pictures, or that there is none. Whoever has them needs no other to be there still.
-const take_hold = names => new Map(names.map(src => [src, find(src).catch(() => {})]))
-export const clipped = items => { clip = take_hold(srcs(items)) }
+// Those in what was copied or pasted here. Nothing that is kept may name them yet.
+const clip = new Set()
+export const clipped = items => srcs(items).forEach(src => clip.add(src))
 
 // All that `work` does is kept, or nothing. No `commit` here: after that, a key that is there already ends it all.
 const at_once = work => new Promise((yes, no) => {
@@ -74,10 +110,11 @@ const at_once = work => new Promise((yes, no) => {
   got.catch(() => { try { t.abort() } catch {} })
 })
 
+const log_of = (into, canvas) => done(into('log').index('of').getAll(IDBKeyRange.bound([canvas, 0], [canvas, Infinity])))
+
 // Answers whether there are pictures that are new with it.
 async function write(all) {
-  const files = new Map()
-  for (const c of all) for (const [src, file] of c.files ?? []) files.set(src, files.get(src) ?? await file)
+  const kept = new Set()
   let pictured = false
   await at_once(async into => {
     const there = new Set(await done(into('canvases').getAllKeys()))
@@ -97,41 +134,33 @@ async function write(all) {
           e.stopPropagation()
         }
       }
-      for (const { text } of entries) for (const src of srcs(text)) if (files.get(src)) into('pictures').getKey(src).onsuccess = e => {
+      for (const src of srcs_of({ entries })) if (given.has(src)) into('pictures').getKey(src).onsuccess = e => {
+        kept.add(src)
         if (e.target.result !== undefined) return
-        into('pictures').put(files.get(src), src)
+        into('pictures').put(given.get(src), src)
         pictured = true
       }
       if (board) into('boards').put(board, canvas)
-      if (trash) into('trash').put(Date.now(), canvas)
+      if (trash) into('trash').put(thrown(Date.now()), canvas)
       if (trash === false) into('trash').delete(canvas)
     }
   })
+  for (const src of kept) given.delete(src)
   return pictured
 }
 
-// Delete those of the canvases `known` for good that are in the trash since then, and the pictures that no other
-// canvas names. What pages left counts as well. Answers what is new.
+// Delete canvases for good, each `known` by which time it was thrown away. What pages left for them goes as well.
+// Answers what is new.
 async function clear({ known }) {
+  try { localStorage.setItem(LITTER, 'yes') } catch {}
+  due = true
   const gone = await at_once(async into => {
-    const log = canvas => done(into('log').index('of').getAll(IDBKeyRange.bound([canvas, 0], [canvas, Infinity])))
-    const [thrown, when, all] = await Promise.all([into('trash').getAllKeys(), into('trash').getAll(), into('canvases').getAllKeys()].map(done))
-    const gone = thrown.filter((canvas, i) => known.some(k => k.canvas === canvas && k.at === when[i]))
-    const aside = of_gone => left().flatMap(left_in).filter(c => gone.includes(c.canvas) === of_gone).flatMap(srcs_of)
-    const named = new Set(aside(true))
+    const [names, all] = await Promise.all([into('trash').getAllKeys(), into('trash').getAll()].map(done))
+    const gone = names.filter((_, i) => known.includes(all[i].id))
     for (const canvas of gone) {
-      for (const { n, text } of await log(canvas)) {
-        for (const src of srcs(text)) named.add(src)
-        into('log').delete(n)
-      }
+      for (const { n } of await log_of(into, canvas)) into('log').delete(n)
       for (const name of ['canvases', 'boards', 'trash']) into(name).delete(canvas)
     }
-    for (const canvas of all.filter(canvas => !gone.includes(canvas))) {
-      if (!named.size) break
-      for (const { text } of await log(canvas)) for (const src of srcs(text)) named.delete(src)
-    }
-    for (const src of aside(false)) named.delete(src)
-    for (const src of named) into('pictures').delete(src)
     return gone
   })
   for (const canvas of gone) localStorage.removeItem(`view/${canvas}`)
@@ -139,6 +168,7 @@ async function clear({ known }) {
     const all = left_in(name), stay = all.filter(c => !gone.includes(c.canvas))
     if (!stay.length) localStorage.removeItem(name); else if (stay.length < all.length) localStorage.setItem(name, JSON.stringify(stay))
   }
+  sweep()
   return tell_tabs(gone, false)
 }
 
@@ -161,10 +191,10 @@ async function keep_all() {
   through = undefined
 }
 
-// After entries that couldn't be kept, the appends for their canvas wait for one that has all of them `again`. Their
-// pictures stay here until then.
+// After entries that couldn't be kept, the appends for their canvas wait for one that has all of them `again`. The
+// pictures they name are needed until then.
 const failed = new Map()
-const fail = ({ canvas, files }) => failed.set(canvas, new Map([...failed.get(canvas) ?? [], ...files]))
+const fail = c => failed.set(c.canvas, [...failed.get(c.canvas) ?? [], ...srcs_of(c)])
 function goes(c) {
   if (c.again) failed.delete(c.canvas)
   if (!c.row || !failed.has(c.canvas)) return true
@@ -196,7 +226,8 @@ const left = () => Object.keys(localStorage).filter(name => name.startsWith(LEFT
 const is_text = x => typeof x === 'string'
 const fits = c => is_text(c.canvas) && (!c.row || typeof c.heard === 'number') && (c.entries ?? []).every(e => is_text(e.key) && is_text(e.text))
 function left_in(name) {
-  try { return JSON.parse(localStorage.getItem(name)).filter(fits) } catch { return [] }
+  // The second version didn't say whether something follows what was there.
+  try { return JSON.parse(localStorage.getItem(name)).filter(fits).map(c => ({ follows: c.heard > 0, ...c })) } catch { return [] }
 }
 const tell_all = news => news.forEach(n => tell({ Stirred: n }))
 const take_up = () => put([]).then(tell_all, () => {})
@@ -218,6 +249,7 @@ async function keep() {
     for (const c of lost) if (c.entries.length) fail(c)
     for (const canvas of new Set(lost.map(c => c.canvas))) tell({ Unkept: { canvas } })
     if (now.some(c => 'trash' in c || c.known)) tell({ Trouble: { why: 'This browser didn’t let the page change what is in the trash.' } })
+    sweep()
     return
   }
   tell_all(news)
@@ -226,11 +258,7 @@ async function keep() {
   navigator.storage?.persist?.()
 }
 
-export function append({ canvas, title, changed, items, ...rest }) {
-  const files = take_hold(srcs_of(rest))
-  for (const src of files.keys()) given.delete(src)
-  ask({ canvas, row: { title, changed, items }, files, ...rest })
-}
+export const append = ({ canvas, title, changed, items, ...rest }) => ask({ canvas, row: { title, changed, items }, ...rest })
 export const board = (canvas, n, text) => ask({ canvas, board: { n, text } })
 export const trash = (canvas, on) => ask({ canvas, trash: on })
 export const empty_trash = known => ask({ known })
@@ -240,7 +268,7 @@ export const empty_trash = known => ask({ known })
 // `localStorage` takes about 5 million characters from all pages together, so five that go at once have room.
 const LEFT = 'left/', ROOM = 1e6
 const under_way = () => [...now, ...asked].filter(c => c.canvas && !c.board)
-const waiting = () => JSON.stringify(under_way().map(({ files, ...c }) => c))
+const waiting = () => JSON.stringify(under_way())
 export function leave() {
   const all = waiting()
   // Counted, for a clock can be put back.
@@ -249,7 +277,7 @@ export function leave() {
 addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) take_up() })
 
 /** Whether the page can go without losing anything: pictures can't be left. */
-export const can_leave = () => !failed.size && !under_way().some(c => c.files?.size) && waiting().length < ROOM
+export const can_leave = () => !failed.size && !under_way().flatMap(srcs_of).some(src => given.has(src)) && waiting().length < ROOM
 
 /** Tell the page of all canvases, once what was asked for before is through. */
 export async function list() {
@@ -257,11 +285,11 @@ export async function list() {
   const all = [], trashed = []
   if (db) try {
     const t = db.transaction(['canvases', 'trash']), [rows, trash] = [t.objectStore('canvases'), t.objectStore('trash')]
-    const [names, kept, gone, when] = await Promise.all([rows.getAllKeys(), rows.getAll(), trash.getAllKeys(), trash.getAll()].map(done))
-    const thrown = new Map(gone.map((name, i) => [name, when[i]]))
+    const [names, kept, gone, times] = await Promise.all([rows.getAllKeys(), rows.getAll(), trash.getAllKeys(), trash.getAll()].map(done))
+    const when = new Map(gone.map((name, i) => [name, times[i]]))
     names.forEach((name, i) => {
       const row = { name, ...kept[i] }
-      if (thrown.has(name)) trashed.push({ row, at: thrown.get(name) }); else if (name !== 'shelf') all.push(row)
+      if (when.has(name)) trashed.push({ row, ...when.get(name) }); else if (name !== 'shelf') all.push(row)
     })
     all.sort((a, b) => b.changed - a.changed)
     trashed.sort((a, b) => b.at - a.at)
@@ -269,8 +297,14 @@ export async function list() {
   tell({ Canvases: { all, trashed } })
 }
 
+let reading = 0
 /** Give the page a canvas, whole or what came after entry `after`, once what was asked for before is through. */
 export async function read(canvas, after) {
+  reading++
+  await give(canvas, after)
+  if (!--reading) sweep()
+}
+async function give(canvas, after) {
   await through
   // Without a database every canvas is there and empty.
   let row = { sure: true }, gone, kept, log = []

@@ -43,7 +43,7 @@ fn World.trash(mut w: World, name: str) needs { Browser, std.sys.Clock, std.sys.
     let _ = w.p.tell(.Stirred { canvas: name.clone(), pictured: false })
 }
 
-fn World.listen(mut w: World) needs { Asked } { for line in Asked.take() { if !w.way.take(w.store, line) { w.said.push(line.clone()) } } }
+fn World.listen(mut w: World) needs { Asked } { for line in Asked.take() { if !w.way.take(line) { w.said.push(line.clone()) } } }
 
 /// The browser keeps what it was asked to, if it has room.
 fn World.keep(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
@@ -52,13 +52,14 @@ fn World.keep(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Rando
     for news in w.way.keep(mut w.store, w.full) { let _ = w.p.tell(news) }
 }
 
-/// The browser keeps what it was asked to, and gives what it was asked for.
+/// The browser keeps what it was asked to, and gives what it was asked for. Nobody else is there.
 fn World.serve(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.keep()
     while w.way.next.len() > 0 { w.keep() }
     for read in std.mem.take(mut w.way.reads) { w.p.read(read.split(" ")[0], if w.keeps { w.store.give(read) } else { .Some(Kept {}) }) }
     if std.mem.replace(mut w.way.lists, false) { let _ = w.p.tell(w.store.list()) }
     w.listen()
+    if w.way.reads.is_empty() { for src in w.store.litter([], w.way.needs()) { let _ = w.store.pics.remove(src) } }
 }
 
 /// Go on until nothing more happens.
@@ -81,7 +82,7 @@ fn World.press(mut w: World, label: str) needs { Browser, Asked, std.sys.Clock, 
 fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     let _ = w.p.tell(.Leave)
     w.listen()
-    let _ = w.store.keep(w.way.left())
+    let _ = w.store.keep(w.way.left(), Set.new())
     w.way = Way.new()
     w.p = Page.new()
     let _ = w.p.tell(.Size { w: 1200.0, h: 800.0, wide: 120, high: 80, dpr: 0.1 })
@@ -203,7 +204,7 @@ test "a canvas comes back from the trash as it was, and is open where it was loo
         let view = pixel.View { cam: pixel.pt(-300.0, 40.0), k: 0.5 }
         w.p.seats[0].desk.view = view
         w.order("trash")
-        assert w.name() == "b" && w.p.bars.facts.trashed == [bars.Thrown { canvas: bars.Canvas { name: "a", title: "Alpha", changed: w.p.bars.facts.trashed[0].canvas.changed, items: 1 }, at: 1 }]
+        assert w.name() == "b" && w.p.bars.facts.trashed == [bars.Thrown { canvas: bars.Canvas { name: "a", title: "Alpha", changed: w.p.bars.facts.trashed[0].canvas.changed, items: 1 }, at: 1, id: "1" }]
         w.p.grant(.BringBack { name: "a" })
         w.rest()
         let now = w.p.seats[0].desk.view
@@ -250,7 +251,7 @@ test "emptying the trash deletes what the person sees in it for good, and no pic
         assert [t.canvas.name.clone() for t in asked] == ["a"] && seen.len() == 3
         // Another page has this out of the trash for a while after the person was asked.
         w.store.throw("d")
-        w.p.grant(.Empty { all: [t.clone() for t in seen if t.canvas.name != "c"] })
+        w.p.grant(.Empty { ids: [t.id.clone() for t in seen if t.canvas.name != "c"] })
         w.rest()
         assert w.name() == "b" && w.is_even() && sorted(w.store.rows.keys()) == ["b", "c", "d"] && w.store.log.all({ e => e.canvas != "a" }) && sorted([t.canvas.name.clone() for t in w.p.bars.facts.trashed]) == ["c", "d"]
         assert sorted(w.store.pics.items()) == sorted(["both.png", red_name()])

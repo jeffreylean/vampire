@@ -94,7 +94,7 @@ test "a picture that was missing once is missing in every file of the canvas fro
 
 test "a file that has changed since it was saved opens as far as it can be read, and the person is told to look it over" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let says = "say “Bats.vampire” isn’t as Vampire saved it. Look over what is on this canvas."
+        let says = "say “Bats.vampire” isn’t as Vampire saved it. Look over the canvas it opened."
         let w = World.new([])
         w.unpack(1.0, false, "{\"title\":\"Bats\",\"items\":[${image("a", "a.png")}]}", [("a.png", png(1))])
         assert w.open_board().title == "Bats" && w.is_even() && w.said.contains(says)
