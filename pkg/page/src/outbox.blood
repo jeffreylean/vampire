@@ -37,7 +37,7 @@ priv const TYPED: f64 = 1000.0
 priv const FIRST: str = "first"
 
 /// The bytes of a picture, which only the browser has: the page gives no text for it.
-priv const PICTURE_LINE: str = "picture/"
+const PICTURE_LINE: str = "picture/"
 
 /// One of `Seat.stows`.
 priv const STOW_LINE: str = "stow/"

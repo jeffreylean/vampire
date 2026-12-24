@@ -7,7 +7,7 @@ fn World.draw_alone(mut w: World, times: u64) needs { Browser, Asked, std.sys.Cl
     for k in 0..times {
         w.draw(pixel.pt(400.0 + (k % 20).to_f32(), 200.0 + (k / 20).to_f32()))
         w.listen()
-        for line in std.mem.take(mut w.asks) { w.p.answer((std.num.parse_u64(line.split(" ")[0]) ?? 0).to_u32(), 0, "") }
+        for line in std.mem.take(mut w.asks) { w.p.answer(id_of(line), 0, "") }
         w.listen()
         pass(20)
     }
@@ -143,12 +143,12 @@ test "words that are being typed are kept at once when the page is hidden or its
             w.write_text("one")
             let _ = w.p.tell(.Words { text: "one, two" })
             w.listen()
-            let was = w.logs.get("a") ?? []
+            let was = w.server.logs.get("a") ?? []
             if hidden { let _ = w.p.tell(.Seen { on: false }) } else {
                 w.trash("a")
                 w.rest()
                 assert w.p.seats[0].name.text == "b"
-                w.logs.insert("a", was)
+                w.server.logs.insert("a", was)
             }
             w.open("b")
             w.rest()
@@ -203,7 +203,7 @@ test "a copy of a canvas has what was on its way to the canvas" {
                 for line in asks {
                     if line.contains("/copy") != copies { continue }
                     let (status, text) = w.reply_to(line)
-                    w.p.answer((std.num.parse_u64(line.split(" ")[0]) ?? 0).to_u32(), status, text)
+                    w.p.answer(id_of(line), status, text)
                 }
             }
             w.rest()

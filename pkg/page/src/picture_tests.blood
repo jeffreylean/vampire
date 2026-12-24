@@ -4,7 +4,7 @@ fn red() -> Vec<u8> { [0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1, 2, 3, 4, 5] }
 
 fn World.drop_red(mut w: World, canvas: str) needs { Browser, std.sys.Clock, std.sys.Random } { w.p.place(canvas, 100.0, 50.0, .Some(pixel.pt(500.0, 300.0)), 0, red()) }
 
-fn World.red_on(w: World, canvas: str) -> Vec<str> { [s.item.src.clone() for s in w.board(canvas).slots if s.item.kind is .Image && w.pics.contains((canvas.clone(), s.item.src.clone()))] }
+fn World.red_on(w: World, canvas: str) -> Vec<str> { [s.item.src.clone() for s in w.board(canvas).slots if s.item.kind is .Image && w.server.pics.contains((canvas.clone(), s.item.src.clone()))] }
 
 test "a picture that is put down without the server outlives the page" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
@@ -35,7 +35,7 @@ test "a picture that couldn't be sent is sent again, and nothing else waits for 
         for _ in 0..40u64 {
             w.listen()
             for line in std.mem.take(mut w.asks) {
-                let id = (std.num.parse_u64(line.split(" ")[0]) ?? 0).to_u32()
+                let id = id_of(line)
                 if line.contains("/send/") && failed < 5 {
                     failed += 1
                     w.p.answer(id, 503, "")
@@ -59,7 +59,7 @@ test "a picture the server refuses is taken back, and the person told" {
         w.rest()
         w.drop_red("a")
         w.listen()
-        let id = (std.num.parse_u64(w.asks[0].split(" ")[0]) ?? 0).to_u32()
+        let id = id_of(w.asks[0])
         w.asks = []
         w.p.answer(id, 415, "{\"error\":\"it is odd\"}")
         w.rest()
