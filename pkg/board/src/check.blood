@@ -54,7 +54,10 @@ fn Entry.keeps_rules(e: Entry) fails { Bad } {
 fn Op.keeps_rules(o: Op) fails { Bad } {
     match o {
         .Put { item, top: _ } => item.keeps_rules(item.kind.fields())?
-        .Set { to } => to.item.keeps_rules(to.has)?
+        .Set { to } => {
+            for r in FIELDS { if to.has.has(r.field) && to.clear.has(r.field) { fail Bad { why: "item ${quoted(to.item.id)}: \"${r.name}\" is given and put back to its default; it can be one of the two" } } }
+            to.item.keeps_rules(to.has)?
+        }
         .Del { id } => check_id(id)?
         .Title { to } => check_length("to", to, TITLE_MAX)?
     }

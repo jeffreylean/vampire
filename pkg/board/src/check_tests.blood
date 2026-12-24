@@ -44,6 +44,15 @@ test "ink always has a point, whichever way it is changed" {
     ] { assert why_not(asked(ops(q.0)?), b) == q.1 }
 }
 
+test "a field is given or put back to its default, never both at once" {
+    let b = made(r#"{"id":"i","kind":"ink","pts":[0,0,1]}"#)?
+    for r in FIELDS {
+        let to = Patch.of(item_at(b, "i"), [r.field])
+        to.clear.add(r.field)
+        assert why_not(asked([.Set { to: move to }]), b) == "op 1: item \"i\": \"${r.name}\" is given and put back to its default; it can be one of the two"
+    }
+}
+
 test "an entry made here is refused for the same reasons as one that is read" {
     let (b, long) = (blank(), "a".repeat(2001))
     let all: Vec<(Entry, str)> = []
