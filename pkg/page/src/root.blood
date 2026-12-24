@@ -23,13 +23,14 @@ pub fn canvas_tell(page: u64, json: [u8]) -> bool needs { Js } {
     provide { Browser.Live, Browser.Clock, Browser.Random } { p.tell(news) }
 }
 
-/// What the browser keeps of a canvas. `there` is 0 when there is none, and 2 when it is in the trash.
+/// What the browser keeps of a canvas. `there` is 0 when there is none, 2 when it is in the trash, and 3 when it was
+/// deleted for good.
 @export("canvas_read")
 pub fn canvas_read(page: u64, canvas: [u8], there: u32, sure: u32, n: f64, board: [u8], log: [u8]) needs { Js } {
     let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
     defer { std.hot.box_put<Page>(page, move p) }
-    let kept: Option<Kept> = if there == 0 { .None } else { .Some(Kept { trashed: there == 2, sure: sure != 0, n: n.to_u64(), board: std.text.from_utf8_lossy(board), log: std.text.from_utf8_lossy(log) }) }
-    provide { Browser.Live, Browser.Clock, Browser.Random } { p.read(std.text.from_utf8_lossy(canvas), kept) }
+    let found: Found = if there == 0 { .Nothing } else if there == 3 { .Deleted } else { .All { kept: Kept { trashed: there == 2, sure: sure != 0, n: n.to_u64(), board: std.text.from_utf8_lossy(board), log: std.text.from_utf8_lossy(log) } } }
+    provide { Browser.Live, Browser.Clock, Browser.Random } { p.read(std.text.from_utf8_lossy(canvas), found) }
 }
 
 @export("canvas_frame")

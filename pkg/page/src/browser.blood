@@ -61,10 +61,9 @@ pub shareable service Browser {
 
 /// Entries for the end of a canvas's log, and the row that the list has of it from then on, by a page that
 /// has heard the log up to entry `heard`. After entries that couldn't be kept, only an append with `again` is
-/// taken: it has all that isn't known to be kept. One that `follows` others is dropped when there is no such
-/// canvas: it was deleted for good.
+/// taken: it has all that isn't known to be kept. One for a canvas that was deleted for good is dropped.
 @derive(Eq, Show, std.Json)
-pub struct Append { canvas: str, title: str, changed: u64, items: u64, heard: u64, again: bool, follows: bool, entries: Vec<LogLine> }
+pub struct Append { canvas: str, title: str, changed: u64, items: u64, heard: u64, again: bool, entries: Vec<LogLine> }
 
 /// An entry as `board.Entry.write` writes it. One whose key is there already is passed over.
 @derive(Eq, Show, std.Json)

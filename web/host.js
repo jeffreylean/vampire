@@ -49,32 +49,55 @@ function address(name, push) {
 const named = () => { const text = location.hash.slice(1); try { return decodeURIComponent(text) } catch { return text } }
 addEventListener('popstate', () => tell({ Went: { name: named() } }))
 
-// Each message is there for a while, below those before it, or until a press takes it away. Those that find no
-// place wait. A page that nobody sees keeps them.
-const said = document.getElementById('say'), PLACES = 3
+// Each message is there for as long as it takes to read, below those before it, or until a press takes it away. Those that
+// find no place between the bars wait.
+const said = document.getElementById('say'), PLACES = 3, BARS = 64
 let to_say = []
 function say(text, quiet) {
   const p = document.createElement('p')
-  p.textContent = text
+  // A name can be longer than the page is wide. Its end may be all that tells it from another.
+  p.textContent = text.replace(/“([^”]{25})[^”]+([^”]{15})”/gu, '“$1…$2”')
   p.className = quiet ? 'quiet' : ''
   p.onclick = () => over(p)
   // The same once more is no other message.
-  for (const x of [...said.children]) if (x.textContent === text) x.remove()
-  to_say = [...to_say.filter(x => x.textContent !== text), p]
+  p.whole = text
+  const others = x => x.whole !== text
+  for (const x of [...said.children]) if (!others(x)) x.remove()
+  to_say = [...to_say.filter(others), p]
   say_next()
 }
+const seen = () => said.querySelectorAll(':not(.quiet)')
+const is_full = () => seen().length > PLACES || seen().length > 1 && said.getBoundingClientRect().top < BARS
 function say_next() {
-  while (to_say.length && (to_say[0].className || said.querySelectorAll(':not(.quiet)').length < PLACES)) {
-    const p = to_say.shift()
+  while (to_say.length) {
+    const p = to_say[0]
     said.append(p)
+    if (!p.className && is_full()) return p.remove()
+    to_say.shift()
     hold(p)
   }
 }
-const hold = p => setTimeout(() => document.hidden ? hold(p) : over(p), 6000)
+// Only the time counts in which the page is seen.
+function hold(p) {
+  let left = Math.max(6, p.textContent.length / 20)
+  clearInterval(p.turn)
+  p.turn = setInterval(() => {
+    if (!p.isConnected) clearInterval(p.turn)
+    else if (!document.hidden && --left <= 0) over(p)
+  }, 1000)
+}
 function over(p) {
   p.remove()
   say_next()
 }
+addEventListener('resize', () => {
+  while (is_full()) {
+    const p = [...seen()].at(-1)
+    p.remove()
+    to_say.unshift(p)
+  }
+  say_next()
+})
 
 const hidden = document.getElementById('buttons')
 
@@ -186,7 +209,7 @@ async function begin() {
   preference()
   motion.addEventListener('change', preference)
   tell({ Open: { name: named(), dark: night.matches, keeps } })
-  store.tabs.onmessage = e => tell({ Stirred: e.data })
+  store.tabs.onmessage = e => store.hear(e.data)
   night.addEventListener('change', () => tell({ Light: { dark: night.matches } }))
 }
 

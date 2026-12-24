@@ -56,10 +56,10 @@ fn World.keep(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Rando
 fn World.serve(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.keep()
     while w.way.next.len() > 0 { w.keep() }
-    for read in std.mem.take(mut w.way.reads) { w.p.read(read.split(" ")[0], if w.keeps { w.store.give(read) } else { .Some(Kept {}) }) }
+    for read in std.mem.take(mut w.way.reads) { w.p.read(read.split(" ")[0], if w.keeps { w.store.give(read) } else { .All { kept: Kept {} } }) }
     if std.mem.replace(mut w.way.lists, false) { let _ = w.p.tell(w.store.list()) }
     w.listen()
-    if w.way.reads.is_empty() { for src in w.store.litter([], w.way.needs()) { let _ = w.store.pics.remove(src) } }
+    w.way.sweep(mut w.store, [])
 }
 
 /// Go on until nothing more happens.
@@ -255,6 +255,23 @@ test "emptying the trash deletes what the person sees in it for good, and no pic
         w.rest()
         assert w.name() == "b" && w.is_even() && sorted(w.store.rows.keys()) == ["b", "c", "d"] && w.store.log.all({ e => e.canvas != "a" }) && sorted([t.canvas.name.clone() for t in w.p.bars.facts.trashed]) == ["c", "d"]
         assert sorted(w.store.pics.items()) == sorted(["both.png", red_name()])
+    }
+}
+
+test "a canvas that was made here is left once another page deletes it for good, also before this one has read it" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        let _ = w.p.tell(.Do { what: "make New" })
+        let made = w.name()
+        w.keep()
+        assert made != "a" && w.store.has(made) && w.p.seats[0].new
+        w.store.throw(made)
+        let known: Vec<str> = ["${w.store.trash.lookup(made) ?? 0}"]
+        let _ = w.store.keep([Change.Empty { known: known.clone() }], Set.new())
+        w.rest()
+        assert w.name() == "a" && w.p.seats.len() == 1 && w.is_even() && w.store.rows.keys() == ["a"]
     }
 }
 
@@ -498,7 +515,7 @@ test "after two hundred entries the board is kept, and a page that opens then re
         assert w.store.boards.lookup("a") is .Some(b) && b.0 == 200
         w.other("a", "more", [put("more", "")?])
         w.open("a")
-        assert w.way.reads == ["a"] && w.store.give("a") is .Some(k) && k.log.starts_with("201 ") && !k.log.contains("\n")
+        assert w.way.reads == ["a"] && w.store.give("a") is .All { kept: k } && k.log.starts_with("201 ") && !k.log.contains("\n")
         w.rest()
         assert w.is_even() && w.open_board().title == "Many" && w.open_board().len() == 8
         // Whoever has read it asks only for what is new.

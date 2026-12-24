@@ -2,8 +2,8 @@
 namespace page
 
 /// `n` is the number of the last entry there ever was, and `thrown` how often something was thrown away. In the trash
-/// each canvas has the number of its time.
-struct Store { log: Vec<Logged>, n: u64, rows: Map<str, Row>, trash: Map<str, u64>, thrown: u64, boards: Map<str, (u64, str)>, pics: Set<str> }
+/// each canvas has the number of its time. `gone` are those that were deleted for good.
+struct Store { log: Vec<Logged>, n: u64, rows: Map<str, Row>, trash: Map<str, u64>, thrown: u64, gone: Set<str>, boards: Map<str, (u64, str)>, pics: Set<str> }
 
 struct Logged { n: u64, canvas: str, key: str, text: str }
 
@@ -11,14 +11,13 @@ struct Logged { n: u64, canvas: str, key: str, text: str }
 enum Change { Append { a: Append }, Board { canvas: str, n: u64, text: str }, Trash { canvas: str, on: bool }, Empty { known: Vec<str> } }
 
 /// What one page has asked for that isn't through yet. `now` is being kept in one go, and `next` is once that
-/// is over. `failed` are the canvases it takes nothing for until all of it comes again, with the pictures that names.
-/// The page has the bytes of the pictures it was `given` until they are kept, and knows the names of those in what was
-/// copied or pasted there, its `clip`.
-struct Way { now: Vec<Change>, next: Vec<Change>, reads: Vec<str>, lists: bool, given: Set<str>, clip: Set<str>, failed: Map<str, Vec<str>> }
+/// is over. `failed` are the canvases it takes nothing for until all of it comes again. The page has the bytes of the
+/// pictures it was `given` until they are kept, and of those it swept.
+struct Way { now: Vec<Change>, next: Vec<Change>, reads: Vec<str>, lists: bool, given: Set<str>, failed: Set<str> }
 
-fn Store.new() -> Store { Store { log: [], n: 0, rows: Map.new(), trash: Map.new(), thrown: 0, boards: Map.new(), pics: Set.new() } }
+fn Store.new() -> Store { Store { log: [], n: 0, rows: Map.new(), trash: Map.new(), thrown: 0, gone: Set.new(), boards: Map.new(), pics: Set.new() } }
 
-fn Way.new() -> Way { Way { now: [], next: [], reads: [], lists: false, given: Set.new(), clip: Set.new(), failed: Map.new() } }
+fn Way.new() -> Way { Way { now: [], next: [], reads: [], lists: false, given: Set.new(), failed: Set.new() } }
 
 /// The pictures that are named in some entries, or in all of the log.
 fn pictures_in(texts: Vec<str>) -> Set<str> {
@@ -40,19 +39,12 @@ fn named_in(all: Vec<Change>) -> Vec<str> {
     move out
 }
 
-/// The pictures that a page has to have there still, whatever else names them.
-fn Way.needs(w: Way) -> Set<str> {
-    let out = w.given.clone()
-    for src in w.clip.items() { out.insert(src.clone()) }
-    for k in w.failed.keys() { for src in w.failed.lookup(k) ?? [] { out.insert(src.clone()) } }
-    for all in [w.now.clone(), w.next.clone()] { for src in named_in(all) { out.insert(src.clone()) } }
-    move out
-}
-
-priv fn Way.fail(mut w: Way, a: Append) {
-    let all = w.failed.lookup(a.canvas) ?? []
-    all.append_move(a.srcs().items())
-    w.failed.insert(a.canvas.clone(), sorted(named(all)))
+/// The only page deletes the pictures that nothing names, but has them from then on.
+fn Way.sweep(mut w: Way, mut s: Store, left: Vec<Change>) {
+    for src in s.litter(left) {
+        let _ = s.pics.remove(src)
+        w.given.insert(src.clone())
+    }
 }
 
 /// Take a line of `Asked` if it is for the store.
@@ -85,10 +77,7 @@ fn Way.go_on(mut w: Way) {
             return
         }
         if c is .Append { a } {
-            if a.again { let _ = w.failed.remove(a.canvas) } else if w.failed.contains(a.canvas) {
-                w.fail(a)
-                continue
-            }
+            if a.again { let _ = w.failed.remove(a.canvas) } else if w.failed.contains(a.canvas) { continue }
         }
         w.now.push(move c)
     }
@@ -101,7 +90,7 @@ fn Way.appends(w: Way) -> bool { w.now.any({ c => c is .Append { .. } }) }
 fn Way.keep(mut w: Way, mut s: Store, full: bool) -> Vec<News> {
     let all = std.mem.take(mut w.now)
     if full && !all.any({ c => c is .Empty { .. } }) {
-        for c in all { if c is .Append { a } && a.entries.len() > 0 { w.fail(a) } }
+        for c in all { if c is .Append { a } && a.entries.len() > 0 { w.failed.insert(a.canvas.clone()) } }
         return [News.Unkept { canvas: name.clone() } for name in named([a.canvas.clone() for c in all if c is .Append { a }])]
     }
     let had = s.pics.len()
@@ -136,20 +125,21 @@ fn Store.keep(mut s: Store, all: Vec<Change>, given: Set<str>) -> Vec<str> {
         match c {
             .Append { a } => {
                 stirred.push(a.canvas.clone())
-                if a.follows && !s.rows.contains(a.canvas) { continue }
+                if s.gone.contains(a.canvas) { continue }
                 s.rows.insert(a.canvas.clone(), Row { name: a.canvas.clone(), title: a.title.clone(), changed: a.changed, items: a.items, sure: s.last(a.canvas) <= a.heard })
                 for e in a.entries { if s.place(e.key) is .None { s.push(a.canvas, e.key, e.text) } }
                 for src in a.srcs().items() { if given.contains(src) { s.pics.insert(src.clone()) } }
             }
-            .Board { canvas, n, text } => if s.rows.contains(canvas) { s.boards.insert(canvas.clone(), (n, text.clone())) }
+            .Board { canvas, n, text } => if !s.gone.contains(canvas) { s.boards.insert(canvas.clone(), (n, text.clone())) }
             .Trash { canvas, on } => {
-                if on { s.throw(canvas) } else { let _ = s.trash.remove(canvas) }
+                if !on { let _ = s.trash.remove(canvas) } else if !s.gone.contains(canvas) { s.throw(canvas) }
                 stirred.push(canvas.clone())
             }
             .Empty { known } => {
                 let gone = [name.clone() for name in s.trash.keys() if known.contains("${s.trash.lookup(name) ?? 0}")]
                 s.log.retain { e => !gone.contains(e.canvas) }
                 for name in gone {
+                    s.gone.insert(name.clone())
                     let _ = (s.rows.remove(name), s.boards.remove(name), s.trash.remove(name))
                 }
                 stirred.append_move(move gone)
@@ -159,10 +149,10 @@ fn Store.keep(mut s: Store, all: Vec<Change>, given: Set<str>) -> Vec<str> {
     named(stirred)
 }
 
-/// The pictures that nothing names: neither what is kept, nor what pages have left, nor what the only page needs.
-fn Store.litter(s: Store, left: Vec<Change>, needs: Set<str>) -> Vec<str> {
+/// The pictures that nothing names: neither what is kept, nor what pages have left.
+fn Store.litter(s: Store, left: Vec<Change>) -> Vec<str> {
     let (kept, going) = (s.srcs(), named_in(left))
-    sorted([src.clone() for src in s.pics.items() if !kept.contains(src) && !going.contains(src) && !needs.contains(src)])
+    sorted([src.clone() for src in s.pics.items() if !kept.contains(src) && !going.contains(src)])
 }
 
 fn Store.push(mut s: Store, canvas: str, key: str, text: str) {
@@ -182,14 +172,14 @@ fn Store.last(s: Store, canvas: str) -> u64 {
 }
 
 /// What `Page.read` is given for a line of `Way.reads`.
-fn Store.give(s: Store, read: str) -> Option<Kept> {
+fn Store.give(s: Store, read: str) -> Found {
     let word = read.split(" ")
     let (row, trashed) = (s.rows.lookup(word[0]), s.trash.contains(word[0]))
-    if row is .None && !trashed { return .None }
+    if row is .None && !trashed { return if s.gone.contains(word[0]) { .Deleted } else { .Nothing } }
     let none: (u64, str) = (0, "")
     let (n, text) = if word.len() > 1 { move none } else { s.boards.get(word[0]) ?? none }
     let after = if word.len() > 1 { std.num.parse_u64(word[1]) ?? 0 } else { n }
-    .Some(Kept { trashed, sure: row is .Some(r) && r.sure, n, board: text, log: std.text.join(["${e.n} ${e.text}" for e in s.log if e.canvas == word[0] && e.n > after], "\n") })
+    .All { kept: Kept { trashed, sure: row is .Some(r) && r.sure, n, board: text, log: std.text.join(["${e.n} ${e.text}" for e in s.log if e.canvas == word[0] && e.n > after], "\n") } }
 }
 
 fn Store.list(s: Store) -> News {

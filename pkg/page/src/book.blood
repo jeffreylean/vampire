@@ -35,6 +35,10 @@ pub struct Row { name: str, title: str, changed: u64, items: u64, sure: bool }
 @derive(std.Json)
 pub struct Thrown { row: Row, at: u64, id: str }
 
+/// What there is of a canvas. With `Nothing` it may be that it isn't kept yet.
+@derive(Eq)
+pub enum Found { Nothing, Deleted, All { kept: Kept } }
+
 /// What the browser keeps of a canvas: whether its row is sure, the board after entry `n` if all was asked
 /// for and there is one, and the entries that follow, one a line with its number before it.
 @derive(Eq)
@@ -124,18 +128,14 @@ priv fn Seat.append(s: Seat, t: u64, again: bool, new: Vec<board.Checked>) needs
         board.Entry { t, ..c.entry().to_owned() }.write(mut text)
         entries.push(LogLine { key: c.entry().key.clone(), text: text.to_str() ?? "" })
     }
-    Browser.append(Append { canvas: s.name.text.clone(), title: on.title.clone(), changed: t, items: on.len(), heard: s.desk.sync.n, again, follows: s.follows(new.len()), entries: move entries })
+    Browser.append(Append { canvas: s.name.text.clone(), title: on.title.clone(), changed: t, items: on.len(), heard: s.desk.sync.n, again, entries: move entries })
 }
 
-/// Whether the log may have something before the last `new` entries that were handed over. The shelf is
-/// never deleted, so what goes on it needs no beginning.
-priv fn Seat.follows(s: Seat, new: u64) -> bool { s.desk.sync.n > 0 || s.desk.sync.out > new || !s.ready && !s.name.is_shelf() }
-
-/// The browser gives what it keeps of a canvas: none when there is no such canvas.
-pub fn Page.read(mut p: Page, canvas: str, kept: Option<Kept>) needs { Browser, std.sys.Clock, std.sys.Random } {
+/// The browser gives what it keeps of a canvas.
+pub fn Page.read(mut p: Page, canvas: str, found: Found) needs { Browser, std.sys.Clock, std.sys.Random } {
     if p.seats.find_index({ s => s.name.text == canvas }) is .Some(i) {
         p.seats[i].reading = false
-        if kept is .Some(k) {
+        if found is .All { kept: k } {
             p.seats[i].new = false
             p.seats[i].trashed = k.trashed
             p.take_in(i, k)
@@ -143,14 +143,14 @@ pub fn Page.read(mut p: Page, canvas: str, kept: Option<Kept>) needs { Browser, 
                 p.keep_view()
                 p.turn_away()
             }
-        } else if p.seats[i].name.is_shelf() { p.take_in(i, Kept {}) } else if !p.seats[i].new {
+        } else if p.seats[i].name.is_shelf() { p.take_in(i, Kept {}) } else if found is .Deleted || !p.seats[i].new {
             if i == 0 { p.turn_away() }
             p.seats.retain { s => s.name.text != canvas }
         }
         p.clear_seats()
         if p.full && !p.seats.any({ s => s.waits() }) {
             p.full = false
-            if kept is .Some(_) { Browser.say("Everything you did here is kept now.", false) }
+            if found is .All { .. } { Browser.say("Everything you did here is kept now.", false) }
         }
     }
     p.rouse()
