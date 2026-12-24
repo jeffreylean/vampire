@@ -160,6 +160,15 @@ test "an undo keeps mine over what it lay over all along, also when somebody has
     }
 }
 
+test "an undo that puts two back keeps each over what it lay over, also when the lower one takes the other along" {
+    let b = heap([("a", 0), ("y", 1), ("b", 2), ("x", 6)])?
+    let mine = b.perform(ops(r#"{"op":"del","id":"b"},{"op":"set","id":"a","to":{"z":5}}"#)?)
+    let _ = b.apply(ops(r#"{"op":"set","id":"x","to":{"z":4}},{"op":"set","id":"y","to":{"z":7}}"#)?)
+    assert stacked(b) == "x a y"
+    let _ = b.apply(b.inverse(mine))
+    assert stacked(b) == "x a y b"
+}
+
 test "an undo leaves an item where somebody put it since, however far my step had moved it" {
     let items: Vec<(str, u64)> = [("i${10 + n}", n) for n in 0..30u64]
     let b = heap(items)?

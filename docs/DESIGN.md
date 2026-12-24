@@ -186,8 +186,9 @@ somebody makes room next to it.
 **Where a layer goes back to.** What counts is which items lie over and under which. A number is only how a
 place is written down. So of all items that nobody else has moved, made or taken away since, an undo puts
 those you moved or took away over and under the same ones as before. The order of all items that you didn't
-move stays as others left it. An item that somebody else moved stays on the side of yours that it was on all
-along, unless an item that nobody else moved comes between them.
+move stays as others left it. An item that your deed knows and that somebody else moved stays on the side of
+yours that it was on all along, unless something comes between them that nobody else moved or that is newer
+than your step.
 
 A `Deed` has the items its ops named, as they were before and after. If they moved or took away an item, it
 also has the 8 nearest others on each side of the places the item lay at before and after, by id with their
@@ -218,8 +219,11 @@ histories, and they ask for different things:
 - You bring `a` over `b`, and somebody moves `a` too, but among the others it lies as you left it. Say they put
   a new `n` on top and lift `a` over that, or lift `a` over `c` and then take `c` away. To all that your deed
   knows, nobody moved `a`, so it goes back under `b`.
-- You take away the item on top and somebody makes another, which gets the same layer. Your deed doesn't know
-  the new one, so after an undo the id decides which of the two is on top.
+- You take away the item on top and somebody makes another, which gets the same layer. Or your item leaves its
+  layer, and somebody moves one there from further away than the 8 noted. Your deed doesn't know that other one,
+  so after an undo the id decides which of the two is on top.
+- One entry of yours makes `n` and moves `a`, and somebody moves `n`. The two never lay together before that
+  entry, so `a` goes by its old layer.
 - All 8 noted on one side have been taken away or moved, and those beyond have other layers by now. Then the
   item may go back to the wrong side of those beyond.
 

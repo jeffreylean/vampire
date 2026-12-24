@@ -140,9 +140,9 @@ priv fn Moves.is_under(m: Moves, other: Item, i: Spot) -> Option<bool> {
     .Some(if now == is_lower(o.now, o.id, left, i.id) { was } else { now })
 }
 
-priv fn Board.seat(b: Board, rest: Vec<u64>, m: Moves, i: Spot) -> u64 {
+priv fn Board.seat(b: Board, rest: Vec<u64>, m: Moves, i: Spot, seat_below: u64) -> u64 {
     let over = std.slice.partition_point(m.by_nobody, { s => is_lower(s.old, s.id, i.old, i.id) })
-    let low = if over > 0 { b.rank_in(rest, m.by_nobody[over - 1].now, m.by_nobody[over - 1].id) + 1 } else { 0 }
+    let low = std.num.max(seat_below, if over > 0 { b.rank_in(rest, m.by_nobody[over - 1].now, m.by_nobody[over - 1].id) + 1 } else { 0 })
     let high = if over < m.by_nobody.len() { b.rank_in(rest, m.by_nobody[over].now, m.by_nobody[over].id) } else { rest.len() }
     let by_layer = std.num.min(std.num.max(b.rank_in(rest, i.old, i.id), low), high)
     let out = by_layer
@@ -174,7 +174,11 @@ fn Board.layers_back(b: Board, d: Deed) -> Map<str, f32> {
     lowest_first(mut back)
     let rest = [s for s in b.order if !is_lifted[s]]
     let (all, needs, next): (Vec<Spot>, Vec<Option<Push>>, u64) = ([], [], 0)
-    let seats = [b.seat(rest, moves, i) for i in back]
+    let (seats, highest): (Vec<u64>, u64) = ([], 0)
+    for i in back {
+        highest = b.seat(rest, moves, i, highest)
+        seats.push(highest)
+    }
     for r in 0..=rest.len() {
         while next < back.len() && seats[next] <= r {
             all.push(back[next].clone())

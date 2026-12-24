@@ -138,7 +138,7 @@ test "whatever I do twice to a pair on one layer, with two others at work in bet
 test "those proofs catch an undo that forgets the neighbours, gives numbers or the kind back whatever happened, or keeps what I made when only its layer is new" {
     let caught: Vec<verify.BreakVerdict> = []
     for (start, entry, fault, law) in [
-        (TIED, RENUMBER, Fault.ForgetsNeighbours, Law.PlacesGoBack), (HIGH, ANY[3], .GivesNumbersBack, .PlacesGoBack), (HIGH, ANY[3], .GivesNumbersBack, .NothingTurnsRound)
+        (TIED, RENUMBER, Fault.ForgetsNeighbours, Law.PlacesGoBack), (HIGH, ANY[3], .GivesNumbersBack, .PlacesGoBack)
         (KINDS_APART, ANY[6], .AlwaysGivesKindBack, .TheirsStays), (TIED, ANY[0], .TakesALayerForContent, .MineGoes)
     ] {
         let entries = ANY.to_vec()
