@@ -19,7 +19,7 @@ priv fn name_of(bytes: [u8]) -> Option<str> {
 
 /// Put down a picture on a canvas, the `nth` of several, `at` a point of the page or where there is room.
 pub fn Page.place(mut p: Page, canvas: str, w: f32, h: f32, at: Option<pixel.Pt>, nth: u32, bytes: [u8]) needs { Browser, std.sys.Clock, std.sys.Random } {
-    if name_of(bytes) is .Some(src) && Name.of(canvas) is .Some(name) {
+    if name_of(bytes) is .Some(src) && p.has_canvas() && Name.of(canvas) is .Some(name) {
         p.fetch(name)
         Browser.own(src, bytes)
         if p.seat(name) is .Some(i) { p.seats[i].put_down(src, w, h, at, nth) }

@@ -98,3 +98,16 @@ test "a picture that is put down while words are being typed costs none of them"
         assert w.red_on("a").len() == 1 && w.board("a").slots.any({ s => s.item.text == "some words" })
     }
 }
+
+test "what is put on a page that has no canvas is refused, and the person told" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("")
+        let _ = w.p.tell(.Paste { words: "early", items: "" })
+        w.drop_red("")
+        w.listen()
+        assert [s.clone() for s in w.said if s.starts_with("say ")].len() == 2
+        w.rest()
+        assert w.p.seats[0].ready && w.board("a").len() == 0 && w.store.trays.len() == 0
+    }
+}

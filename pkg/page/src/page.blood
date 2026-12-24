@@ -205,7 +205,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Reach { nth } => p.bars.reach(if nth is .Some(n) && p.buttons.get_view(n) is .Some(b) { .Some(b.spot.clone()) } else { .None }, mut p.seats[0].desk)
         .Slide { nth, to } => if p.buttons.get_view(nth) is .Some(b) { p.bars.slide_to(b.spot, to, mut p.seats[0].desk) }
         .Clip { cut } => p.clip(cut)
-        .Paste { words, items } => p.seats[0].desk.paste(if items.is_empty() { words } else { items })
+        .Paste { words, items } => if p.has_canvas() { p.seats[0].desk.paste(if items.is_empty() { words } else { items }) }
         .Lost { src, none, .. } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
         .Trouble { why } => Browser.say(why, false)
         .Stream { event, text } => p.streamed(event, text)
@@ -363,6 +363,13 @@ fn Page.light(mut p: Page, dark: bool) needs { Browser } {
 fn Page.show_seat(mut p: Page) {
     p.glass.show_board(p.seats[0].desk.shown, p.bars.facts.dark)
     p.bars.stale = true
+}
+
+/// Whether there is a canvas to put things on. If not, the person is told.
+fn Page.has_canvas(p: Page) -> bool needs { Browser } {
+    let none = p.seats[0].name.is_none()
+    if none { Browser.say("There is no canvas open to put that on.", false) }
+    !none
 }
 
 fn Page.seat(p: Page, name: Name) -> Option<u64> { p.seats.find_index({ s => s.name == name }) }
