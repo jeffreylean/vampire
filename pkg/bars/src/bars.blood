@@ -246,6 +246,7 @@ pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Cloc
             b.in_front() { mut f => f.at = .Some(at) }
         }
         .Refused { why } => b.note = .Some(Note { text: "That change couldn’t be kept, and was undone: $why", until: b.now + 9000.0 })
+        .Shortened { why } => b.note = .Some(Note { text: why.clone(), until: b.now + 9000.0 })
     }
 }
 

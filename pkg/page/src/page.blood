@@ -263,7 +263,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
         let asks: Vec<desk.Ask> = []
         for s in mut p.seats { asks.append_move(s.desk.take_asks()) }
         for a in asks {
-            if a is .Refused { why } { Browser.say("That change was undone: $why", true) }
+            if a is .Refused { why } { Browser.say("That change was undone: $why", true) } else if a is .Shortened { why } { Browser.say(why, true) }
             p.bars.ask(a, mut p.seats[0].desk)
         }
         let wishes = p.bars.take_wishes()

@@ -90,6 +90,8 @@ pub enum Ask {
     Menu { at: pixel.Pt }
     /// A change, or a part of one, couldn't be kept. What of it was shown has been taken back.
     Refused { why: str }
+    /// Words were too long, and only their beginning was taken.
+    Shortened { why: str }
 }
 
 /// A desk on a canvas. `by` is who works at it.

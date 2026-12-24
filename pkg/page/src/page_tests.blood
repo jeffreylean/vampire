@@ -406,6 +406,19 @@ test "an address that can't be a canvas's name is said, and goes into no request
     }
 }
 
+test "words that are too long say that their end was left out, and not that they were undone" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        let why = "A text can have at most 100000 bytes, so the end was left out"
+        let _ = w.p.tell(.Paste { words: "a".repeat(100_001), items: "" })
+        assert w.p.bars.note is .Some(n) && n.text == why
+        w.rest()
+        assert w.said.contains("say $why") && w.board("a").slots[0].item.text.len() == 100_000
+    }
+}
+
 test "throwing away the only canvas makes one new one" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         for news_first in [true, false] {

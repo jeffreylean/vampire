@@ -51,7 +51,7 @@ fn Desk.words(mut d: Desk, now: str) {
 
 fn cut_at(text: str, most: u64) -> str { text[0..text.floor_char_boundary(pixel.least(text.len(), most))].clone() }
 
-fn cut_short(what: str, most: u64) -> Ask { .Refused { why: "$what can have at most $most bytes; the rest is left out" } }
+fn cut_short(what: str, most: u64) -> Ask { .Shortened { why: "$what can have at most $most bytes, so the end was left out" } }
 
 fn Desk.type_ops(d: Desk, was: board.Item, made: bool, text: str) -> Vec<board.Op> {
     let i = was.clone()

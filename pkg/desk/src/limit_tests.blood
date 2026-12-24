@@ -18,7 +18,7 @@ fn Hands.answers(mut h: Hands) -> Vec<str> needs { std.sys.Clock } {
 
 fn Hands.told(mut h: Hands) -> u64 {
     let n: u64 = 0
-    for a in h.d.take_asks() { if a is .Refused { .. } { n += 1 } }
+    for a in h.d.take_asks() { if a is .Refused { .. } | .Shortened { .. } { n += 1 } }
     n
 }
 
