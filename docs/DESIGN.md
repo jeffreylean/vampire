@@ -160,7 +160,11 @@ and apply each inverse before working out the next.
 undo is on its way to the server, the undo wins and their change is lost. One that got no answer counts as on
 its way, since the server may have it. `World.undos_on_their_way` in
 `pkg/desk/src/play_tests.blood` and `is_known_gap` in `pkg/desk/src/proof_tests.blood` leave these cases
-out. Stage 2 moves the check to the server.
+out, and the one world of the proof where requests are lost doesn't ask what an undo spares. Stage 2 moves
+the check to the server.
+
+Someone else's undo isn't spared where it put your own change back: undoing that change takes it away again.
+`Moment.spares_others` leaves that out too.
 
 Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
 too, so a page and the server never differ by a rounding.
