@@ -3,7 +3,7 @@ namespace bars
 fn Seat.outcome(s: Seat) -> str {
     let b = s.b
     let lit = if b.here.front is .Some(f) { "${f.what} ${f.sub} ${f.row} ${f.going}" } else { "nothing" }
-    "$lit ${b.shelf} ${b.low} ${b.is_hunting()} ${b.file} ${b.some} ${b.night} ${s.wishes} ${s.d.tool} ${s.d.keep} ${s.d.picked.items()} ${s.d.grid} ${s.d.snap} ${s.undos()} ${s.item("a").alpha} ${s.item("a").width} ${s.item("a").hue}"
+    "$lit ${b.shelf} ${b.low} ${b.is_hunting()} ${b.file} ${b.some} ${b.night} ${"${s.wishes}".replace("${s.d.free_spot()}", "the middle")} ${s.d.tool} ${s.d.keep} ${s.d.picked.items()} ${s.d.grid} ${s.d.snap} ${s.undos()} ${s.item("a").alpha} ${s.item("a").width} ${s.item("a").hue}"
 }
 
 fn Seat.tap(mut s: Seat, by: desk.Pointer, at: pixel.Pt) needs { std.sys.Clock, std.sys.Clock.TestControl } {

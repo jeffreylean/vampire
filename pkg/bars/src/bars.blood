@@ -50,7 +50,8 @@ pub enum Wish {
     Snapshot
     Cut
     Copy
-    Paste
+    /// Paste at a place on the page: hand it to `Bars.landing` once the clipboard is read.
+    Paste { at: pixel.Pt }
     /// Save a file of everything or of the selection, or put a picture of it on the clipboard.
     Save { as: File, picked: bool, dark: bool }
     CopyPicture { picked: bool, dark: bool }
@@ -170,9 +171,14 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
     b.now = desk.now_ms()
     b.arrive()
     match e {
-        .Down { id, by, button, at, .. } => b.down(id, by is .Touch, button, at, mut d)
+        .Down { id, by, button, at, .. } => {
+            let mine = b.down(id, by is .Touch, button, at, mut d)
+            if !mine { b.here.pointer = .Some(at) }
+            mine
+        }
         .Move { id, at, .. } => {
-            b.here.pointer = .Some(at)
+            // A finger that is lifted from a button points at nothing: what it touched last on the canvas still counts.
+            if !(b.finger && b.ours.contains(id)) { b.here.pointer = .Some(at) }
             if b.here.front is .Some(f) && f.wheel_key && f.at is .Some(from) {
                 b.flick(from, at)
                 return true
@@ -186,6 +192,7 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
             true
         }
         .Leave => {
+            b.here.pointer = .None
             b.leave()
             false
         }
@@ -226,7 +233,7 @@ pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Cloc
         .Do { act } => match act {
             .Cut => b.wishes.push(.Cut)
             .Copy => b.wishes.push(.Copy)
-            .Paste => b.wishes.push(.Paste)
+            .Paste => b.wishes.push(.Paste { at: b.landing(d, .None) })
             .Link => b.show(.Link, mut d)
             .Help => b.show(.Keys, mut d)
             .Search => b.search(mut d)
@@ -242,18 +249,24 @@ pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Cloc
     }
 }
 
-/// Lay out again if anything shown here has changed, and tell the desk what the bars cover, so that what is
-/// found, put down or zoomed to can be seen. Answers the part of the page to draw again.
+/// Lay out again if anything shown here has changed, and tell the desk how much of each side the bars cover, so
+/// that what is found or zoomed to can be seen. Answers the part of the page to draw again.
 pub fn Bars.tick(mut b: Bars, mut d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
     let out = b.refresh(d)
     let (top, right, bottom, left) = b.sides()
     let _ = d.feed(.Size { w: b.page.x, h: b.page.y, top, right, bottom, left })
-    d.hand.hidden = b.covers(d.hand.at)
     out
 }
 
+/// Where on the page to put something down: `at` a place that was pointed out, or where the pointer is now.
+/// When it is off the page, or a bar lies there, that is the middle.
+pub fn Bars.landing(b: Bars, d: desk.Desk, at: Option<pixel.Pt>) -> pixel.Pt {
+    let on = (if at is .Some(_) { at } else { b.here.pointer }) ?? return d.free_spot()
+    if !board.holds(box(0.0, 0.0, b.page.x, b.page.y), on) || b.covers(on) { d.free_spot() } else { on }
+}
+
 /// Whether one of the bars lies at a place on the page. What goes away by itself, or with the next press, doesn't count.
-pub fn Bars.covers(b: Bars, at: pixel.Pt) -> bool { b.panes.any({ p => !(p.name is .Pop | .Sub | .Offer | .Note | .Ghost | .Tip) && board.holds(p.box, at) }) }
+priv fn Bars.covers(b: Bars, at: pixel.Pt) -> bool { b.panes.any({ p => !(p.name is .Pop | .Sub | .Offer | .Note | .Ghost | .Tip) && board.holds(p.box, at) }) }
 
 priv fn Bars.refresh(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
     b.now = desk.now_ms()

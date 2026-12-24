@@ -109,9 +109,6 @@ pub fn Desk.cut_text(mut d: Desk) -> str {
     move out
 }
 
-/// Where on the page something goes that has no place of its own: where the hand was last, if that is seen.
-pub fn Desk.landing(d: Desk) -> pixel.Pt { if !d.hand.hidden && board.holds(pixel.Box { x: 0.0, y: 0.0, w: d.page.x, h: d.page.y }, d.hand.at) { d.hand.at } else { d.free_spot() } }
-
 /// The place on the page for what nobody points a place out for. A bar may open at a side with it, so it is
 /// half way across the page, not half way across what is clear now.
 pub fn Desk.free_spot(d: Desk) -> pixel.Pt { pixel.pt(d.page.x * 0.5, d.middle().y) }
@@ -122,15 +119,15 @@ priv fn Desk.put_one(mut d: Desk, move i: board.Item, at: pixel.Pt) {
 }
 
 /// Put text from the clipboard on the canvas: copied items as they were, a web address as a text
-/// that links to it, and anything else as a text.
-pub fn Desk.paste(mut d: Desk, text: str) {
+/// that links to it, and anything else as a text. Its middle comes to a point of the page.
+pub fn Desk.paste(mut d: Desk, text: str, at: pixel.Pt) {
     if text.trim().is_empty() || d.is_dragging() { return }
     if !(d.doing is .Nothing) { d.finish() }
     if text.trim().starts_with("{") {
         let c = try { board.Canvas.read(text)? } catch { board.Bad { why: _ } => board.Canvas { name: "", title: "", n: 0, items: [] } }
         if c.items.len() > 0 {
             let ids = [i.id.clone() for i in c.items]
-            d.put_from(board.Board.of(move c, d.shown.measure.clone()), ids, d.plane(d.landing()))
+            d.put_from(board.Board.of(move c, d.shown.measure.clone()), ids, d.plane(at))
             return
         }
     }
@@ -140,7 +137,7 @@ pub fn Desk.paste(mut d: Desk, text: str) {
     if i.text.len() < words.len() { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
     if words.contains("://") && is_word(words) && read_link(words) is .Link { to, .. } { i.link = "$to" }
     if i.fit(d.shown.measure).w > 640.0 { i.w = 640.0 }
-    d.put_one(move i, d.landing())
+    d.put_one(move i, at)
 }
 
 /// Put items of another board on this one, as new ones with their middle at a point of the plane.
@@ -176,7 +173,7 @@ pub fn Desk.set_link(mut d: Desk, link: str, title: str) {
         let i = d.styled(.Card)
         i.text = title.clone()
         i.link = move to
-        d.put_one(move i, d.landing())
+        d.put_one(move i, d.free_spot())
         return
     }
     if !d.any_free() { return d.asks.push(.Refused { why: "what you selected is locked" }) }

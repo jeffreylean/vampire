@@ -85,7 +85,7 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
         p.taps.push(Tap { does: .Stand, label: if b.standing() is .Away { "The server can’t be reached. Your work is kept here and sent later" } else { "Saving" }, box: box(end, press.y, state, side), tip: b.standing() is .Away })
         end += state
     }
-    p.box = box(x, press.y, end - x, press.h)
+    p.box = if b.narrow() { back } else { box(x, press.y, end - x, press.h) }
     move p
 }
 

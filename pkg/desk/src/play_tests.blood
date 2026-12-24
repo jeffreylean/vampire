@@ -195,7 +195,7 @@ fn World.play(mut w: World, i: u64) needs { Watch } {
         5 => {
             let text = if w.dice.roll(3) == 0 { "pasted" } else if w.dice.roll(4) == 0 { w.desks[i].d.cut_text() } else { w.desks[i].d.copy_text() }
             w.turn()
-            w.desks[i].d.paste(text)
+            w.desks[i].d.paste(text, w.desks[i].d.free_spot())
         }
         6 => {
             let it = board.Item.new("", .Rect)

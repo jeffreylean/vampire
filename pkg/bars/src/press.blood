@@ -341,8 +341,10 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
     let typed = d.doing is .Type { .. }
     match does {
         .Act { act } => {
+            let at: Option<pixel.Pt> = if b.here.front is .Some(f) { f.at } else { .None }
             if b.is_list() || b.is_open(.Keys) { b.shut(mut d) }
-            d.act(act)
+            // By the time the clipboard is read, the pointer is elsewhere.
+            if act is .Paste { b.wishes.push(.Paste { at: at ?? d.free_spot() }) } else { d.act(act) }
         }
         .Show { open } => {
             if b.is_open(open) { b.shut(mut d) } else { b.show(open, mut d) }

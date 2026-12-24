@@ -85,7 +85,7 @@ test "text that is pasted links only when it is an address and nothing else" {
     provide { std.sys.Clock.Test } {
         for q in [("https://example.com/a", "https://example.com/a"), ("HTTP://example.com", "http://example.com"), ("https://example.com is down", ""), ("https://a.b\nhttps://c.d", ""), ("main.go:12", ""), ("notes.txt", ""), ("https://", "")] {
             let h = sit(PAIR, 1.0)?
-            h.d.paste(q.0)
+            h.d.paste(q.0, h.d.free_spot())
             assert h.one().text == q.0 && h.one().link == q.1 && h.answers() == [""] && h.told() == 0
         }
     }

@@ -32,7 +32,7 @@ test "what is found, put down, pasted or zoomed to is clear of the bars, also of
                     match how {
                         "find" => assert s.press("Find") && s.type("ball")
                         "take" => s.b.press(.Take { id: "t1" }, mut s.d)
-                        "paste" => s.d.paste("Something to read")
+                        "paste" => s.d.paste("Something to read", s.b.landing(s.d, .None))
                         _ => {
                             s.d.pick(["c"])
                             s.d.act(.ZoomPicked)
@@ -48,10 +48,16 @@ test "what is found, put down, pasted or zoomed to is clear of the bars, also of
     }
 }
 
-test "what is pasted goes where the pointer was last on the canvas, wherever that can still be seen" {
+/// Paste a word as the page does, `at` a place that was pointed out or where the pointer is. Answers where it is.
+fn Seat.paste(mut s: Seat, at: Option<pixel.Pt>) -> pixel.Pt {
+    s.d.paste("x", s.b.landing(s.d, at))
+    s.over(if s.d.picked.items().len() == 1 { s.d.picked.items()[0] } else { "" })
+}
+
+test "what is pasted goes where the pointer is, and to the middle where it couldn’t be seen" {
     provide { std.sys.Clock.Test } {
         let wrong = ""
-        for (w, h) in [(390.0f32, 844.0f32), (720.0, 800.0), (820.0, 1180.0), (1280.0, 800.0)] {
+        for (w, h) in [(390.0f32, 844.0f32), (500.0, 800.0), (720.0, 800.0), (1280.0, 800.0)] {
             for picked in ["", "a", "locked"] {
                 for shelf in [false, true] {
                     let s = sit(r#"{"id":"a","x":-900,"y":300},{"id":"locked","x":-900,"y":600,"lock":true}"#, w, h)?
@@ -61,20 +67,42 @@ test "what is pasted goes where the pointer was last on the canvas, wherever tha
                     if shelf { assert s.press("Shelf") }
                     for i in 0..80u64 {
                         let at = pixel.pt(w * ((i % 8).to_f32() + 0.5) / 8.0, h * ((i / 8).to_f32() + 0.5) / 10.0)
-                        if s.b.pane_at(at) is .Some(_) { continue }
-                        let t = Seat { b: s.b.clone(), d: s.d.clone(), wishes: [] }
-                        if i % 2 == 0 { let _ = t.point(at) } else {
-                            t.click(at, 2)
-                            assert t.press("Paste") && t.wishes == [Wish.Paste]
+                        for how in ["move", "menu", "closed menu", "leave"] {
+                            let t = Seat { b: s.b.clone(), d: s.d.clone(), wishes: [] }
+                            if how == "menu" && t.b.pane_at(at) is .Some(_) { continue }
+                            if how == "closed menu" { t.click(t.d.free_spot(), 2) }
+                            let _ = t.point(at)
+                            if how == "leave" { let _ = t.tell(.Leave) }
+                            if how == "closed menu" { let _ = t.key("Escape", NONE) }
+                            let from: Option<pixel.Pt> = .None
+                            if how == "menu" {
+                                t.click(at, 2)
+                                assert t.press("Paste")
+                                let _ = t.point(pixel.pt(at.x + 60.0, at.y))
+                                if t.wishes[0] is .Paste { at: k } { from = .Some(k) }
+                            }
+                            let to = if how == "leave" || t.b.pane_at(at) is .Some(_) { t.d.free_spot() } else { at }
+                            let got = t.paste(from)
+                            if board.far(board.from_to(got, to)) > 1.0 { wrong.push("\n$w x $h, $picked picked, shelf $shelf, $how: $to went to $got") }
                         }
-                        t.d.paste("x")
-                        let got = t.over(if t.d.picked.items().len() == 1 { t.d.picked.items()[0] } else { "" })
-                        if board.far(board.from_to(got, at)) > 1.0 { wrong.push("\n$w x $h, $picked picked, shelf $shelf: $at went to $got") }
                     }
                 }
             }
         }
         assert wrong == ""
+    }
+}
+
+test "a finger that pressed a button leaves what it pointed at on the canvas" {
+    provide { std.sys.Clock.Test } {
+        let s = sit("", 390.0, 844.0)?
+        let on = pixel.pt(120.0, 400.0)
+        s.tap(.Touch, on)
+        let button = s.at("Switch to night colours")
+        let _ = s.tell(.Down { id: 1, by: .Touch, button: 0, at: button, press: 0.5, mods: NONE })
+        let _ = s.point(pixel.pt(button.x + 2.0, button.y))
+        let _ = s.up(button)
+        assert board.far(board.from_to(s.paste(.None), on)) < 1.0
     }
 }
 
@@ -86,10 +114,40 @@ test "what is pasted after a bar has opened over the pointer can be seen" {
             let _ = s.point(pixel.pt(w * 0.1, 500.0))
             let _ = s.frame(16)
             if w < 640.0 { assert s.press("Style") }
-            s.d.paste("x")
+            let _ = s.paste(.None)
             let _ = s.frame(16)
             assert s.over_picked() == ""
         }
+    }
+}
+
+test "nothing is put down behind what the bars paint" {
+    provide { std.sys.Clock.Test } {
+        let t = pixel.Type.new()
+        let wrong = ""
+        for (w, h) in [(360.0f32, 640.0f32), (390.0, 844.0), (600.0, 900.0), (720.0, 800.0), (1280.0, 800.0)] {
+            for open in ["", "Style", "Shelf", "Find"] {
+                let s = sit(PAIR, w, h)?
+                s.d.pick(["a"])
+                let _ = s.frame(16)
+                if open == "Style" && w >= 640.0 { continue }
+                if !open.is_empty() { assert s.press(open) }
+                let page = pixel.Surface.new(w.to_u64(), h.to_u64())
+                page.clear(0xff80_8080)
+                s.b.draw(mut page, 1.0, mut t, pixel.Pictures.new())
+                let behind: u64 = 0
+                for i in 0..page.px.len() {
+                    // Not a shadow, nor the soft edge of a line.
+                    let far: i32 = 0
+                    for by in [0u32, 8, 16] { far += ((page.px[i] >> by & 255).to_i32() - 128).abs() }
+                    if far < 150 { continue }
+                    let at = pixel.pt((i % page.w).to_f32() + 0.5, (i / page.w).to_f32() + 0.5)
+                    if s.b.landing(s.d, .Some(at)) == at { behind += 1 }
+                }
+                if behind > 0 { wrong.push("\n$w x $h, $open open: $behind pixels") }
+            }
+        }
+        assert wrong == ""
     }
 }
 

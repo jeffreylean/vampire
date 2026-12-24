@@ -170,7 +170,7 @@ test "copied items come back whole, with new ids, their groups and the arrows be
             h.d.pick(["a", "b", "w", "v"])
             let text = h.d.copy_text()
             h.point(500.0, 500.0)
-            h.d.paste(text)
+            h.d.paste(text, h.d.hand.at)
             assert h.sent() == 1 && h.d.sync.base.len() == 9 && h.d.picked.len() == 4
             let new = [h.item(id) for id in h.d.picked.items_view()]
             assert new[0].text == "\"q\"" && new[0].group.ends_with("/${new[0].group.split("/")[1]}") && new[1].group == new[0].group.split("/")[0] && new[1].group != "g"
@@ -215,13 +215,13 @@ test "pasting words, an address, and nothing of use" {
     provide { std.sys.Clock.Test } {
         let h = sit("", 1.0)?
         h.point(300.0, 300.0)
-        h.d.paste("Some words\nand more")
+        h.d.paste("Some words\nand more", h.d.free_spot())
         assert h.one().kind is .Text && h.one().text == "Some words\nand more" && h.one().link == ""
-        h.d.paste("https://example.com/a?b=c")
+        h.d.paste("https://example.com/a?b=c", h.d.free_spot())
         assert h.one().link == "https://example.com/a?b=c" && h.one().text == h.one().link
-        h.d.paste("{\"items\":[{\"kind\":\"what\"}]}")
+        h.d.paste("{\"items\":[{\"kind\":\"what\"}]}", h.d.free_spot())
         assert h.one().text.starts_with("{") && h.sent() == 3
-        h.d.paste("   ")
+        h.d.paste("   ", h.d.free_spot())
         assert h.sent() == 3
     }
 }
@@ -251,7 +251,7 @@ test "bigger text, links, pictures and a card for a link" {
         h.d.clear_picked()
         h.d.set_link("canvas:other", "Other")
         assert h.one().kind is .Card && h.one().text == "Other" && h.one().link == "canvas:other"
-        h.d.place_image("p.png", 4000.0, 2000.0, h.d.landing())
+        h.d.place_image("p.png", 4000.0, 2000.0, h.d.free_spot())
         assert h.one().kind is .Image && near(h.box(h.one().id).w / h.box(h.one().id).h, 2.0) && h.box(h.one().id).w <= 800.0
     }
 }

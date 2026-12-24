@@ -305,8 +305,9 @@ goes straight to its new position.
 
 **What is found, put down, pasted or zoomed to** goes to the middle of what the bars leave clear, also those
 that are open just now: `Bars.tick` tells the desk how much they cover. A view that is on its way there
-follows when a bar opens or grows meanwhile. What is pasted where the pointer was last stays there, unless one
-of the bars lies there now.
+follows when a bar opens or grows meanwhile. What is pasted goes where the pointer is, from a menu where that was
+opened, and what is dropped stays where it is dropped. `Bars.landing` says where: the bars hear every move of the
+pointer. If one of them lies there, or the pointer has left the page, that is the middle.
 
 **Who has the keys** is one value in the bars. While a sheet or a menu is in front, it has them all; then
 one button of a bar, the search, or the canvas. What closes gives them back to the button that opened it,
