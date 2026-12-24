@@ -11,7 +11,7 @@ priv struct Stop { why: str }
 
 priv const NO_LIMIT: u64 = std.u64.MAX
 
-priv const BODY_MAX: u64 = std.num.max(OPS_BYTES, ASSET_BYTES)
+priv const BODY_MAX: u64 = std.num.max(board.ENTRY_BYTES, ASSET_BYTES)
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let o: Options = try { cli.try_parse_env_as<Options>("vampire", "")? } catch { u => return cli.report(u) }

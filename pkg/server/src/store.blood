@@ -24,7 +24,6 @@ priv struct About { size: u64, written: i64, title: str, changed: u64, items: u6
 struct Asset { src: str, w: u32, h: u32 }
 
 priv const OPEN_MAX: u64 = 16
-priv const TITLE_MAX: u64 = 200
 priv const SIDE_MAX: u32 = 32768
 /// The fewest bytes that a chunk of a PNG or WebP file can have.
 priv const CHUNK_BYTES: u64 = 8
@@ -84,6 +83,7 @@ fn Store.add(mut s: Store, name: str, move e: board.Entry) -> (Taken, Option<str
 {
     let i = s.at(name)?
     try { s.open[i].add(move e)? } catch {
+        board.Bad { why } => fail Refusal { status: 400, why }
         std.sys.IoError { kind, path } => {
             s.forget(name)
             fail std.sys.IoError { kind, path }
@@ -120,7 +120,7 @@ priv fn Store.row(s: Store, name: str) -> Row needs { std.sys.Fs, std.sys.Stdio 
 }
 
 fn Store.make(s: Store, title: str) -> Named needs { std.sys.Fs, std.sys.Clock } fails { Refusal, std.sys.IoError } {
-    if title.len() > TITLE_MAX { fail Refusal { status: 400, why: "\"title\" has ${title.len()} bytes; it can have at most $TITLE_MAX" } }
+    if title.len() > board.TITLE_MAX { fail Refusal { status: 400, why: "\"title\" has ${title.len()} bytes; it can have at most ${board.TITLE_MAX}" } }
     s.found(s.name_for(title)?, title, "", 0, now_ms(), .None)?
 }
 
@@ -129,7 +129,7 @@ fn Store.double(mut s: Store, name: str) -> Named needs { std.sys.Fs, std.sys.Cl
     let i = s.at(name)?
     let l = s.open[i]
     let tail = " copy"
-    let title = if l.board.title.is_empty() { "" } else { "${l.board.title[..l.board.title.floor_char_boundary(TITLE_MAX - tail.len())]}$tail" }
+    let title = if l.board.title.is_empty() { "" } else { "${l.board.title[..l.board.title.floor_char_boundary(board.TITLE_MAX - tail.len())]}$tail" }
     s.found(s.name_for(title)?, title, std.sys.Fs.read(log_path(l.dir))?, l.n(), std.num.max(l.t, now_ms()), .Some("${l.dir}/assets"))?
 }
 

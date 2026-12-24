@@ -27,7 +27,6 @@ priv const ASSET: u32 = 11
 priv const EXPORT: u32 = 12
 priv const GLYPHS: u32 = 13
 
-const OPS_BYTES: u64 = 8 * 1024 * 1024
 const ASSET_BYTES: u64 = 30 * 1024 * 1024
 
 /// A browser holds at most six connections to one server, over all its tabs, and a live stream keeps
@@ -35,7 +34,7 @@ const ASSET_BYTES: u64 = 30 * 1024 * 1024
 const LIVES_MAX: u64 = 4
 
 priv const PULSE_MS: u64 = 15_000
-priv const BEHIND_BYTES: u64 = 4 * OPS_BYTES
+priv const BEHIND_BYTES: u64 = 4 * board.ENTRY_BYTES
 
 /// `web` is the folder of the page's own files, `""` if there is none.
 layer Site(room: std.sync.Shared<std.sync.Mutex<Room>>, port: u16, web: str): http.Exchange
@@ -60,7 +59,7 @@ layer Site(room: std.sync.Shared<std.sync.Mutex<Room>>, port: u16, web: str): ht
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         try {
             admit(req, port)?
-            let most = if meta.route_id == KEEP { ASSET_BYTES } else { OPS_BYTES }
+            let most = if meta.route_id == KEEP { ASSET_BYTES } else { board.ENTRY_BYTES }
             if req.head.chunked { fail Refusal { status: 411, why: "send the body whole, with its Content-Length" } }
             if req.head.content_length > most { fail Refusal { status: 413, why: "the body has ${req.head.content_length} bytes; it can have at most $most" } }
             .Proceed

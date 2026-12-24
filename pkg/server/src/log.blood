@@ -61,15 +61,16 @@ priv fn is_torn(tail: [u8]) -> bool {
 }
 
 /// Read the line after those already taken, if it may follow them.
-priv fn Log.next(l: Log, line: [u8]) -> board.Entry fails { board.Bad } {
+priv fn Log.next(l: Log, line: [u8]) -> board.Checked fails { board.Bad } {
     let e = board.Entry.read(line)?
     if e.n != l.n() + 1 { fail board.Bad { why: "\"n\" is ${e.n}; it must be ${l.n() + 1}" } }
     if e.t < l.t { fail board.Bad { why: "\"t\" is ${e.t}; it can't be before ${l.t}, the time of the line above" } }
     if l.keys.lookup(e.key) is .Some(was) { fail board.Bad { why: "\"key\" is \"${e.key}\", as on line ${was.n}; each request has its own" } }
-    move e
+    (move e).check(l.board)?
 }
 
-priv fn Log.take(mut l: Log, e: board.Entry, end: u64) {
+priv fn Log.take(mut l: Log, c: board.Checked, end: u64) {
+    let e = c.entry()
     let _ = l.board.apply(e.ops)
     l.t = e.t
     l.ends.push(end)
@@ -77,17 +78,17 @@ priv fn Log.take(mut l: Log, e: board.Entry, end: u64) {
 }
 
 /// Take a request: number it, time it and put it on disk. Answers its number and time, and its line
-/// unless a request with its key was taken before. When this fails the log in memory is no longer
+/// unless a request with its key was taken before. After an `IoError` the log in memory is no longer
 /// what is on disk, so open it again.
-fn Log.add(mut l: Log, move e: board.Entry) -> (Taken, Option<str>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+fn Log.add(mut l: Log, move e: board.Entry) -> (Taken, Option<str>) needs { std.sys.Fs, std.sys.Clock } fails { board.Bad, std.sys.IoError } {
     if l.keys.lookup(e.key) is .Some(was) { return (was, .None) }
     let board.Entry { by, turn, key, ops, .. } = move e
-    let made = board.Entry { n: l.n() + 1, t: std.num.max(l.t, now_ms()), ops: board.stamp(move ops, by), by, turn, key }
-    let line = line_of(made)
+    let made = board.Entry { n: l.n() + 1, t: std.num.max(l.t, now_ms()), ops: board.stamp(move ops, by), by, turn, key }.check(l.board)?
+    let line = line_of(made.entry())
     let at = l.size()
     l.take(made, at + line.len() + 1)
     l.file = write_from(log_path(l.dir), at, "$line\n")?
-    (Taken { n: made.n, t: made.t }, .Some(move line))
+    (Taken { n: made.entry().n, t: made.entry().t }, .Some(move line))
 }
 
 fn line_of(e: board.Entry) -> str {

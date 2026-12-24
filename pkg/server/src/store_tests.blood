@@ -97,6 +97,22 @@ test "a last line that didn't get to the disk whole is dropped, and the next one
     }
 }
 
+test "a request that would leave a canvas nobody can read is refused, and the canvas goes on" {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
+        let tmp = std.r#test.TempDir.with_prefix("vampire")?
+        defer tmp.close()?
+        let s = Store.new(tmp.path())?
+        let _ = s.make("c")?
+        let _ = s.add("c", put("a", "1"))?
+        let no_points = board.Entry.read("{\"key\":\"2\",\"ops\":[{\"op\":\"set\",\"id\":\"a\",\"to\":{\"kind\":\"ink\"}}]}")?
+        let refused = try { let _ = s.add("c", no_points)?; "" } catch { Refusal { status, why } => "$status $why", _ => ? }
+        assert refused == "400 op 1: item \"a\": \"pts\" is missing; an \"ink\" needs at least one point"
+        assert s.add("c", put("b", "2"))?.0.n == 3
+        let after = Store.new(tmp.path())?
+        assert ids(after.open[after.at("c")?]) == "a b"
+    }
+}
+
 test "a bad line in the middle leaves the canvas as it was before it, and the whole log beside it" {
     provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
@@ -108,7 +124,7 @@ test "a bad line in the middle leaves the canvas as it was before it, and the wh
         let dir = s.folder("c")?
         let good = std.sys.Fs.read_text(log_path(dir))?
         let k: u64 = 0
-        for bad in ["\u{0}\u{0}\n", "{\"n\":3,\"t\":6,\"colour\":1,\"ops\":[]}\n", "{\"n\":4,\"t\":6,\"ops\":[]}\n", "{\"n\":3,\"t\":4,\"ops\":[]}\n", "{\"n\":3,\"t\":6,\"key\":\"1\",\"ops\":[]}\n"] {
+        for bad in ["\u{0}\u{0}\n", "{\"n\":3,\"t\":6,\"colour\":1,\"ops\":[]}\n", "{\"n\":4,\"t\":6,\"ops\":[]}\n", "{\"n\":3,\"t\":4,\"ops\":[]}\n", "{\"n\":3,\"t\":6,\"key\":\"1\",\"ops\":[]}\n", "{\"n\":3,\"t\":6,\"ops\":[{\"op\":\"set\",\"id\":\"a\",\"to\":{\"kind\":\"ink\"}}]}\n"] {
             k += 1
             let whole = "$good$bad{\"n\":4,\"t\":9,\"ops\":[{\"op\":\"del\",\"id\":\"a\"}]}\n"
             std.sys.Fs.write(log_path(dir), std.bytes.of_str(whole))?
