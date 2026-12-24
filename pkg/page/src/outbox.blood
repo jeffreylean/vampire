@@ -111,7 +111,7 @@ priv fn Seat.go_on(mut s: Seat, l: Left) needs { Browser }
     let lines: Vec<str> = [first[pixel.least(cut + 1, first.len())..].clone()]
     let order = first[0..cut].clone()
     for name in order.split(" ") { if name != FIRST { lines.push(texts.get(name) ?? "") } }
-    try { s.desk.resume(std.text.join(lines, "\n"))? } catch { board.Bad { why } => Browser.say("Something kept for “${s.desk.shown.title}” can't be read: $why", false) }
+    s.resume(std.text.join(lines, "\n"))
     s.tray = Tray { has: .Some(move has), ..Tray.new(l.tray) }
 }
 

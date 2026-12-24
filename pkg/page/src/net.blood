@@ -208,10 +208,10 @@ priv fn Page.read(mut p: Page, i: u64, text: str) needs { Browser, std.sys.Clock
         }
     }
     let had = p.seats[i].ready
+    let left = p.seats[i].desk.unsent()
     let last = Taken { n: c.n, t: c.t }
     let d = new_desk(board.Board.of(move c, p.glass.type.measure.clone()), last.n)
     let _ = d.feed(.Size { w: p.w, h: p.h, top: p.sides.0, right: p.sides.1, bottom: p.sides.2, left: p.sides.3 })
-    let left = p.seats[i].desk.unsent()
     d.view = p.seats[i].desk.view
     p.seats[i].desk = move d
     p.seats[i].ready = true
@@ -219,15 +219,15 @@ priv fn Page.read(mut p: Page, i: u64, text: str) needs { Browser, std.sys.Clock
     p.seats[i].last = last
     if p.seats[i].told.n > 0 { p.seats[i].compare() }
     if p.seats[i].name.is_shelf() { p.bars.facts.shelf = .None }
-    if had { let _ = p.seats[i].resume(left) } else { p.seats[i].look() }
+    p.seats[i].resume(left)
+    if !had && !p.seats[i].look() { p.seats[i].desk.fit() }
     if i == 0 { p.show_seat() }
 }
 
-priv fn Seat.resume(mut s: Seat, text: str) -> bool {
-    try {
-        s.desk.resume(text)?
-        true
-    } catch { board.Bad { .. } => false }
+fn Seat.resume(mut s: Seat, text: str) needs { Browser }
+    requires s.desk.sync.pending.len() == 0
+{
+    try { s.desk.resume(text)? } catch { board.Bad { why } => Browser.say("Something kept for “${s.desk.shown.title}” can't be read: $why", false) }
 }
 
 /// A canvas isn't there, or not any more. What wasn't sent to it stays kept.

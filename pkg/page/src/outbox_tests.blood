@@ -82,3 +82,25 @@ test "a browser that is full says so once, and keeps all there is once it has ro
         assert w.board("a").len() == 4 && w.store.trays.len() == 0
     }
 }
+
+test "what is pasted while a canvas is being read is on it afterwards, and kept until then" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for dies in [false, true] {
+            let w = World.new(["a"])
+            w.agent("a", "k", [put("x", ",\"x\":5000,\"y\":0")?])
+            w.open("a")
+            w.rest()
+            w.p.seats[0].desk.view = pixel.View { cam: pixel.pt(900.0, 700.0), k: 1.0 }
+            let _ = w.p.tell(.Leave)
+            w.open("")
+            let _ = w.p.tell(.Paste { words: "early", items: "" })
+            let at = w.p.seats[0].desk.shown.slots[0].item.clone()
+            assert at.x > 900.0 && at.x < 2100.0 && at.y > 700.0 && at.y < 1500.0
+            w.listen()
+            if dies { w.open("a") }
+            w.rest()
+            assert w.board("a").slots.find({ s => s.item.text == "early" }) is .Some(s) && s.item.x == at.x && s.item.y == at.y
+            assert shown(w.open_board()) == shown(w.board("a")) && w.store.trays.len() == 0
+        }
+    }
+}
