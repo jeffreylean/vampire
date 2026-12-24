@@ -1,0 +1,52 @@
+/// Pictures that a camera held on its side: the file says so, and browsers turn them.
+namespace vampire
+
+/// How a JPEG is to be turned, as its EXIF tag says: 1 to 8, 1 for not at all.
+fn way_up(file: [u8]) -> u64 {
+    let at: u64 = 2
+    while at + 4 <= file.len() && file[at] == 0xff && file[at + 1] != 0xda {
+        let end = at + 2 + (file[at + 2].to_u64() << 8 | file[at + 3].to_u64())
+        if file[at + 1] == 0xe1 && end <= file.len() && at + 10 <= end && file[at + 4..at + 10].eq(b"Exif\0\0") { return tag_in(file[at + 10..end]) }
+        at = end
+    }
+    1
+}
+
+/// The orientation in a TIFF header and its first list of tags.
+priv fn tag_in(t: [u8]) -> u64 {
+    if t.len() < 8 { return 1 }
+    let little = t[0] == 'I'
+    let list = number_at(t, 4, 4, little)
+    for k in 0..number_at(t, list, 2, little) {
+        let at = list + 2 + k * 12
+        if number_at(t, at, 2, little) == 0x112 {
+            let way = number_at(t, at + 8, 2, little)
+            return if way >= 1 && way <= 8 { way } else { 1 }
+        }
+    }
+    1
+}
+
+priv fn number_at(t: [u8], at: u64, bytes: u64, little: bool) -> u64 {
+    if at + bytes > t.len() { return 0 }
+    let out: u64 = 0
+    for k in 0..bytes { out = out << 8 | t[if little { at + bytes - 1 - k } else { at + k }].to_u64() }
+    out
+}
+
+/// A picture turned to be upright.
+fn turned(art: image.Image, way: u64) -> image.Image {
+    let (w, h) = (art.w.to_u64(), art.h.to_u64())
+    let (wide, high) = if way >= 5 { (h, w) } else { (w, h) }
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..high {
+        for x in 0..wide {
+            let (a, b) = if way >= 5 { (y, x) } else { (x, y) }
+            if way is 2 | 3 | 7 | 8 { a = w - 1 - a }
+            if way is 3 | 4 | 6 | 7 { b = h - 1 - b }
+            let at = (b * w + a) * 4
+            out.push_bytes(art.pixels[at..at + 4])
+        }
+    }
+    image.Image { w: wide.to_u32(), h: high.to_u32(), pixels: move out }
+}

@@ -115,6 +115,9 @@ fn Type.find(t: Type, face: u64, c: u32) -> (u64, u32) {
 @inline
 fn shows(c: u32) -> bool { c > 32 && !(c >= 0x7f && c < 0xa1) && c != 0x2028 && c != 0x2029 }
 
+/// Whether a character has something to show that the fonts don't have.
+pub fn Type.lacks(t: Type, face: u64, c: u32) -> bool { t.fonts.len() > 0 && shows(c) && t.find(face, c).1 == 0 }
+
 /// A line of text as outlines, its baseline starting at `at`.
 fn Type.line(t: Type, face: u64, size: f32, at: Pt, text: [u8]) -> Line {
     let out = Line { path: [], gaps: [] }
