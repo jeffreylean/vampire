@@ -321,6 +321,36 @@ const parts = {
     return t
   },
 
+  // After a paste of many lines, what is typed next comes right after them.
+  async pastes(s, b) {
+    const was = "Title here\nA body\nand more", { t, name } = await canvas(s, b, [{ id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: was }])
+    const many = Array.from({ length: 150 }, (_, i) => `line ${i}`).join("\n")
+    // From and to are a line of the card and a place in it.
+    const paste = async (from, to, text, want) => {
+      await until("the card to be open", async () => { await t.double(520, 125); return t.eval(() => document.activeElement.id === "card") })
+      await t.eval((from, to, text) => {
+        const card = document.activeElement, clipboardData = new DataTransfer(), at = ([line, i]) => [card.children[line].firstChild, i]
+        clipboardData.setData("text/plain", text)
+        getSelection().setBaseAndExtent(...at(from), ...at(to))
+        card.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+      }, from, to, text)
+      await t.insert("!")
+      await t.key("Escape")
+      await has(s, name, all => all[0].text === want, `the card to say ${want.slice(0, 20)} … ${want.slice(-20)}`)
+      await t.key("z", META)
+      await has(s, name, all => all[0].text === was)
+      await t.key("Escape")
+    }
+    await paste([0, 5], [1, 2], many, `Title${many}!body\nand more`)
+    await paste([1, 2], [1, 2], many, `Title here\nA ${many}!body\nand more`)
+    await paste([0, 0], [2, 8], many, `${many}!`)
+    await paste([0, 0], [2, 8], `\n${many}`, `\n${many}!`)
+    await paste([0, 0], [2, 8], `${many}\n`, `${many}\n!`)
+    // Where the title and the body meet, the browser would style the words itself, which the page forbids.
+    t.errors = t.errors.filter(e => !/Applying inline style violates/.test(e))
+    return t
+  },
+
   async clipboard(s, b) {
     const { t, name } = await canvas(s, b, [{ id: "a", text: "Copy me" }])
     await b.send("Browser.grantPermissions", { origin: s.url, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] })
@@ -466,7 +496,10 @@ const parts = {
     }
     await press("Shelf")
     const [x, y] = await t.button("Close the shelf")
-    const violet = await t.pixel(x - 240, y + 70)
+    const violet = await until("a tile on the shelf", async () => {
+      const paint = await t.pixel(x - 240, y + 70), [r, g, b] = paint.match(/../g).map(c => parseInt(c, 16))
+      return b > g + 40 && r > g && paint
+    })
     await press((await t.eval(() => [...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel).find(l => /on the canvas$/.test(l)))))
     await shots(t, "taken")
     const all = async (label, paint) => { const [w, h] = await above(label, paint); near(w, 120, 2); near(h, 80, 2) }
@@ -501,6 +534,39 @@ const parts = {
       await t.still()
     }
     await shots(t, "dropped")
+    return t
+  },
+
+  // The first click opens the style over the item, and the second still is for the item.
+  async covered(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 127, y: 173, w: 120, h: 60, text: "Bat" }], { w: 1280, h: 800, at: [0, 0] })
+    await t.eval(() => { window.downs = []; addEventListener("pointerdown", () => downs.push(performance.now()), true) })
+    for (const [i, gap] of [60, 200].entries()) {
+      await until("two quick clicks", async () => {
+        await t.click(187, 203)
+        await wait(gap)
+        await t.down(0, "left", 2)
+        await t.up(0, "left", 2)
+        if (await t.eval(() => downs.at(-1) - downs.at(-2) < 380)) return true
+        // This computer was too busy, so they were two clicks. The second was for the style.
+        await t.key("z", META)
+        await t.key("Escape")
+        await wait(500)
+      })
+      await until("the item to be open", () => t.eval(() => document.activeElement.id === "area"))
+      await t.type(`${i}`)
+      await t.still()
+      await shots(t, `covered-${i}`)
+      const style = () => t.eval(() => [...document.querySelectorAll("#buttons > *")].some(b => b.ariaLabel === "Red"))
+      assert.equal(await style(), false, "the style makes way for the words")
+      await t.key("Escape")
+      await t.still()
+      assert.equal(await style(), true, "the style is back")
+      await t.key("Escape")
+      await t.move(700, 600)
+    }
+    const [a] = await has(s, name, all => all[0].text === "Bat01")
+    assert.deepEqual([a.hue, a.fill], [undefined, undefined], "a double click changes no style")
     return t
   },
 

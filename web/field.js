@@ -40,9 +40,21 @@ function fill(text) {
   }))
 }
 
+// A line can hold more than one text, and a browser puts some in a span: the caret's place counts over all.
 function put_caret(line, at) {
-  const to = card.children[line]
-  getSelection().collapse(to.firstChild?.nodeType === 3 ? to.firstChild : to, to.firstChild?.nodeType === 3 ? at : 0)
+  const to = card.children[line], texts = document.createTreeWalker(to, NodeFilter.SHOW_TEXT)
+  while (texts.nextNode()) {
+    const t = texts.currentNode
+    if (at <= t.length) return getSelection().collapse(t, at)
+    at -= t.length
+  }
+  getSelection().collapse(to, 0)
+}
+function caret_at() {
+  const { focusNode, focusOffset } = getSelection(), line = [...card.children].findIndex(l => l.contains(focusNode)), before = document.createRange()
+  before.setStart(card.children[line], 0)
+  before.setEnd(focusNode, focusOffset)
+  return [line, before.toString().length]
 }
 
 // Browsers now and then leave spans, or text outside a line: then make the lines again.
@@ -147,12 +159,11 @@ function put_in(text) {
   const all = text.split('\n'), from = all.findIndex((l, i) => i && l) + 1, to = all.findLastIndex((l, i) => i < all.length - 1 && l)
   if (!from || to - from < FEW) return document.execCommand('insertText', false, text)
   document.execCommand('insertText', false, [...all.slice(0, from), ...all.slice(to)].join('\n'))
-  const caret = getSelection(), { focusNode, focusOffset } = caret, rest = all.slice(from, to), had = lines()
-  const last = [...card.children].findIndex(l => l.contains(focusNode)), at = last - all.length + to
+  const caret = getSelection(), [last, along] = caret_at(), rest = all.slice(from, to), had = lines(), at = last - all.length + to
   const want = [...had.slice(0, at + 1), ...rest, ...had.slice(at + 1)].join('\n')
   caret.selectAllChildren(card.children[at])
   caret.collapseToEnd()
   document.execCommand('insertHTML', false, BREAK + rest.map(l => `<div>${safe(l) || '<br>'}</div>`).join(''))
   if (lines().join('\n') !== want) fill(want)
-  put_caret(last + rest.length, focusOffset)
+  put_caret(last + rest.length, along)
 }
