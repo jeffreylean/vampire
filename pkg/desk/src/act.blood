@@ -139,8 +139,8 @@ pub fn Act.row(a: Act) -> u64 {
     i
 }
 
-/// The act a key asks for.
-priv fn act_for(key: str, code: str, mods: Mods) -> Option<Act> {
+/// The act a key asks for, given the browser's `key` and `code`.
+fn act_for(key: str, code: str, mods: Mods) -> Option<Act> {
     let (typed, place) = key_names(key, code, mods)
     for name in [typed, place] { for r in ACTS { for k in r.keys.split(" ") { if !k.is_empty() && k == name { return .Some(r.act) } } } }
     .None
