@@ -59,16 +59,22 @@ document.addEventListener('paste', e => {
   take([...c.files], c.getData('text/html'), c.getData('text/plain'))
 })
 
+async function read() {
+  const got = { files: [], 'text/html': '', 'text/plain': '' }
+  for (const item of await navigator.clipboard.read()) {
+    for (const t of item.types) {
+      const b = await item.getType(t)
+      if (t.startsWith('image/')) got.files.push(b); else if (t in got) got[t] += await b.text()
+    }
+  }
+  return got
+}
+
 export async function paste() {
   try {
     if (writing) await writing
-    const got = { files: [], 'text/html': '', 'text/plain': '' }
-    for (const item of await navigator.clipboard.read()) {
-      for (const t of item.types) {
-        const b = await item.getType(t)
-        if (t.startsWith('image/')) got.files.push(b); else if (t in got) got[t] += await b.text()
-      }
-    }
+    // The picture of what was copied may come in the middle, and what was read of the rest is void then.
+    const got = await read().catch(e => { if (e.name === 'NotAllowedError') throw e; return read() })
     take(got.files, got['text/html'], got['text/plain'])
   } catch { trouble('This browser didn’t let the page read the clipboard. Press ⌘V instead.') }
 }

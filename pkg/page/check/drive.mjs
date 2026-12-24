@@ -285,6 +285,16 @@ const parts = {
     assert.equal(all[1].kind ?? "rect", "rect")
     await t.key("x", META, ["cut"])
     await has(s, name, all => all.length === 1)
+    // The picture of what was cut may get on the clipboard while it is being read.
+    await t.eval(() => {
+      const c = navigator.clipboard, read = c.read.bind(c)
+      c.read = async () => {
+        c.read = read
+        const [old] = await read(), [now] = await read()
+        await c.write([new ClipboardItem(Object.fromEntries(await Promise.all(now.types.map(async k => [k, await now.getType(k)]))))])
+        return [old]
+      }
+    })
     await t.do("paste")
     await has(s, name, all => all.length === 2)
     await t.key("z", META)
