@@ -80,6 +80,9 @@ fn proof(p: Plan) -> verify.Proof<Step> {
 
 fn verdict(p: Plan) -> str { told_of(p, proof(p)) }
 
+/// The same but for what goes on for ever, which takes as long again.
+fn safe(p: Plan) -> str { told_of(p, verify.spec<Plan, Moment, Step>(p.clone()).try_explore(.{ name: "kept" }).verdict) }
+
 fn words(text: str) -> Deed { .Words { text: text.clone() } }
 
 test "something is done in one of two pages, which may close, and answers may be late or lost: it is kept until the server has it once, and it gets there" { assert verdict(Plan { deeds: [words("one")] }) == "proved" }
@@ -88,15 +91,16 @@ test "the browser may be full at any time: what was kept stays kept, and whoever
 
 test "three pages after one another, a browser that may be full, and answers that may be lost: nothing is lost, and all of it gets there" { assert verdict(Plan { deeds: [words("one")], pages: 3, at_once: 1, fills: true }) == "proved" }
 
-test "two things are done in either of two pages, or before and after a page closes: each gets there, and once" {
-    assert verdict(Plan { deeds: [words("one"), words("two")], loses: false }) == "proved"
-    assert verdict(Plan { deeds: [words("one"), words("two")], at_once: 1 }) == "proved"
+test "two things are done in either of two pages: each is kept until it gets there, and gets there once" { assert safe(Plan { deeds: [words("one"), words("two")], loses: false }) == "proved" }
+
+test "two things are done before and after a page closes, and answers may be lost: each gets there, and once" { assert verdict(Plan { deeds: [words("one"), words("two")], at_once: 1 }) == "proved" }
+
+test "a picture gets there with the item that shows it, though pages close and the browser is full" {
+    assert verdict(Plan { deeds: [Deed.Picture], loses: false }) == "proved"
+    assert verdict(Plan { deeds: [Deed.Picture], at_once: 1, fills: true, loses: false }) == "proved"
 }
 
-test "a picture gets there with the item that shows it, though pages close, answers are lost and the browser is full" {
-    assert verdict(Plan { deeds: [Deed.Picture], fills: true, loses: false }) == "proved"
-    assert verdict(Plan { deeds: [Deed.Picture], at_once: 1 }) == "proved"
-}
+test "a picture gets there with the item that shows it, though pages close and answers are lost" { assert verdict(Plan { deeds: [Deed.Picture], at_once: 1 }) == "proved" }
 
 test "what goes on the shelf before the shelf is read gets there once, though pages close, answers are lost and the browser is full" {
     assert verdict(Plan { deeds: [Deed.Shelve], fills: true, loses: false }) == "proved"

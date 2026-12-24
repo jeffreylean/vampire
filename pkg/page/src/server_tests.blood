@@ -43,7 +43,9 @@ fn Server.reply(mut s: Server, ask: str, at_hand: Set<str>) -> (u32, str) {
     let from = (ask.find(" ") ?? 0) + 1
     let to = from + (ask[from..].find(" ") ?? 0)
     let body = ask[to + 1..].clone()
-    let url = ask[from..to].clone().replace("/api/canvases", "")
+    let whole = ask[from..to].clone().replace("/api/canvases", "")
+    let cut = whole.find("?at=") ?? whole.len()
+    let url = whole[0..cut].clone()
     let parts = url.split("/")
     if parts.len() < 2 && !body.is_empty() { return (200, s.make([])) }
     if parts.len() < 2 { return (200, "[${std.text.join(["{\"name\":\"$n\",\"title\":\"\",\"changed\":0,\"items\":0}" for n in s.logs.keys() if n != SHELF], ",")}]") }
@@ -51,7 +53,10 @@ fn Server.reply(mut s: Server, ask: str, at_hand: Set<str>) -> (u32, str) {
     let .Some(log) = s.logs.lookup(name) else { return (404, "{\"error\":\"none\"}") }
     let out = std.bytes.Bytes.new()
     if parts.len() == 2 {
-        s.board(name).write(name, log.len(), last_t(log), mut out)
+        let n = if cut < whole.len() { std.num.parse_u64(whole[cut + 4..]) ?? 0 } else { log.len() }
+        if n > log.len() { return (400, "{\"error\":\"no such entry\"}") }
+        let then = log.slice(0, n)
+        board.replay(then, std.u64.MAX, s.measure.clone()).write(name, n, last_t(then), mut out)
         return (200, out.to_str() ?? "")
     }
     match parts[2] {
@@ -115,8 +120,8 @@ const BYTES: str = "bytes"
 
 fn Store.has(s: Store, canvas: str) -> bool { s.trays.keys().any({ k => k.0 == canvas }) }
 
-fn Store.left(s: Store, but: str) -> Vec<News> { [s.tray(k) for k in s.trays.keys() if !k.1.starts_with("$but.")] }
+fn Store.left(s: Store, but: str) -> Vec<Found> { [s.tray(k) for k in s.trays.keys() if !k.1.starts_with("$but.")] }
 
-fn Store.tray(s: Store, k: (str, str)) -> News { .Left { canvas: k.0.clone(), tray: k.1.clone(), lines: [Kept { name: name.clone(), text: text.clone() } for (name, text) in (s.trays.get(k) ?? Map.new()).entries()] } }
+fn Store.tray(s: Store, k: (str, str)) -> Found { Found { canvas: k.0.clone(), tray: k.1.clone(), lines: [Kept { name: name.clone(), text: text.clone() } for (name, text) in (s.trays.get(k) ?? Map.new()).entries()] } }
 
-fn bytes_in(news: News) -> Vec<str> { if news is .Left { lines, .. } { [x.name[PICTURE_LINE.len()..].clone() for x in lines if x.text == BYTES] } else { [] } }
+fn Found.bytes(f: Found) -> Vec<str> { [x.name[PICTURE_LINE.len()..].clone() for x in f.lines if x.text == BYTES] }

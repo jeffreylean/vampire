@@ -10,7 +10,11 @@ pub struct Kept { name: str, text: str }
 @derive(Eq, Show, std.Json)
 pub struct Change { canvas: str, tray: str, whole: bool, add: Vec<Kept>, drop: Vec<str> }
 
-/// A tray no desk goes on with yet, for a canvas that isn't here or has something of its own to send.
+/// A tray of a page that is gone.
+@derive(Eq, Show, std.Json)
+pub struct Found { canvas: str, tray: str, lines: Vec<Kept> }
+
+/// A tray whose canvas isn't at hand.
 struct Left { name: Name, tray: Tray, lines: Vec<Kept> }
 
 struct Tray {
@@ -44,7 +48,7 @@ const STOW_LINE: str = "stow/"
 
 fn Tray.new(name: str) -> Tray { Tray { name: name.clone(), has: .Some(Set.new()), mark: EMPTY, at: 0.0, told: false } }
 
-fn Seat.owes(s: Seat) -> bool { s.desk.sync.pending.len() > 0 || s.owed.len() > 0 || s.stows.len() > 0 }
+fn Seat.owes(s: Seat) -> bool { s.left.len() > 0 || s.desk.sync.pending.len() > 0 || s.owed.len() > 0 || s.stows.len() > 0 }
 
 /// Whether nothing is lost with a seat.
 fn Seat.is_even(s: Seat) -> bool { !s.owes() && s.tray.has is .Some(h) && h.len() == 0 }
@@ -64,16 +68,30 @@ priv fn Tray.holding(name: str, lines: Vec<Kept>) -> Tray {
 }
 
 priv fn Seat.lines(s: Seat, known: Set<str>) -> Vec<desk.UnsentLine> {
-    let out = s.desk.unsent_lines(known)
-    if out.len() > 0 {
+    let out = if s.left.len() > 0 { [desk.UnsentLine { name: x.name.clone(), text: if known.contains(x.name) { .None } else { .Some(x.text.clone()) } } for x in s.left] } else { s.desk.unsent_lines(known) }
+    if out.len() > 0 && out[0].text is .Some(text) {
         let order = std.text.join([l.name.clone() for l in out], " ")
-        out[0].text = .Some("$order\n${out[0].text ?? ""}")
+        out[0].text = .Some("$order\n$text")
     }
     let more = [("$PICTURE_LINE${o.src}", "") for o in s.owed]
     for x in s.stows { more.push(("$STOW_LINE${x.name}", x.text.clone())) }
     for (name, text) in more { out.push(desk.UnsentLine { name: name.clone(), text: if known.contains(name) { .None } else { .Some(text.clone()) } }) }
     move out
 }
+
+/// The lines of a tray that are a desk's, as `lines` was given them.
+priv fn desk_lines(all: Vec<Kept>) -> Vec<Kept> {
+    let texts: Map<str, str> = Map.new()
+    for x in all { texts.insert(x.name.clone(), x.text.clone()) }
+    let first = texts.get(FIRST) ?? return []
+    let cut = first.find("\n") ?? first.len()
+    let order = first[0..cut].clone()
+    texts.insert(FIRST.clone(), first[pixel.least(cut + 1, first.len())..].clone())
+    [Kept { name: name.clone(), text: texts.get(name) ?? "" } for name in order.split(" ")]
+}
+
+/// What a desk on this canvas is to go on with.
+fn Seat.unsent(s: Seat) -> str { if s.left.len() > 0 { std.text.join([x.text.clone() for x in s.left], "\n") } else { s.desk.unsent() } }
 
 fn Seat.all_lines(s: Seat) -> Vec<Kept> { [Kept { name: l.name.clone(), text: l.text.clone() ?? "" } for l in s.lines(Set.new())] }
 
@@ -112,54 +130,71 @@ fn Page.unkept(mut p: Page, canvas: str, tray: str) needs { Browser } {
     Browser.say("This browser has no room left to keep changes. They are lost if the page closes before the server has them.", false)
 }
 
-/// Go on with a tray that was left, once its canvas is here.
-fn Page.inherit(mut p: Page, canvas: str, tray: str, lines: Vec<Kept>) needs { std.sys.Clock, std.sys.Random } {
-    let .Some(name) = Name.of(canvas) else { return }
-    p.fetch(name)
-    p.lefts.push(Left { name: move name, tray: Tray.holding(tray, lines), lines: lines.clone() })
-}
-
-/// Go on with what was left, a tray at a time and after what the page has to send itself: each stays
-/// where it is, so that there is no moment when it isn't kept.
-fn Page.take_up(mut p: Page) needs { Browser, std.sys.Clock } {
-    for l in std.mem.take(mut p.lefts) {
-        if p.seat(l.name) is .Some(i) && p.seats[i].ready && !p.seats[i].strange && !p.seats[i].owes() {
-            p.keep(i, true)
-            if p.seats[i].is_even() {
-                p.seats[i].go_on(l)
-                continue
-            }
+/// Go on with the trays of pages that are gone.
+fn Page.inherit(mut p: Page, all: Vec<Found>) needs { Browser, std.sys.Clock, std.sys.Random } {
+    for f in all {
+        let .Some(name) = Name.of(f.canvas) else { continue }
+        let lines = desk_lines(f.lines)
+        if lines.len() > 0 && desk.left_off_at(lines[0].text) is .None {
+            Browser.say("Something kept for “${f.canvas}” can't be read. It stays kept.", false)
+            continue
         }
-        p.lefts.push(l.clone())
+        p.fetch(name)
+        p.lefts.push(Left { name: move name, tray: Tray.holding(f.tray, f.lines), lines: f.lines.clone() })
     }
 }
 
-priv fn Seat.go_on(mut s: Seat, l: Left) needs { Browser }
-    requires s.desk.sync.pending.len() == 0
-{
-    let texts: Map<str, str> = Map.new()
-    for x in l.lines { texts.insert(x.name.clone(), x.text.clone()) }
-    let first = texts.get(FIRST) ?? ""
-    let cut = first.find("\n") ?? first.len()
-    let lines: Vec<str> = [first[pixel.least(cut + 1, first.len())..].clone()]
-    let order = first[0..cut].clone()
-    for name in order.split(" ") { if name != FIRST { lines.push(texts.get(name) ?? "") } }
-    s.resume(std.text.join(lines, "\n"))
-    for x in l.lines { if x.name.starts_with(PICTURE_LINE) { s.owe(x.name[PICTURE_LINE.len()..].clone()) } else if x.name.starts_with(STOW_LINE) { s.stows.push(Kept { name: x.name[STOW_LINE.len()..].clone(), text: x.text.clone() }) } }
-    s.tray = l.tray.clone()
+/// Give each tray whose canvas is at hand a seat. The first for a canvas that isn't here yet is what the
+/// canvas is opened with, unless something has been done there already. Any other gets a seat beside.
+fn Page.take_up(mut p: Page) needs { std.sys.Clock, std.sys.Random } {
+    for i in 0..p.seats.len() {
+        if p.seats[i].left.len() == 0 || p.seats[i].desk.sync.pending.len() == 0 { continue }
+        p.lefts.push(p.seats[i].leave())
+        p.seats[i].take(Left { name: p.seats[i].name.clone(), tray: Tray.new(p.new_name()), lines: [] })
+    }
+    for l in std.mem.take(mut p.lefts) {
+        let .Some(i) = p.seat(l.name) else {
+            p.lefts.push(l.clone())
+            continue
+        }
+        if p.seats[i].ready || !p.seats[i].is_even() {
+            i = p.seats.len()
+            p.seats.push(p.new_seat(l.name))
+        }
+        p.seats[i].take(l)
+    }
 }
 
+/// A seat beside another on the same canvas is there only until the server has what it brought.
+fn Page.clear_away(mut p: Page) {
+    let all = p.seats.len()
+    for k in 1..all {
+        let i = all - k
+        if p.seats[i].is_even() && p.seat(p.seats[i].name) != .Some(i) { let _ = p.seats.try_remove(i) }
+    }
+}
+
+priv fn Seat.take(mut s: Seat, l: Left) {
+    s.tray = l.tray.clone()
+    s.left = desk_lines(l.lines)
+    s.owed = []
+    for x in l.lines { if x.name.starts_with(PICTURE_LINE) { s.owe(x.name[PICTURE_LINE.len()..].clone()) } }
+    s.stows = [Kept { name: x.name[STOW_LINE.len()..].clone(), text: x.text.clone() } for x in l.lines if x.name.starts_with(STOW_LINE)]
+}
+
+priv fn Seat.leave(s: Seat) -> Left { Left { name: s.name.clone(), tray: s.tray.clone(), lines: s.all_lines() } }
+
 /// Take a canvas off the page. What waits for the server stays kept, for when the canvas is there again.
-fn Page.let_go(mut p: Page, i: u64) needs { Browser, std.sys.Clock } {
-    p.keep(i, true)
-    let .Some(s) = p.seats.try_remove(i) else { return }
-    if s.is_even() { return }
-    p.lefts.push(Left { name: s.name.clone(), tray: s.tray.clone(), lines: s.all_lines() })
+fn Page.let_all_go(mut p: Page, name: Name) needs { Browser, std.sys.Clock } {
+    while p.seat(name) is .Some(i) {
+        p.keep(i, true)
+        if p.seats.try_remove(i) is .Some(s) && !s.is_even() { p.lefts.push(s.leave()) }
+    }
 }
 
 /// What waits for a canvas, tray by tray.
 fn Page.waiting(p: Page, name: Name) -> Vec<Vec<Kept>> {
-    let out: Vec<Vec<Kept>> = if p.seat(name) is .Some(i) { [p.seats[i].all_lines()] } else { [] }
+    let out = [s.all_lines() for s in p.seats if s.name == name]
     for l in p.lefts { if l.name == name { out.push(l.lines.clone()) } }
     move out
 }

@@ -99,9 +99,9 @@ fn Page.clip(mut p: Page, cut: bool) needs { Browser, std.sys.Clock } {
 }
 
 fn Page.show_shelf(mut p: Page) {
+    for s in mut p.seats { if s.ready && !s.strange && s.desk.wants() is .None { for x in std.mem.take(mut s.stows) { s.stow(x) } } }
     let .Some(i) = p.seat(Name.shelf()) else { return }
     if !p.seats[i].ready || p.seats[i].strange { return }
-    for x in std.mem.take(mut p.seats[i].stows) { p.seats[i].stow(x) }
     if p.bars.facts.shelf is .Some(_) && p.seats[i].desk.edits == p.shelf_edits { return }
     p.bars.facts.shelf = .Some(p.seats[i].desk.shown.clone())
     p.shelf_edits = p.seats[i].desk.edits

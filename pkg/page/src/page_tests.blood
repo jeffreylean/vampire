@@ -104,28 +104,41 @@ fn World.press(mut w: World, label: str) needs { Browser, Asked, std.sys.Clock, 
     w.rest()
 }
 
-/// A page in place of the one there was, whose trays are handed in.
+/// A page in place of the one there was, which goes on with what is left.
 fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    w.start(name)
-    w.hand_in()
+    w.end()
+    w.begin(name, w.left())
 }
 
+/// A page beside the one there was, which isn't gone yet.
+fn World.start(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
+    w.end()
+    w.begin(name, [])
+}
+
+/// The page hears that the others are gone.
 fn World.hand_in(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    for news in w.store.left(w.p.tab) {
-        for src in bytes_in(news) { w.at_hand.insert(src.clone()) }
-        let _ = w.p.tell(news)
-    }
+    let _ = w.p.tell(.Left { all: w.left() })
     w.listen()
 }
 
-fn World.start(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
+fn World.left(mut w: World) -> Vec<Found> {
+    let out = w.store.left(w.p.tab)
+    for f in out { for src in f.bytes() { w.at_hand.insert(src.clone()) } }
+    move out
+}
+
+fn World.end(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.live = ""
     for line in Asked.take() { if change_of(line) is .Some(c) { w.keep(c) } }
     w.failed.clear()
     w.at_hand.clear()
     w.p = Page.new()
+}
+
+fn World.begin(mut w: World, name: str, left: Vec<Found>) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     let _ = w.p.tell(.Size { w: 1200.0, h: 800.0, wide: 120, high: 80, dpr: 0.1 })
-    let _ = w.p.tell(.Open { name: name.clone(), dark: false, keeps: true })
+    let _ = w.p.tell(.Open { name: name.clone(), dark: false, keeps: true, left: left.clone() })
     w.listen()
 }
 

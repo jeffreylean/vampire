@@ -44,6 +44,10 @@ struct Seat {
     /// There may be more in the log, or another log, or it is known to be another one.
     behind: bool
     strange: bool
+    /// What a page that is gone left for the desk, line by line, until the canvas is here.
+    left: Vec<Kept>
+    /// The log doesn't go as far as the desk that is to go on with it.
+    newest: bool
     again: f64
     tray: Tray
     /// The pictures known to be in its folder, or nowhere, and those it is still to get.
@@ -59,8 +63,8 @@ struct Seat {
 @derive(std.Json)
 pub enum News {
     /// The fonts are in. `name` is the canvas in the address, `dark` the system's light, and `keeps`
-    /// whether the browser lets the page keep anything.
-    Open { name: str, dark: bool, keeps: bool }
+    /// whether the browser lets the page keep anything. `left` is what pages left that are gone by now.
+    Open { name: str, dark: bool, keeps: bool, left: Vec<Found> }
     Went { name: str }
     Seen { on: bool }
     /// The page may be about to close.
@@ -88,8 +92,8 @@ pub enum News {
     Lost { canvas: str, src: str, none: bool }
     Trouble { why: str }
     Stream { event: str, text: str }
-    /// The tray of a page that is gone, told to one page only.
-    Left { canvas: str, tray: str, lines: Vec<Kept> }
+    /// The trays of a page that is gone, told to one page only.
+    Left { all: Vec<Found> }
     /// A change given to `Browser.store` couldn't be kept.
     Unkept { canvas: str, tray: str }
     /// Something asked for in words, by a script: see `Page.order`.
@@ -106,6 +110,9 @@ priv fn mods_of(m: u32) -> desk.Mods { desk.Mods { shift: m & 1 != 0, alt: m & 2
 
 priv const SEATS: u64 = 8
 
+/// The last entry that a desk has heard whose canvas isn't here yet: one no log goes as far as.
+priv const UNREAD: u64 = 1 << 53
+
 /// How long until a picture is asked for again that couldn't be had.
 priv const LATER: f64 = 2000.0
 
@@ -121,7 +128,7 @@ pub fn Page.new() -> Page needs { std.sys.Random } {
 }
 
 fn Seat.new(name: Name, tray: str, measure: pixel.Measure) -> Seat needs { std.sys.Random } {
-    Seat { name: name.clone(), tray: Tray.new(tray), desk: new_desk(board.Board.new(measure.clone()), 0), ready: false, last: Taken { n: 0, t: 0 }, told: Taken { n: 0, t: 0 }, behind: false, strange: false, again: 0.0, pics: Set.new(), owed: [], stows: [], looked_at: 0 }
+    Seat { name: name.clone(), tray: Tray.new(tray), desk: new_desk(board.Board.new(measure.clone()), UNREAD), ready: false, last: Taken { n: 0, t: 0 }, told: Taken { n: 0, t: 0 }, behind: false, strange: false, left: [], newest: false, again: 0.0, pics: Set.new(), owed: [], stows: [], looked_at: 0 }
 }
 
 /// A browser always has chance to give, and without it two pages could make the same ids.
@@ -163,8 +170,8 @@ priv fn Page.wait(p: Page) needs { Browser, std.sys.Clock } { Browser.wake(if p.
 priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Clock, std.sys.Random } {
     if p.covered && news is .Point { .. } | .Wheel { .. } | .Key { .. } | .Words { .. } | .Press { .. } | .Reach { .. } | .Slide { .. } | .Clip { .. } | .Paste { .. } { return false }
     match news {
-        .Open { name, dark, keeps } => {
-            p.begin(name, dark)
+        .Open { name, dark, keeps, left } => {
+            p.begin(name, dark, left)
             if !keeps { Browser.say("This browser lets the page keep nothing. What the server doesn't have yet is lost when the page closes.", false) }
         }
         .Went { name } => if !name.is_empty() { p.go(name, false) }
@@ -202,7 +209,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Lost { src, none, .. } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
         .Trouble { why } => Browser.say(why, false)
         .Stream { event, text } => p.streamed(event, text)
-        .Left { canvas, tray, lines } => p.inherit(canvas, tray, lines)
+        .Left { all } => p.inherit(all)
         .Unkept { canvas, tray } => p.unkept(canvas, tray)
         .Do { what } => return p.order(what)
     }
@@ -252,7 +259,8 @@ priv fn Page.key(mut p: Page, down: bool, key: str, code: str, mods: desk.Mods) 
 priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
     // A wish can lead to another, but not without end.
     for _ in 0..4u64 {
-        let asks = p.seats[0].desk.take_asks()
+        let asks: Vec<desk.Ask> = []
+        for s in mut p.seats { asks.append_move(s.desk.take_asks()) }
         for a in asks {
             if a is .Refused { why } { Browser.say("That change was undone: $why", true) }
             p.bars.ask(a, mut p.seats[0].desk)
@@ -284,6 +292,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
     }
     p.tend()
     for i in 0..p.seats.len() { p.keep(i, !p.seen) }
+    p.clear_away()
 }
 
 priv fn Page.show_field(mut p: Page) needs { Browser } {
@@ -334,12 +343,13 @@ pub fn Page.frame(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } 
     if p.seats[0].desk.is_busy() || p.bars.is_busy() || p.glass.whole { Browser.wake(0.0) } else { p.wait() }
 }
 
-priv fn Page.begin(mut p: Page, name: str, dark: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
+priv fn Page.begin(mut p: Page, name: str, dark: bool, left: Vec<Found>) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.tab = "t${std.rand.below(1_000_000_000_000) ?? 0}"
     Browser.hold(p.tab)
     let light = Browser.kept("light")
     p.lit = !light.is_empty()
     p.light(if p.lit { light == "dark" } else { dark })
+    p.inherit(left)
     if !name.is_empty() { p.go(name, false) }
     if p.seats[0].name.is_none() && Name.of(Browser.kept("last")) is .Some(last) { p.open(last, false) }
 }
@@ -385,7 +395,7 @@ fn Page.open(mut p: Page, name: Name, push: bool) needs { Browser, std.sys.Clock
     p.keep_view()
     let had: Option<Seat> = if p.seat(name) is .Some(i) { p.seats.try_remove(i) } else { .None }
     p.sit(if had is .Some(s) { s.clone() } else { p.new_seat(name) })
-    let spare = [i for i in 1..p.seats.len() if !p.seats[i].name.is_shelf() && p.seats[i].is_even() && !p.net.needs(p.seats[i].name) && !p.lefts.any({ l => l.name == p.seats[i].name })]
+    let spare = [i for i in 1..p.seats.len() if !p.seats[i].name.is_shelf() && p.seats[i].is_even() && !p.net.needs(p.seats[i].name)]
     if p.seats.len() > SEATS && spare.len() > 0 { let _ = p.seats.try_remove(spare[spare.len() - 1]) }
     p.opened = desk.now_ms()
     let _ = p.seats[0].desk.feed(p.size())

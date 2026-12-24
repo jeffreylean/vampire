@@ -33,8 +33,14 @@ function wake(ms) {
   else if (ms < 1e9) timer = setTimeout(frame, ms)
 }
 
-// A request with `keepalive` outlives the page, but the browser takes only small ones.
+let closing = false
+addEventListener('pagehide', () => { closing = true })
+addEventListener('pageshow', () => { closing = false })
+
+// What a request changes is kept first, but a page that is closing can't wait for that. A request with
+// `keepalive` outlives the page, but the browser takes only small ones.
 async function ask(id, url, body) {
+  if (body !== undefined && !closing) await store.kept()
   let status = 0, text = new Uint8Array()
   try {
     const got = await fetch(url, body === undefined ? { signal: AbortSignal.timeout(20000) } : { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, keepalive: body.length < 20000, signal: AbortSignal.timeout(20000) })
@@ -177,7 +183,7 @@ async function begin() {
   // A function that adds four numbers at once: without such, nothing here runs.
   const four = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11)
   if (!globalThis.WebAssembly || !WebAssembly.validate(four)) return window.fail('This browser can’t run Vampire: it has no WebAssembly with SIMD. A newer one has.')
-  const [made, plain, bold, book, keeps] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf'), store.open()])
+  const [made, plain, bold, book, { keeps, left }] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf'), store.open()])
   open(made.instance)
   for (const f of [plain, bold, book]) call('font', new Uint8Array(f))
   window.vampire = { do: what => tell({ Do: { what } }) }
@@ -186,7 +192,7 @@ async function begin() {
   const preference = () => tell({ Motion: { reduced: motion.matches } })
   preference()
   motion.addEventListener('change', preference)
-  tell({ Open: { name: named(), dark: night.matches, keeps } })
+  tell({ Open: { name: named(), dark: night.matches, keeps, left } })
   night.addEventListener('change', () => tell({ Light: { dark: night.matches } }))
 }
 

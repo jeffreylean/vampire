@@ -7,7 +7,8 @@ pub shareable service Browser {
     fn show(s: pixel.Surface, c: pixel.Clip);
     /// Come back after so many milliseconds, or at the next frame for 0. Only the last one counts.
     fn wake(ms: f64);
-    /// Ask the server: with a POST when there is a body. The answer comes with `id`.
+    /// Ask the server: with a POST when there is a body, once what was given to `store` before is kept
+    /// or couldn't be. The answer comes with `id`.
     fn ask(id: u32, url: str, body: Option<str>);
     /// Follow a canvas's stream, in place of any other; "" for none.
     fn follow(url: str);

@@ -377,9 +377,14 @@ Words that are being typed go in once a second, and at once when the page is hid
 
 A page holds a Web Lock with its name for as long as it lives. When a page is gone one of the others gets the
 lock, whether it was open or is opened later, and goes on with the trays where they are. Nothing is moved, so
-there is no moment when the only copy is in a page. A desk goes on with one tray at a time, once
-it has nothing of its own to send. A tray whose canvas isn't there stays, for when it is there again.
+there is no moment when the only copy is in a page. The first tray for a canvas that isn't here yet is what
+the canvas is opened with. Any other tray gets a desk of its own beside the one that is shown, opened in the
+same way, until the server has what it brought. So a page that is in use never jumps back to where another
+left off, and its own undo, tool and selection stay; what another page had done can't be undone there.
+A tray whose canvas isn't there stays, for when it is there again.
 What waits for a canvas that is copied goes into a tray of the copy too.
+What a request changes is kept before the request leaves, so that whoever goes on with a tray knows what the
+server may have.
 `pkg/page/src/proof_tests.blood` proves this for up to two pages at once and three after one another, one or
 two things done, a browser that may be full at any write, requests and answers that are lost or late, and
 pages that close at any time: what is done is on the server or kept, or the person is told that it isn't;
