@@ -1,5 +1,5 @@
-// What goes in and out of the page besides the server's texts: the clipboard, files, the camera, and
-// letters drawn with the system's fonts.
+// What goes in and out of the page: the clipboard, files, the camera, and letters drawn with the system's
+// fonts.
 import { call, tell } from './wasm.js'
 import { safe, typing } from './field.js'
 import { draw, place, trouble } from './pictures.js'
@@ -127,7 +127,7 @@ export async function snap() {
 
 const pad = 2
 const pen = draw(8, 8, { willReadFrequently: true })
-export function glyph(c, face, size, text, wide, share) {
+export function glyph(c, face, size, text, wide) {
   const font = px => `${face ? 600 : 400} ${px}px Inter, system-ui, sans-serif`
   pen.font = font(size)
   const k = Math.min(1, wide / pen.measureText(text).width) || 1
@@ -140,8 +140,7 @@ export function glyph(c, face, size, text, wide, share) {
   pen.fillText(text, left, up)
   const { data } = pen.getImageData(0, 0, w, h)
   const [dx, dy] = [Math.round((wide - m.width) / 2) - left, -up]
-  if (!share) setTimeout(() => call('glyph', c | 0, face, size, w, h, dx, dy, data))
-  else fetch(`/api/glyphs?${new URLSearchParams({ c, face, size, w, h, dx, dy })}`, { method: 'POST', body: data }).catch(() => {})
+  setTimeout(() => call('glyph', c | 0, face, size, w, h, dx, dy, data))
 }
 
 export function file(name, kind, data) {
