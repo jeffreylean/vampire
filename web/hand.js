@@ -40,6 +40,8 @@ export function listen(canvas) {
 
   const wheel = (e, dx, dy, held) => tell({ Wheel: { x: e.clientX, y: e.clientY, dx, dy, mods: held } })
   addEventListener('wheel', e => {
+    // A message that is higher than its place scrolls.
+    if (!e.ctrlKey && e.target.matches?.('#say p') && e.target.scrollHeight > e.target.clientHeight) return
     e.preventDefault()
     const unit = [1, 16, innerHeight][e.deltaMode]
     // A pinch on a trackpad comes with Control held.

@@ -1637,7 +1637,15 @@ const parts = {
         await next()
       }
     }
-    // Neither does one that is as long as it can be.
+    // One that is higher than its place can be read to its end.
+    await size(320, 270)
+    await t.drop(50, 100, long[0])
+    const at = await t.middle("#say p"), lower = await t.eval(() => { const p = document.querySelector("#say p"); return p.scrollHeight - p.clientHeight })
+    assert.ok(lower > 10, `${lower} more pixels`)
+    await t.wheel(...at, 0, 300)
+    await until("its end", () => t.eval(lower => document.querySelector("#say p").scrollTop >= lower - 1, lower), 3000)
+    await next()
+    // One that is as long as it can be covers nothing either.
     await t.do(`title ${"W".repeat(98)}”${"W".repeat(99)}`)
     await t.do("trash")
     await until("the page to say so", async () => /was moved to the trash/.test((await seen())[0]))
