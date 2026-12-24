@@ -2,17 +2,30 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
 <title>Vampire</title>
-<meta name="claude:search" content="Vampire is a blood-red, near-black infinite canvas with live diagrams and real-time 3D. Wire wave, gain and sum cards together and watch scopes and 3D objects react; draw, write notes, pan and zoom. By night or by day. A node editor and whiteboard whose whole renderer is WebAssembly written in the Blood language.">
-<style>
-html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0405; overscroll-behavior: none }
-canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; -webkit-user-select: none; user-select: none }
-#fail { position: fixed; inset: 0; margin: auto; height: max-content; max-width: 30em; padding: 24px; font: 16px/1.5 system-ui, sans-serif; color: #f3e6d8 }
-</style>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="page.css">
+<script src="light.js"></script>
+<link rel="preload" href="canvas.wasm" as="fetch" crossorigin>
+<link rel="preload" href="Inter-400.ttf" as="font" crossorigin>
+<link rel="preload" href="Inter-600.ttf" as="font" crossorigin>
+<script type="module" src="host.js"></script>
 </head>
 <body>
-<canvas id="canvas" tabindex="0" aria-label="Canvas"></canvas>
-<script type="module" src="host.js"></script>
+<canvas id="canvas" tabindex="0" role="application" aria-label="Canvas"></canvas>
+<div id="buttons"></div>
+<textarea id="area" class="words" autocomplete="off" hidden></textarea>
+<div id="card" class="words" contenteditable="true" role="textbox" aria-multiline="true" hidden></div>
+<p id="away" role="status" hidden></p>
+<p id="say" role="status" aria-live="polite"></p>
+<dialog id="camera" aria-label="Take a picture">
+<video playsinline muted></video>
+<form method="dialog"><button value="">Cancel</button><button value="take" autofocus>Take the picture</button></form>
+</dialog>
+<p id="fail" role="alert" hidden></p>
+<noscript><p class="fail">Vampire needs JavaScript to show its canvas.</p></noscript>
 </body>
 </html>

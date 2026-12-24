@@ -1,0 +1,1299 @@
+// Drives the page in a real browser as a person does, and looks at what the server's log and the
+// pixels then say.
+//   node drive.mjs <the built vampire> [a folder for pictures] [names of parts]
+// The parts run side by side, each with a server of its own; the timed one runs after them, alone.
+// Only what is started here is stopped.
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { ALT, browse, folder, META, serve, SHIFT, tab, tidy, until, wait } from "./chrome.mjs"
+
+const [program, out = mkdtempSync(join(tmpdir(), "vampire-pictures-")), ...only] = process.argv.slice(2)
+mkdirSync(out, { recursive: true })
+const web = fileURLToPath(new URL("../../../web", import.meta.url))
+const shots = async (t, name, clip) => { const png = await t.shot(clip); writeFileSync(join(out, `${name}.png`), png); return png }
+const sample = fileURLToPath(new URL("../../../screenshot.png", import.meta.url))
+
+let nth = 0
+const post = (s, name, ...ops) => s.post(`/api/canvases/${name}/ops`, { by: "ai", turn: `a${++nth}`, key: `a${nth}`, ops })
+const put = item => ({ op: "put", item: { x: 200, y: 200, w: 200, h: 120, ...item } })
+const near = (a, b, by = 1) => assert(Math.abs(a - b) <= by, `${a} is not ${b}`)
+
+/** Wait until the server has a canvas that passes. */
+async function has(s, name, test, what = test.toString()) {
+  let items
+  try { return await until(what, async () => { items = await s.items(name); return test(items) && items }) } catch (e) { throw new Error(`${e.message}; there is ${JSON.stringify(items)}`) }
+}
+const one = (s, name, test, what) => has(s, name, all => all.length === 1 && test(all[0]), what ?? test.toString()).then(all => all[0])
+
+/** A canvas with these items on it, looked at so that places on the plane are the tab's. */
+async function canvas(s, b, items = [], how = {}) {
+  const [left, top] = how.at ??= [250, 70]
+  const t = await tab(b, undefined, how)
+  const { name } = await s.post("/api/canvases", { title: how.title ?? "Check" })
+  if (items.length) await post(s, name, ...items.map(put))
+  await t.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.protocol === "http:") localStorage.getItem("view/${name}") ?? localStorage.setItem("view/${name}", "${-left} ${-top} 1")` })
+  await t.go(`${s.url}/#${name}`)
+  return { t, name }
+}
+
+const without_server = t => t.errors.filter(e => !/ERR_CONNECTION_REFUSED|ERR_INCOMPLETE_CHUNKED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE/.test(e))
+
+/** A file with a picture of one colour. */
+async function red(t, w, h) {
+  const file = join(folder(), "red.png")
+  writeFileSync(file, await t.eval(async (w, h) => {
+    const g = new OffscreenCanvas(w, h).getContext("2d")
+    g.fillStyle = "#e03050"
+    g.fillRect(0, 0, w, h)
+    return btoa(new Uint8Array(await (await g.canvas.convertToBlob()).arrayBuffer()).reduce((all, b) => all + String.fromCharCode(b), ""))
+  }, w, h), "base64")
+  return file
+}
+
+// A picture that is copied to a canvas in another tab without the server gets there, also when that tab asks
+// for it before the one it was put on has sent it, and when a `full` browser has it only in that one.
+async function copied(s, b, full) {
+  const { t, name } = await canvas(s, b), { t: u, name: other } = await canvas(s, b)
+  const third = await s.post("/api/canvases", { title: "Third" })
+  await s.kill()
+  await t.send("Fetch.enable", { patterns: [{ urlPattern: "*/assets" }] })
+  if (full) await t.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize: 1 })
+  await t.drop(300, 200, await red(t, 200, 100))
+  await until("the picture", async () => await t.pixel(300, 200) === "e03050")
+  const html = await t.eval(() => {
+    // The real clipboard is for the part `clipboard`, which runs meanwhile.
+    navigator.clipboard.write = async () => {}
+    const clipboardData = new DataTransfer()
+    document.dispatchEvent(new ClipboardEvent("copy", { clipboardData }))
+    return clipboardData.getData("text/html")
+  })
+  const paste = () => u.eval(html => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/html", html)
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+  }, html)
+  await u.move(300, 200)
+  await paste()
+  await u.still()
+  assert.equal((await t.kept()).length, full ? 0 : 2)
+
+  s = await serve(program, web, { data: s.data, port: s.port })
+  const { src } = await one(s, other, i => i.kind === "image")
+  const there = async name => (await fetch(`${s.url}/api/canvases/${name}/assets/${src}`)).ok
+  await until("the picture in the other folder", () => there(other))
+  assert(!await there(name), "the other tab was first")
+  await t.send("Fetch.disable")
+  await until("the picture in its own folder", () => there(name))
+  await until("the picture in the other tab", async () => await u.pixel(300, 200) === "e03050")
+  await until("nothing to be left", async () => !(await u.kept()).length)
+
+  // Once no canvas has it any more, the person is told. A browser without room leaves it in the first tab.
+  if (!full) {
+    for (const gone of [name, other]) await s.post(`/api/canvases/${gone}/trash`)
+    await until("the last canvas", async () => await u.name() === third.name)
+    await u.still()
+    await paste()
+    await until("the page to say so", () => u.eval(() => /couldn't be kept: it isn't on any canvas any more/.test(document.getElementById("say").textContent)))
+    await one(s, third.name, i => i.kind === "image")
+  }
+  u.errors = [...without_server(t), ...without_server(u)].filter(e => !/404 .*\/(assets\/|live|log)/.test(e))
+  return u
+}
+
+const parts = {
+  async tools(s, b) {
+    const { t, name } = await canvas(s, b)
+    const draws = async (key, kind, x, y, w = 120, h = 90) => {
+      await t.key(key)
+      await t.drag(x, y, x + w, y + h)
+      return (await has(s, name, all => all.some(i => i.kind === kind && Math.abs(i.x - x) < 60 && Math.abs(i.y - y) < 60), `a ${kind}`)).find(i => i.kind === kind)
+    }
+    near((await draws("r", "rect", 60, 60)).w, 120)
+    await draws("o", "ellipse", 240, 60)
+    await draws("d", "diamond", 420, 60)
+    await draws("f", "frame", 60, 220, 300, 200)
+    await draws("n", "note", 600, 60)
+    await t.key("Escape")
+    await t.key("Escape")
+    const ink = await draws("p", "ink", 420, 240, 120, 40)
+    assert(ink.pts.length >= 6 && !ink.nib)
+    assert.equal((await draws("m", "ink", 420, 330, 160, 10)).kind, "ink")
+    await has(s, name, all => all.some(i => i.nib === "marker"))
+    await t.key("a")
+    await t.drag(180, 105, 238, 105)
+    const arrow = (await has(s, name, all => all.some(i => i.kind === "arrow"))).find(i => i.kind === "arrow")
+    assert(arrow.from.id && arrow.to.id, "the arrow holds what it was drawn between")
+    await t.key("t")
+    await t.click(700, 260)
+    await t.type("Plain words")
+    await t.key("Escape")
+    await has(s, name, all => all.some(i => i.kind === "text" && i.text === "Plain words"))
+    await t.key("c")
+    await t.click(820, 380)
+    await t.type("Card")
+    await t.key("Escape")
+    await has(s, name, all => all.some(i => i.kind === "card" && i.text === "Card"))
+    await t.key("Escape")
+    await t.move(1100, 700)
+    await t.still()
+    await shots(t, "tools")
+
+    const before = (await s.items(name)).length
+    await t.key("k")
+    await t.drag(900, 500, 1100, 650)
+    await t.key("l")
+    await t.move(400, 40)
+    await t.down()
+    for (const [x, y] of [[560, 40], [560, 170], [400, 170], [402, 60]]) await t.move(x, y)
+    await t.still()
+    await shots(t, "lasso")
+    await t.up()
+    assert.equal((await s.items(name)).length, before, "the laser and the lasso leave nothing")
+    await t.key("Backspace")
+    await has(s, name, all => !all.some(i => i.kind === "diamond"))
+    await t.key("e")
+    await t.drag(400, 300, 600, 380)
+    await has(s, name, all => !all.some(i => i.nib === "marker"))
+    assert((await s.log(name)).slice(1).every(e => e.by === "me"))
+    assert.equal(await t.eval(() => getComputedStyle(document.getElementById("canvas")).cursor.startsWith("url(")), true, "the eraser has a cursor of its own")
+    return t
+  },
+
+  async hands(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 200, y: 200, fill: "solid" }, { id: "b", x: 600, y: 200, fill: "solid", hue: "blue" }])
+    const item = async (id, test) => (await has(s, name, all => all.some(i => i.id === id && test(i)), `${id}: ${test}`)).find(i => i.id === id)
+    await t.drag(300, 260, 340, 330)
+    await item("a", i => i.x === 240 && i.y === 270)
+    await t.key("z", META)
+    await item("a", i => i.x === 200 && i.y === 200)
+    await t.key("z", META | SHIFT)
+    await item("a", i => i.x === 240)
+    await t.key("z", META)
+    await item("a", i => i.x === 200)
+
+    await t.click(300, 260)
+    await t.move(400, 320)
+    await t.still()
+    assert.match(await t.eval(() => document.getElementById("canvas").style.cursor), /nwse|se-resize|url/)
+    await t.drag(400, 320, 440, 350)
+    await item("a", i => i.w === 240 && i.h === 150)
+    await t.key("z", META)
+    await item("a", i => i.w === 200)
+
+    // The turning handle stands above the middle.
+    await t.click(300, 260)
+    await t.move(300, 160)
+    await t.down()
+    await t.move(400, 260, SHIFT)
+    await t.still()
+    await shots(t, "turning")
+    await t.up(SHIFT)
+    near((await item("a", i => i.turn)).turn, Math.PI / 2, 0.01)
+    await t.key("z", META)
+    await item("a", i => !i.turn)
+
+    // Nearly level with the other, it falls into line, and a guide says so.
+    await t.move(300, 260)
+    await t.down()
+    await t.move(300, 330)
+    await t.move(300, 263)
+    await t.still()
+    const guide = await shots(t, "guides")
+    assert(guide.length)
+    await t.move(340, 263)
+    await t.up()
+    await item("a", i => i.x === 240 && i.y === 200)
+
+    // A letter with something selected picks a tool and leaves the words alone.
+    await t.click(340, 260)
+    await t.key("r")
+    await t.drag(200, 500, 300, 560)
+    const all = await has(s, name, all => all.length === 3)
+    assert(!all.find(i => i.id === "a").text)
+    await t.key("Escape")
+    await t.drag(150, 150, 850, 380)
+    await t.still()
+    await shots(t, "two")
+    await t.key("ArrowRight")
+    await item("b", i => i.x === 601)
+    await t.key("g", META)
+    await item("b", i => i.group)
+    await t.key("d", META)
+    await has(s, name, all => all.length === 5)
+    await t.key("a", META)
+    await t.key("Delete")
+    await has(s, name, all => all.length === 0)
+    await t.key("z", META)
+    await has(s, name, all => all.length === 5)
+    return t
+  },
+
+  async words(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 100, y: 100 }, { id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: "Title here\nA body that is long enough to go on to a second line" }, { id: "n", kind: "note", x: 760, y: 100, w: 180, h: 160, text: "A note, turned a little", turn: 0.3 }, { id: "p", kind: "text", x: 100, y: 360, w: undefined, h: undefined, text: "Plain words, 漢字 and 🙂 too" }, { id: "w", kind: "text", x: 760, y: 360, w: 186, h: undefined, text: "All  gaps  here  are  two  spaces  wide,  also  where  a  line  folds" }])
+    const text = (id, want) => has(s, name, all => all.find(i => i.id === id).text === want, `${id} to say ${want}`)
+    // How far a picture has to be moved to be most like another, in the pixels of the screen.
+    const shift = (...two) => t.eval(async two => {
+      const [a, b] = await Promise.all(two.map(async png => {
+        const art = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt())]))
+        const g = new OffscreenCanvas(art.width, art.height).getContext("2d")
+        g.drawImage(art, 0, 0)
+        return g.getImageData(0, 0, art.width, art.height)
+      }))
+      let best = [Infinity]
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+        let sum = 0
+        for (let y = 3; y < a.height - 3; y++) for (let x = 3; x < a.width - 3; x++) sum += Math.abs(a.data[(y * a.width + x) * 4] - b.data[((y + dy) * a.width + x + dx) * 4])
+        if (sum < best[0]) best = [sum, dx, dy]
+      }
+      return best.slice(1)
+    }, two.map(png => png.toString("base64")))
+    // The caret is no letter.
+    const stay = async (id, x, y, clip) => {
+      await t.key("Escape")
+      await t.key("Escape")
+      await t.move(1200, 700)
+      await t.still()
+      const was = await t.shot(clip)
+      await t.double(x, y)
+      await t.eval(() => { for (const id of ["area", "card"]) document.getElementById(id).style.caretColor = "transparent" })
+      await t.move(1200, 700)
+      await t.still()
+      const is = await t.shot(clip)
+      await shots(t, `editing-${id}`)
+      await t.key("Escape")
+      await t.key("Escape")
+      await t.still()
+      await shots(t, `edited-${id}`)
+      assert.deepEqual(await shift(was, is), [0, 0], `the letters of ${id} move`)
+    }
+    await stay("c", 520, 150, [430, 108, 220, 70])
+    await stay("p", 150, 370, [90, 350, 240, 40])
+    await stay("n", 850, 180, [780, 120, 140, 120])
+    await stay("w", 800, 375, [750, 350, 200, 140])
+
+    await t.double(200, 160)
+    await t.type("One")
+    await t.key("Enter")
+    await t.type("two")
+    await t.key("Escape")
+    await text("a", "One\ntwo")
+    await t.key("Enter")
+    await t.type("!")
+    await t.key("Escape")
+    await text("a", "One\ntwo!")
+
+    await t.key("Enter")
+    await t.key("a", META, ["selectAll"])
+    await t.compose("ni")
+    await t.compose("ni hao")
+    await t.still()
+    await shots(t, "composing")
+    await t.insert("你好")
+    await t.key("Escape")
+    await text("a", "你好")
+    // An accent typed with a key that waits for the letter.
+    await t.key("Enter")
+    await t.compose("´")
+    await t.insert("é")
+    await t.insert(" 👩‍👩‍👧 🇫🇷")
+    await t.key("Escape")
+    await text("a", "你好é 👩‍👩‍👧 🇫🇷")
+
+    await t.double(520, 150)
+    await t.key("a", META, ["selectAll"])
+    await t.type("New")
+    await t.key("Enter")
+    await t.compose("ko")
+    await t.insert("こ")
+    await t.type(" x")
+    await t.key("Backspace")
+    await t.key("Escape")
+    await text("c", "New\nこ ")
+    await t.key("z", META)
+    await text("c", "Title here\nA body that is long enough to go on to a second line")
+    await t.key("Escape")
+    await until("the letters of the system", async () => (await t.still(), true))
+    await wait(300)
+    await shots(t, "letters")
+    return t
+  },
+
+  // After a paste of many lines, what is typed next comes right after them.
+  async pastes(s, b) {
+    const was = "Title here\nA body\nand more", { t, name } = await canvas(s, b, [{ id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: was }])
+    const many = Array.from({ length: 150 }, (_, i) => `line ${i}`).join("\n")
+    // From and to are a line of the card and a place in it.
+    const paste = async (from, to, text, want) => {
+      await until("the card to be open", async () => { await t.double(520, 125); return t.eval(() => document.activeElement.id === "card") })
+      await t.eval((from, to, text) => {
+        const card = document.activeElement, clipboardData = new DataTransfer(), at = ([line, i]) => [card.children[line].firstChild, i]
+        clipboardData.setData("text/plain", text)
+        getSelection().setBaseAndExtent(...at(from), ...at(to))
+        card.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+      }, from, to, text)
+      await t.insert("!")
+      await t.key("Escape")
+      await has(s, name, all => all[0].text === want, `the card to say ${want.slice(0, 20)} … ${want.slice(-20)}`)
+      await t.key("z", META)
+      await has(s, name, all => all[0].text === was)
+      await t.key("Escape")
+    }
+    await paste([0, 5], [1, 2], many, `Title${many}!body\nand more`)
+    await paste([1, 2], [1, 2], many, `Title here\nA ${many}!body\nand more`)
+    await paste([0, 0], [2, 8], many, `${many}!`)
+    await paste([0, 0], [2, 8], `\n${many}`, `\n${many}!`)
+    await paste([0, 0], [2, 8], `${many}\n`, `${many}\n!`)
+    // Where the title and the body meet, the browser would style the words itself, which the page forbids.
+    t.errors = t.errors.filter(e => !/Applying inline style violates/.test(e))
+    return t
+  },
+
+  async clipboard(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", text: "Copy me" }])
+    await b.send("Browser.grantPermissions", { origin: s.url, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] })
+    const kinds = () => t.eval(async () => (await navigator.clipboard.read()).flatMap(i => i.types))
+    await t.key("a", META)
+    await t.key("c", META, ["copy"])
+    await until("the picture on the clipboard", async () => (await kinds()).includes("image/png"))
+    assert.equal(await t.eval(() => navigator.clipboard.readText()), "Copy me")
+    await t.move(700, 400)
+    await t.key("v", META, ["paste"])
+    let all = await has(s, name, all => all.length === 2)
+    assert.equal(all[1].text, "Copy me")
+    assert.equal(all[1].kind ?? "rect", "rect")
+    await t.key("x", META, ["cut"])
+    await has(s, name, all => all.length === 1)
+    // The picture of what was cut may get on the clipboard while it is being read.
+    await t.eval(() => {
+      const c = navigator.clipboard, read = c.read.bind(c)
+      c.read = async () => {
+        c.read = read
+        const [old] = await read(), [now] = await read()
+        await c.write([new ClipboardItem(Object.fromEntries(await Promise.all(now.types.map(async k => [k, await now.getType(k)]))))])
+        return [old]
+      }
+    })
+    await t.do("paste")
+    await has(s, name, all => all.length === 2)
+    await t.key("z", META)
+    await has(s, name, all => all.length === 1)
+
+    // To a canvas of its own, and words from elsewhere.
+    await t.key("a", META)
+    await t.do("copy")
+    await until("the copy from a menu", async () => (await kinds()).includes("image/png"))
+    await t.do("make Other")
+    await until("the other canvas", async () => await t.name() !== name && await t.eval(() => document.title) === "Other")
+    const other = await t.name()
+    await t.do("paste")
+    assert.equal((await one(s, other, i => i.text === "Copy me")).w, 200)
+    await t.eval(() => navigator.clipboard.writeText("From elsewhere"))
+    await t.move(900, 600)
+    await t.key("v", META, ["paste"])
+    await has(s, other, all => all.some(i => i.kind === "text" && i.text === "From elsewhere"))
+
+    // A picture, pasted and dropped.
+    const png = await t.eval(async () => {
+      const g = new OffscreenCanvas(300, 200).getContext("2d")
+      g.fillStyle = "#e03050"
+      g.fillRect(0, 0, 300, 200)
+      const b = await g.canvas.convertToBlob()
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": b })])
+      return b.size
+    })
+    assert(png)
+    await t.move(700, 300)
+    await t.key("v", META, ["paste"])
+    await has(s, other, all => all.some(i => i.kind === "image" && i.w === 300))
+    await until("the picture to show", async () => (await t.pixel(700, 300)) === "e03050")
+    await t.drop(300, 600, sample)
+    const big = (await has(s, other, all => all.filter(i => i.kind === "image").length === 2)).findLast(i => i.kind === "image")
+    near(big.x + big.w / 2, 550)
+    near(big.y + big.h / 2, 670)
+    // Until it is loaded there is one colour in its place.
+    await until("the dropped picture to show", async () => new Set(await Promise.all([[300, 600], [200, 500], [400, 550], [150, 450], [450, 650]].map(at => t.pixel(...at)))).size > 1)
+    await t.still()
+    await shots(t, "pictures")
+    // One that is larger than the server takes is made smaller.
+    await t.drop(300, 100, await red(t, 33000, 400))
+    await has(s, other, all => all.filter(i => i.kind === "image").length === 3)
+    t.errors = t.errors.filter(e => !/ 413 .*\/assets/.test(e))
+    return t
+  },
+
+  async camera(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }])
+    const paint = await t.pixel(300, 220), ground = await t.pixel(1000, 600)
+    assert.notEqual(paint, ground)
+    const at = async (x, y, want, what) => until(what, async () => (await t.still(), await t.pixel(x, y)) === want)
+    await t.wheel(700, 400, 0, 300)
+    await at(300, 210, ground, "a pan by wheel")
+    await t.wheel(700, 400, -400, -300)
+    await at(700, 220, paint, "a pan back and aside")
+    await t.wheel(700, 220, 0, -240, META)
+    await until("a zoom", async () => (await t.still(), await t.pixel(560, 230)) === paint)
+    await t.key("0", META)
+    await wait(400)
+    await t.key("1", SHIFT)
+    await wait(400)
+    assert.equal(await t.pixel(550, 380), paint, "all of it is in the middle")
+    await t.key("2", SHIFT)
+    // Space and a drag.
+    const from = await t.eval(k => localStorage.getItem(k), `view/${name}`)
+    await t.send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", text: " ", windowsVirtualKeyCode: 32 })
+    await t.drag(550, 380, 550, 650)
+    await t.send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 })
+    await at(550, 650, paint, "a pan by hand")
+    assert.equal((await s.items(name)).length, 1)
+    await t.send("Page.navigate", { url: "about:blank" })
+    await t.go(`${s.url}/#${name}`)
+    assert.notEqual(await t.eval(k => localStorage.getItem(k), `view/${name}`), from)
+    await at(550, 650, paint, "the same place after opening again")
+    assert.equal(await t.eval(() => visualViewport.scale), 1)
+    return t
+  },
+
+  async fingers(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 100, y: 200, w: 180, h: 100, fill: "solid" }], { w: 390, h: 780, dpr: 3, touch: true, at: [0, 0] })
+    const paint = await t.pixel(190, 220)
+    const swipe = async (...lines) => {
+      const at = k => lines.map(([x, y, x2, y2]) => [x + (x2 - x) * k, y + (y2 - y) * k])
+      await Promise.all([t.touch("touchStart", at(0)), ...Array.from({ length: 8 }, (_, i) => t.touch("touchMove", at((i + 1) / 8))), t.touch("touchEnd", [])])
+      await t.still()
+    }
+    await swipe([170, 250, 120, 250], [210, 250, 260, 250])
+    assert.equal(await t.pixel(20, 250), paint, "two fingers apart come nearer")
+    assert.equal(await t.pixel(190, 180), paint)
+    await swipe([120, 250, 170, 250], [260, 250, 210, 250])
+    assert.notEqual(await t.pixel(20, 250), paint)
+    await swipe([150, 500, 150, 600], [250, 500, 250, 600])
+    assert.equal(await t.pixel(190, 390), paint, "two fingers move the plane")
+    await swipe([190, 350, 190, 450])
+    near((await one(s, name, i => i.y !== 200)).y, 300, 2)
+    await shots(t, "phone")
+    assert.equal(await t.eval(() => visualViewport.scale), 1)
+    return t
+  },
+
+  async sheets(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 90, y: 200, text: "Bat" }, { id: "b", x: 2000, y: 900, w: 120, h: 80, fill: "solid", hue: "green", text: "Ball" }], { w: 390, h: 844, dpr: 2, touch: true, at: [0, 0] })
+    await post(s, "shelf", ...Array.from({ length: 12 }, (_, i) => put({ id: `t${i}`, x: i * 200, y: 0, w: 120, h: 80, fill: "solid", hue: "violet" })))
+    const tap = async (x, y) => { await t.touch("touchStart", [[x, y]]); await t.touch("touchEnd", []); await t.still() }
+    const press = async label => tap(...await t.button(label))
+    // How wide and high what is seen of a colour is, above a sheet.
+    const above = async (label, paint) => {
+      const [, foot] = await t.button(label)
+      return t.eval((foot, paint) => {
+        const c = document.getElementById("canvas"), k = c.width / innerWidth, h = Math.floor((foot - 30) * k), copy = new OffscreenCanvas(c.width, h).getContext("2d")
+        copy.drawImage(c, 0, 0)
+        const { data } = copy.getImageData(0, 0, c.width, h), [xs, ys] = [new Set(), new Set()]
+        for (let i = 0; i < data.length; i += 4) if ((data[i] << 16 | data[i + 1] << 8 | data[i + 2]) === parseInt(paint, 16)) { xs.add(i / 4 % c.width); ys.add(Math.floor(i / 4 / c.width)) }
+        return [xs.size / k, ys.size / k]
+      }, foot, paint)
+    }
+    await press("Shelf")
+    const [x, y] = await t.button("Close the shelf")
+    const violet = await until("a tile on the shelf", async () => {
+      const paint = await t.pixel(x - 240, y + 70), [r, g, b] = paint.match(/../g).map(c => parseInt(c, 16))
+      return b > g + 40 && r > g && paint
+    })
+    await press((await t.eval(() => [...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel).find(l => /on the canvas$/.test(l)))))
+    await shots(t, "taken")
+    const all = async (label, paint) => { const [w, h] = await above(label, paint); near(w, 120, 2); near(h, 80, 2) }
+    await all("Close the shelf", violet)
+    await press("Close the shelf")
+    // What is found comes above the style, and typing goes into it.
+    await press("Style")
+    await press("Find")
+    await t.insert("ball")
+    await wait(600)
+    await shots(t, "found")
+    await press("Close the style")
+    await press("Selection")
+    await press("Edit text")
+    await t.insert("Moth")
+    await press("Select")
+    await has(s, name, all => all.some(i => i.id === "b" && i.text === "BallMoth"))
+    return t
+  },
+
+  async drops(s, b) {
+    const { t, name } = await canvas(s, b, [], { w: 1280, h: 800, at: [0, 0] })
+    const file = await red(t, 160, 120)
+    // The style of the last one is open on the left. What is dropped on it can still be seen, and below it is free canvas.
+    for (const [x, y, covered] of [[900, 300], [150, 250, true], [150, 640]]) {
+      const was = (await s.items(name)).map(i => i.id)
+      await t.drop(x, y, file)
+      const i = (await has(s, name, all => all.length === was.length + 1, "one more picture")).find(i => !was.includes(i.id))
+      if (covered) assert(i.x > 300, `it is under the style, at ${i.x}`)
+      else { near(i.x + i.w / 2, x, 2); near(i.y + i.h / 2, y, 2) }
+      await t.button("Close the style")
+      await t.still()
+    }
+    await shots(t, "dropped")
+    return t
+  },
+
+  // The first click opens the style over the item, and the second still is for the item.
+  async covered(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 127, y: 173, w: 120, h: 60, text: "Bat" }], { w: 1280, h: 800, at: [0, 0] })
+    await t.eval(() => { window.downs = []; addEventListener("pointerdown", () => downs.push(performance.now()), true) })
+    for (const [i, gap] of [60, 200].entries()) {
+      await until("two quick clicks", async () => {
+        await t.click(187, 203)
+        await wait(gap)
+        await t.down(0, "left", 2)
+        await t.up(0, "left", 2)
+        if (await t.eval(() => downs.at(-1) - downs.at(-2) < 380)) return true
+        // This computer was too busy, so they were two clicks. The second was for the style.
+        await t.key("z", META)
+        await t.key("Escape")
+        await wait(500)
+      })
+      await until("the item to be open", () => t.eval(() => document.activeElement.id === "area"))
+      await t.type(`${i}`)
+      await t.still()
+      await shots(t, `covered-${i}`)
+      const style = () => t.eval(() => [...document.querySelectorAll("#buttons > *")].some(b => b.ariaLabel === "Red"))
+      assert.equal(await style(), false, "the style makes way for the words")
+      await t.key("Escape")
+      await t.still()
+      assert.equal(await style(), true, "the style is back")
+      await t.key("Escape")
+      await t.move(700, 600)
+    }
+    const [a] = await has(s, name, all => all[0].text === "Bat01")
+    assert.deepEqual([a.hue, a.fill], [undefined, undefined], "a double click changes no style")
+    return t
+  },
+
+  // What is pasted goes where the pointer is, and what "Paste" in a menu puts down where that was opened.
+  async pasted(s, b) {
+    const { t, name } = await canvas(s, b, [], { w: 500, h: 800, at: [0, 0] })
+    // The real clipboard is for the part `clipboard`, which runs meanwhile. This one is slow.
+    await t.eval(() => { navigator.clipboard.read = () => new Promise(yes => setTimeout(yes, 200, [new ClipboardItem({ "text/plain": new Blob(["Word"], { type: "text/plain" }) })])) })
+    const lands = async (put, x, y) => {
+      const was = (await s.items(name)).map(i => i.id)
+      await put()
+      const i = (await has(s, name, all => all.length === was.length + 1, "one more text")).find(i => !was.includes(i.id))
+      near(i.x + (i.w || 40) / 2, x, 24)
+      near(i.y + (i.h || 24) / 2, y, 24)
+      await t.key("Escape")
+      await t.still()
+    }
+    const keys = () => t.eval(() => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text/plain", "Word")
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+    })
+    const menu = async (x, y) => {
+      await t.click(x, y, 0, "right")
+      await t.click(...await t.button("Paste"))
+      await t.move(x + 90, y + 60)
+    }
+    const middle = [250, 371]
+    await t.move(120, 500)
+    await lands(keys, 120, 500)
+    // The bar at the top is painted over the whole page here.
+    await t.move(230, 27)
+    await lands(keys, ...middle)
+    await t.resize(1280, 800)
+    await lands(() => menu(500, 300), 500, 300)
+    await lands(keys, 590, 360)
+    // The menu that was open is closed, and the pointer hasn't moved since.
+    await t.click(700, 200, 0, "right")
+    await t.move(960, 560)
+    await t.key("Escape")
+    await lands(keys, 960, 560)
+    // The text field was under the mouse, and is gone.
+    await t.key("t")
+    await t.click(620, 660)
+    await t.type("Typed")
+    await t.key("Escape")
+    await has(s, name, all => all.some(i => i.text === "Typed"))
+    await lands(keys, 620, 660)
+    await lands(async () => {
+      for (const type of ["dragEnter", "dragOver", "drop"]) await t.send("Input.dispatchDragEvent", { type, x: 800, y: 640, data: { items: [{ mimeType: "text/plain", data: "Word" }], dragOperationsMask: 1 } })
+    }, 800, 640)
+    await shots(t, "pasted")
+    return t
+  },
+
+  async pages(s, b) {
+    const { t, name } = await canvas(s, b)
+    const u = await tab(b, `${s.url}/#${name}`)
+    await t.key("r")
+    await t.drag(200, 200, 400, 320)
+    await one(s, name, i => i.w === 200)
+    await u.key("a", META)
+    await until("the other page to have it", async () => (await u.key("ArrowDown"), (await s.items(name))[0].y > 200))
+    const { y } = await one(s, name, i => i.y > 200)
+    assert(y)
+    await post(s, name, put({ id: "z", x: 700, y: 300, fill: "solid" }), { op: "title", to: "Named by an agent" })
+    for (const p of [t, u]) {
+      await until("the agent's words", async () => await p.eval(() => document.title) === "Named by an agent")
+      const ground = await p.pixel(1200, 700)
+      await until("the agent's item", async () => await p.pixel(800, 320) !== ground)
+    }
+    // Someone types while another changes the same item elsewhere.
+    await t.key("Escape")
+    await t.double(800, 360)
+    await t.type("ab")
+    await post(s, name, { op: "set", id: "z", to: { x: 720 } })
+    await wait(100)
+    await t.type("cd")
+    await t.key("Escape")
+    await has(s, name, all => all.some(i => i.id === "z" && i.text === "abcd" && i.x === 720))
+    await s.post(`/api/canvases/${name}/trash`)
+    for (const p of [t, u]) await until("another canvas", async () => await p.name() !== name && /trash/.test(await p.eval(() => document.getElementById("say").textContent)))
+    assert.deepEqual(u.errors, [])
+    return t
+  },
+
+  async server(s, b) {
+    const { t, name } = await canvas(s, b)
+    const strokes = async (n, y) => {
+      for (let i = 0; i < n; i++) {
+        await t.key("r")
+        await t.drag(60 + i * 90, y, 120 + i * 90, y + 50)
+      }
+    }
+    await strokes(2, 60)
+    await has(s, name, all => all.length === 2)
+    await t.key("r")
+    await t.move(60, 200)
+    await t.down()
+    await t.move(100, 220)
+    await s.kill()
+    await t.move(120, 250)
+    await t.up()
+    await strokes(4, 300)
+    await wait(700)
+    assert.match(await t.eval(() => document.getElementById("say").textContent), /isn't answering/)
+    assert.equal((await t.kept()).length, 1)
+    const again = await serve(program, web, { data: s.data, port: s.port })
+    await has(again, name, all => all.length === 7)
+    // The first entry is the canvas's title.
+    const log = await again.log(name)
+    assert.equal(log.length, 8)
+    assert.equal(new Set(log.map(e => e.key)).size, 8)
+    // And what others do comes again.
+    await post(again, name, put({ id: "z", x: 700, y: 300, fill: "solid" }))
+    const ground = await t.pixel(1200, 700)
+    await until("the stream to come back", async () => await t.pixel(800, 320) !== ground)
+    await until("nothing to be left", async () => !(await t.kept()).length)
+
+    // The page closes with something unsent. It is sent from another tab once the server is back,
+    // whatever canvas that tab is on.
+    await again.kill()
+    await strokes(2, 450)
+    await wait(100)
+    await t.close()
+    const { child, ...rest } = await serve(program, web, { data: s.data, port: s.port })
+    const u = await tab(b, `${rest.url}/#${name}`), v = await tab(b, `${rest.url}/#${name}`)
+    await has(rest, name, all => all.length === 10)
+    await wait(300)
+    assert.equal((await rest.log(name)).length, 11)
+    await until("nothing to be left", async () => !(await v.kept()).length)
+    assert.deepEqual([...u.errors, ...v.errors], [])
+    t.errors = without_server(t)
+    return t
+  },
+
+  // A tab whose browser was full for a while leaves something to one that stays open.
+  async trays(s, b) {
+    const { t, name } = await canvas(s, b), u = await tab(b, `${s.url}/#${name}`)
+    const drawn = async () => (await t.kept()).flatMap(k => Object.keys(k.lines)).filter(name => /^\w+-\d+$/.test(name)).length
+    await s.kill()
+    await t.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize: 1 })
+    for (const y of [60, 160]) {
+      await t.key("r")
+      await t.drag(60, y, 160, y + 60)
+    }
+    await until("the page to say so", () => t.eval(() => /no room left/.test(document.getElementById("say").textContent)))
+    assert.equal(await drawn(), 0)
+    await t.send("Storage.overrideQuotaForOrigin", { origin: s.url })
+    await until("all to be kept", async () => await drawn() === 2)
+    await t.close()
+    const again = await serve(program, web, { data: s.data, port: s.port })
+    await has(again, name, all => all.length === 2)
+    await until("nothing to be left", async () => !(await u.kept()).length)
+    u.errors = without_server(u)
+    return u
+  },
+
+  // A page that is opened again goes on as the one before it: what is undone leaves what others wrote.
+  async again(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }, { id: "b", x: 600, fill: "solid" }])
+    const now = async id => { const { x, y, text } = (await s.items(name)).find(i => i.id === id); return [x, y, text] }
+    // The server gets what is done, and the page hears nothing of that.
+    await t.send("Fetch.enable", { patterns: [{ urlPattern: "*/ops", requestStage: "Response" }, { urlPattern: "*/live" }, { urlPattern: "*/log*" }] })
+    await t.send("Page.reload")
+    await t.ready()
+    await t.drag(300, 260, 400, 320)
+    await until("the server to have it", async () => (await now("a"))[1] === 260)
+    await post(s, name, { op: "set", id: "a", to: { x: 500, text: "theirs" } })
+    await t.send("Page.navigate", { url: "about:blank" })
+    await until("the page to be gone", () => t.eval(() => location.href === "about:blank"))
+    await t.send("Fetch.disable")
+    await t.go(`${s.url}/#${name}`)
+    await until("the page to go on", async () => !(await t.kept()).length)
+    await t.key("z", META)
+    await until("what was undone", async () => (await now("a"))[1] === 200)
+    assert.deepEqual(await now("a"), [500, 200, "theirs"])
+
+    await s.kill()
+    await t.drag(700, 260, 800, 320)
+    await until("it to be kept", async () => (await t.kept()).length)
+    await t.close()
+    s = await serve(program, web, { data: s.data, port: s.port })
+    await post(s, name, { op: "set", id: "b", to: { y: 400, text: "theirs" } })
+    const u = await tab(b, `${s.url}/#${name}`)
+    await until("the page to go on", async () => (await now("b"))[0] === 700 && !(await u.kept()).length)
+    await u.key("z", META)
+    await until("what was undone", async () => (await now("b"))[0] === 600)
+    assert.deepEqual(await now("b"), [600, 400, "theirs"])
+    u.errors.push(...without_server(t))
+    return u
+  },
+
+  // A browser that is set to keep nothing for any site.
+  async blocked(s) {
+    const profile = folder()
+    mkdirSync(join(profile, "Default"))
+    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ profile: { default_content_setting_values: { cookies: 2 } } }))
+    const t = await tab(await browse(`--user-data-dir=${profile}`), s.url)
+    assert(await t.eval(() => { try { return !localStorage } catch { return true } }))
+    await until("the page to say so", () => t.eval(() => /lets the page keep nothing/.test(document.getElementById("say").textContent)))
+    await t.key("r")
+    await t.drag(100, 100, 200, 200)
+    await one(s, await t.name(), i => i.kind === "rect")
+    return t
+  },
+
+  // A canvas that isn't at hand can't be read without the server, and says so.
+  async away(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }]), other = await s.post("/api/canvases", { title: "Other" })
+    const covered = () => t.eval(() => { const p = document.getElementById("away"); return !p.hidden && document.elementFromPoint(400, 400) === p && document.getElementById("buttons").inert && p.textContent })
+    await s.kill()
+    await t.do(`open ${other.name}`)
+    await until("the page to say so", async () => /can't be shown until the server is back/.test(await covered()))
+    await shots(t, "away")
+    await t.key("r")
+    await t.drag(100, 100, 200, 200)
+    await t.eval(() => history.back())
+    await until("the first canvas", async () => await t.name() === name && await covered() === false)
+    await t.eval(() => history.forward())
+    await until("the page to say so", covered)
+    const again = await serve(program, web, { data: s.data, port: s.port })
+    await until("the other canvas", async () => await covered() === false && await t.eval(() => document.title) === "Other")
+    assert.deepEqual(await again.items(other.name), [])
+    t.errors = without_server(t)
+    return t
+  },
+
+  // Pictures that are put down without the server are on the canvas at once, and there for good.
+  async owed(s, b) {
+    const { t, name } = await canvas(s, b), file = await red(t, 200, 100)
+    await s.kill()
+    await t.drop(300, 200, file)
+    await until("the picture", async () => await t.pixel(300, 200) === "e03050")
+    await t.key("t")
+    await t.click(700, 400)
+    await t.type("words")
+    await t.drop(720, 400, file)
+    await until("both to be kept", async () => (await t.kept()).some(k => Object.keys(k.lines).filter(n => n.startsWith("picture/")).length === 1 && Object.keys(k.lines).filter(n => /^\w+-\d+$/.test(n)).length === 3))
+    await t.close()
+    const again = await serve(program, web, { data: s.data, port: s.port })
+    const u = await tab(b, `${again.url}/#${name}`)
+    const all = await has(again, name, all => all.length === 3)
+    assert.deepEqual(all.map(i => i.text ?? i.kind).sort(), ["image", "image", "words"])
+    assert.deepEqual(all.filter(i => i.kind === "image").map(i => [i.w, i.h]), [[200, 100], [200, 100]])
+    assert.equal((await fetch(`${again.url}/api/canvases/${name}/assets/${all.find(i => i.src).src}`)).status, 200)
+    await until("the picture", async () => await u.pixel(300, 200) === "e03050")
+    await until("nothing to be left", async () => !(await u.kept()).length)
+    return u
+  },
+
+  copied: (s, b) => copied(s, b, false),
+  copied_full: (s, b) => copied(s, b, true),
+
+  async canvases(s, b) {
+    const t = await tab(b, s.url)
+    const first = await t.name()
+    await t.key("r")
+    await t.drag(200, 200, 400, 320)
+    const { id } = await one(s, first, i => i.w === 200)
+    const second = await s.post("/api/canvases", { title: "Second" })
+    await post(s, second.name, put({ id: "z" }))
+    await post(s, first, { op: "set", id, to: { link: `canvas:${second.name}` } })
+    await until("the link", async () => { await t.click(300, 202); await t.do("act Open the link"); await wait(50); return await t.name() === second.name })
+    await until("the title", async () => await t.eval(() => document.title) === "Second")
+    await t.eval(() => history.back())
+    await until("Back", async () => await t.name() === first)
+    await t.eval(() => history.forward())
+    await until("Forward", async () => await t.name() === second.name)
+    await t.eval(() => { location.hash = "../../x" })
+    await until("the address of the open canvas", async () => await t.name() === second.name)
+    assert.match(await t.eval(() => document.getElementById("say").textContent), /There is no canvas called/)
+    await t.do("title Renamed")
+    await until("the name", async () => (await s.get("/api/canvases")).some(c => c.title === "Renamed"))
+    await t.do("double")
+    await until("the copy", async () => ![first, second.name].includes(await t.name()))
+    const copy = await t.name()
+    await has(s, copy, all => all.length === 1)
+    await t.do("trash")
+    await until("another one", async () => await t.name() !== copy)
+    assert(!(await s.get("/api/canvases")).some(c => c.name === copy))
+
+    // With no name the page opens the one used last.
+    const now = await t.name()
+    const u = await tab(b, s.url)
+    assert.equal(await u.name(), now)
+
+    // The shelf holds copies.
+    await t.go(`${s.url}/#${second.name}`)
+    await t.key("a", META)
+    await t.do("stow")
+    await until("the shelf", async () => (await s.items("shelf"))?.length === 1)
+    return t
+  },
+
+  // What the browser itself does with its focus, which the bars are only told of.
+  async focus(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", text: "One", fill: "solid", link: "mailto:me@example.com" }], { title: "Plan" })
+    const on = () => t.eval(() => { const e = document.activeElement; return e.ariaLabel ?? e.id })
+    const key = async (...k) => { await t.key(...k); await t.still(); return on() }
+    const to = async (label, ...k) => { for (let i = 0; i < 60; i++) if (await key(...k) === label) return; throw new Error(`no key ${k} leads to ${label}, only to ${await on()}`) }
+    const is_open = label => t.eval(label => [...document.querySelectorAll("#buttons > *")].some(b => b.ariaLabel === label), label)
+
+    await to("Export", "Tab")
+    assert.equal(await key("Enter"), "Save PNG")
+    await to("SVG", "Tab")
+    assert.equal(await key(" "), "SVG")
+    assert(await is_open("Save SVG"), "Space chooses what is lit and leaves the sheet open")
+    assert.equal(await key("Escape"), "Export")
+    assert(!await is_open("Save SVG"))
+    assert.equal(await key("Enter"), "Save SVG")
+    await key("Escape")
+    await key("Tab", SHIFT)
+    assert.notEqual(await on(), "Export")
+
+    // A field keeps the focus while the arrows go down its list, and says where they are.
+    await t.press("Canvases")
+    assert.equal(await on(), "Find a canvas")
+    await key("ArrowDown")
+    const told = await t.eval(() => document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.ariaLabel)
+    assert(told, "the field says what is lit")
+    await key("Escape")
+
+    await t.click(300, 260)
+    await t.still()
+    await to("Opacity", "Tab")
+    const slider = () => t.eval(() => { const e = document.activeElement; return [e.type, e.ariaValueText, e.value, e.max].join() })
+    assert.equal(await slider(), "range,100 %,19,19")
+    const before = (await s.log(name)).length
+    const left = { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 }
+    for (let i = 0; i < 4; i++) await t.send("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: i > 0, ...left })
+    await t.send("Input.dispatchKeyEvent", { type: "keyUp", ...left })
+    await one(s, name, i => Math.abs(i.alpha - 0.8) < 0.01)
+    assert.equal((await s.log(name)).length, before + 1, "a key that is held is one change")
+    await t.still()
+    assert.equal(await slider(), "range,80 %,15,19")
+    // As a screen reader moves it.
+    await t.eval(() => { const e = document.activeElement; e.value = 9; e.dispatchEvent(new Event("input", { bubbles: true })) })
+    await one(s, name, i => Math.abs(i.alpha - 0.5) < 0.01)
+    await t.still()
+    await shots(t, "focus")
+    assert(await t.eval(() => document.activeElement.matches(":focus-visible") && getComputedStyle(document.activeElement).outlineStyle === "solid"))
+    for (const type of ["rawKeyDown", "keyUp"]) await t.send("Input.dispatchKeyEvent", { type, key: "ContextMenu", code: "ContextMenu", windowsVirtualKeyCode: 93 })
+    await t.still()
+    await to("Flip", "Tab")
+    assert.equal(await key(" "), "Flip across")
+    assert.equal(await key("Escape"), "Flip")
+    assert.equal(await key("Escape"), "Opacity")
+    await key("`")
+    const petals = await t.eval(() => [...document.querySelectorAll("#buttons > :enabled")].filter(e => e.tabIndex === 0).map(e => e.ariaLabel))
+    assert.equal(petals.length, 17)
+    const { nodes } = await t.send("Accessibility.getFullAXTree")
+    const exposed = nodes.filter(n => !n.ignored && n.role.value === "button")
+    assert.deepEqual(exposed.map(n => n.name.value), petals, "only the wheel is read, each tool once")
+    const seen = new Set()
+    const first = await on()
+    assert.deepEqual(exposed.filter(n => n.properties.some(p => p.name === "focused" && p.value.value)).map(n => n.name.value), [first])
+    for (const label of petals) {
+      assert(label)
+      seen.add(await key("Tab"))
+    }
+    assert.deepEqual(seen, new Set(petals))
+    assert.equal(await on(), first)
+    assert.equal(await key("Tab", SHIFT), "Close")
+    assert.equal(await key("Escape"), "Opacity")
+
+    await t.eval(() => { window.opened = []; window.open = (...a) => { window.opened.push(a.slice(0, 2)); return null } })
+    await key("F10", SHIFT)
+    if (await on() !== "Link") await to("Link", "ArrowDown")
+    assert.equal(await key("Enter"), "Open the link")
+    assert.equal(await key("Enter"), "Opacity")
+    assert.deepEqual(await t.eval(() => window.opened), [["mailto:me@example.com", "_self"]])
+
+    // A button that goes away with what it did leaves the focus to the canvas.
+    await to("Delete", "Tab")
+    await key("Enter")
+    assert.equal(await t.eval(() => document.activeElement.id), "canvas")
+    await has(s, name, all => all.length === 0)
+    await t.key("z", META)
+    await has(s, name, all => all.length === 1)
+
+    // What is in front has the keys, also those that would change the canvas.
+    await t.press("Keys")
+    await t.key("x", META)
+    await t.key("Tab")
+    await t.key("Backspace")
+    await key("Escape")
+    assert.equal((await s.items(name)).length, 1)
+
+    await t.press("Canvases")
+    await t.press("What to do with Plan")
+    await t.press("Rename")
+    await t.type("Owls")
+    await t.click(900, 600)
+    await until("the new name", async () => (await s.get(`/api/canvases/${name}`)).title === "Owls")
+    return t
+  },
+
+  // The first tap of a finger after a mouse, and the other way round, each on a button that another size of the bars puts elsewhere.
+  async taps(s, b) {
+    const { t } = await canvas(s, b, [], { w: 1024, h: 768, dpr: 2, touch: true, at: [0, 0] })
+    const taps = [["finger", "Pen"], ["mouse", "Arrow"], ["finger", "Note"], ["mouse", "Card"], ["finger", "Ellipse"]], tools = taps.map(([, label]) => label)
+    const held = () => t.eval(tools => [...document.querySelectorAll("#buttons > *")].filter(b => b.ariaPressed && tools.includes(b.ariaLabel)).map(b => b.ariaLabel).join(), tools)
+    for (const [how, label] of taps) {
+      const [x, y] = await t.button(label)
+      if (how === "mouse") await t.click(x, y); else {
+        await t.touch("touchStart", [[x, y]])
+        await t.still()
+        assert.deepEqual(await t.button(label), [x, y], "nothing moves under a finger")
+        await t.touch("touchEnd", [])
+      }
+      await t.still()
+      assert.equal(await held(), label, `a ${how} on ${label}`)
+    }
+    await t.press("Tool wheel")
+    const petal = async label => t.eval(label => {
+      const e = [...document.querySelectorAll("#buttons > *")].find(b => b.tabIndex === 0 && b.ariaLabel === label)
+      const r = e.getBoundingClientRect()
+      return [r.x + r.width / 2, r.y + r.height / 2]
+    }, label)
+    const pen = await petal("Pen")
+    await t.touch("touchStart", [pen])
+    await t.still()
+    assert.deepEqual(await petal("Pen"), pen)
+    await t.touch("touchEnd", [])
+    await t.still()
+    assert.equal(await held(), "Pen")
+    await t.key("`")
+    await t.still()
+    await t.eval(() => [...document.querySelectorAll("#buttons > *")].find(b => b.tabIndex === 0 && b.ariaLabel === "Card").click())
+    await t.still()
+    assert.equal(await held(), "Card")
+    await t.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "reduce" }] })
+    await t.still()
+    assert.equal(await t.eval(() => getComputedStyle(document.getElementById("say")).transitionDuration), "0s")
+    await t.press("Switch to night colours")
+    assert.equal(await t.eval(() => document.documentElement.dataset.light), "dark")
+    return t
+  },
+
+  async bars(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", text: "Find this", fill: "soft" }, { id: "f", kind: "frame", x: 500, w: 260, h: 220, text: "Corner" }, { id: "c", kind: "card", x: 540, y: 260, w: 160, h: undefined, text: "Inside" }], { title: "Plan" })
+    const second = await s.post("/api/canvases", { title: "Second" })
+    const focus = () => t.eval(() => document.activeElement.id)
+
+    await t.press("Rectangle")
+    await t.drag(60, 450, 160, 520)
+    await has(s, name, all => all.length === 4)
+    // The same by keys alone, through the hidden button.
+    await t.eval(() => [...document.querySelectorAll("#buttons > *")].find(b => b.ariaLabel === "Ellipse").focus())
+    await t.key("Enter")
+    await t.drag(220, 450, 320, 520)
+    await has(s, name, all => all.some(i => i.kind === "ellipse"))
+
+    await t.click(300, 260, 0, "right")
+    await t.still()
+    await shots(t, "menu")
+    await t.press("Edit text")
+    assert.equal(await focus(), "area")
+    await t.type("!")
+    await t.key("Escape")
+    await has(s, name, all => all.some(i => i.id === "a" && i.text === "Find this!"))
+    await t.press("Red")
+    await has(s, name, all => all.some(i => i.id === "a" && i.hue === "red"))
+    await t.key("Escape")
+
+    // An arrow that ends on nothing is offered something to point at.
+    await t.press("Arrow")
+    await t.drag(320, 485, 420, 560)
+    await t.still()
+    await shots(t, "offer")
+    await t.press("Put a card")
+    await t.type("Pointed at")
+    await t.key("Escape")
+    const made = (await has(s, name, all => all.some(i => i.text === "Pointed at"))).find(i => i.text === "Pointed at")
+    await has(s, name, all => all.some(i => i.kind === "arrow" && i.to.id === made.id))
+    await t.key("Escape")
+
+    // A frame with what is in it and a picture go on the shelf, and from there to another canvas.
+    const png = await red(t, 160, 120)
+    await t.drop(950, 250, png)
+    await until("the picture to show", async () => await t.pixel(950, 250) === "e03050")
+    await t.click(950, 250)
+    await t.press("Shelf")
+    await t.press("Keep the selection here")
+    await has(s, "shelf", all => all.length === 1)
+    await t.click(510, 190)
+    await t.press("Keep the selection here")
+    await has(s, "shelf", all => all.length === 3)
+    const tile = await t.button("Put a drawing on the canvas")
+    await until("the picture on the shelf", async () => await t.pixel(...tile) === "e03050")
+    await shots(t, "shelf")
+    await t.press("Canvases")
+    await t.press("Second")
+    await until("the other canvas", async () => await t.name() === second.name)
+    await t.press("Put “Corner” on the canvas")
+    await has(s, second.name, all => all.length === 2 && all.some(i => i.text === "Inside"))
+    await t.press("Put a drawing on the canvas")
+    const { src } = (await has(s, second.name, all => all.length === 3)).find(i => i.kind === "image")
+    await until("the picture in its folder", async () => (await fetch(`${s.url}/api/canvases/${second.name}/assets/${src}`)).ok)
+    await t.move(...await t.button("Put “Corner” on the canvas"))
+    const kept = await s.items("shelf")
+    await t.press("Take “Corner” off the shelf")
+    await one(s, "shelf", i => i.kind === "image", "only the picture to be left on the shelf")
+    await t.still()
+    await shots(t, "taken-off")
+    await t.press("Put “Corner” back on the shelf")
+    assert.deepEqual(await has(s, "shelf", all => all.length === 3), kept)
+    await t.press("Close the shelf")
+
+    await t.press("Canvases")
+    await t.press("What to do with Second")
+    await t.press("Rename")
+    await t.key("a", META, ["selectAll"])
+    await t.type("Bats & owls")
+    await t.still()
+    await shots(t, "canvases")
+    await t.key("Enter")
+    await until("the name", async () => (await s.get("/api/canvases")).some(c => c.title === "Bats & owls"))
+    await until("the name on the tab", async () => await t.eval(() => document.title) === "Bats & owls")
+    await t.key("Escape")
+    await t.eval(() => history.back())
+    await until("Back", async () => await t.name() === name)
+
+    // Finding: Escape goes back to how it was, and stopping stays with what was found.
+    await t.key("Escape")
+    await t.key("Escape")
+    const looked = async words => {
+      await t.key("f", META)
+      await until("the field", async () => await focus() === "area")
+      await t.type(words)
+      await t.still()
+    }
+    await looked("this")
+    await shots(t, "find")
+    await t.key("Escape")
+    assert.equal(await focus(), "canvas")
+    await looked("this")
+    await t.press("Stop looking")
+    await t.key("Delete")
+    await has(s, name, all => !all.some(i => i.id === "a") && all.some(i => i.id === "f"))
+    // The browser notes it when a canvas lacks a picture, which is then copied from another.
+    t.errors = t.errors.filter(e => !/404 .*\/assets\//.test(e))
+    return t
+  },
+
+  async files(s, b) {
+    const { t } = await canvas(s, b, [{ id: "a", fill: "solid", text: "Export 漢 🙂" }, { id: "b", kind: "card", x: 500, h: undefined, text: "Card\nbody" }, { id: "w", kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: "a", to: "b" }], { title: "Three kinds" })
+    const to = folder()
+    await b.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: to })
+    for (const [kind, head] of [["png", "\x89PNG"], ["svg", "<svg"], ["pdf", "%PDF"]]) {
+      await t.do(`save ${kind}`)
+      const file = `Three kinds.${kind}`
+      await until(file, () => readdirSync(to).includes(file))
+      const bytes = await until("the bytes", () => { const d = readFileSync(join(to, file)); return d.length && d })
+      assert.equal(bytes.subarray(0, 4).toString("latin1"), head)
+      writeFileSync(join(out, `export.${kind}`), bytes)
+    }
+    return t
+  },
+
+  async lights(s, b) {
+    const items = [{ id: "a", fill: "soft", hue: "blue", text: "Rectangle" }, { id: "b", kind: "card", x: 500, h: undefined, text: "Card\nbody" }, { id: "n", kind: "note", x: 800, w: 160, h: 140, text: "Note" }, { id: "w", kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: "a", to: "b" }]
+    const { t, name } = await canvas(s, b, items, { dark: true })
+    const dark = await t.pixel(100, 600)
+    assert(parseInt(dark, 16) < 0x404040)
+    await t.click(300, 260)
+    await t.still()
+    await shots(t, "night")
+    await t.light(false)
+    await until("the system's light", async () => await t.pixel(100, 600) !== dark)
+    await t.still()
+    await shots(t, "day")
+    await t.do("dark")
+    await until("the dark that was chosen", async () => await t.pixel(100, 600) === dark)
+    await t.send("Page.navigate", { url: "about:blank" })
+    await t.go(`${s.url}/#${name}`)
+    assert.equal(await t.pixel(100, 600), dark, "it stays chosen")
+    await t.resize(480, 700, 1)
+    await until("the new size", () => t.eval(() => document.getElementById("canvas").width === 480))
+    await t.still()
+    await shots(t, "narrow")
+    await t.resize(1920, 1080, 2)
+    await until("the new size", () => t.eval(() => document.getElementById("canvas").width === 3840))
+    await t.still()
+    await shots(t, "wide")
+    return t
+  },
+
+  async trouble(s, b) {
+    const t = await tab(b)
+    await t.send("Network.setBlockedURLs", { urls: ["*canvas.wasm"] })
+    await t.send("Page.navigate", { url: s.url })
+    await until("a plain message", () => t.eval(() => document.getElementById("fail")?.textContent.includes("couldn’t start")))
+    const corner = await t.shot([-240, -60, 1, 1])
+    assert.equal(await t.eval(async png => {
+      const g = new OffscreenCanvas(1, 1).getContext("2d")
+      g.drawImage(await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt())])), 0, 0)
+      return [...g.getImageData(0, 0, 1, 1).data].join()
+    }, corner.toString("base64")), "246,245,242,255", "the ground is there before anything is drawn")
+    await shots(t, "failed")
+    t.errors = []
+    return t
+  },
+}
+
+/** Items of every kind in sight, 300 of them. */
+const crowd = () => Array.from({ length: 300 }, (_, i) => {
+  const at = { id: `i${i}`, x: 10 + i % 20 * 67, y: 10 + Math.floor(i / 20) * 53 }
+  if (i % 5 === 1) return { ...at, w: 60, h: 44, fill: "soft", hue: "blue", text: "Box", size: 12 }
+  if (i % 5 === 2) return { ...at, kind: "note", w: 58, h: 44, text: "Note", size: 12 }
+  if (i % 5 === 3 && i > 3) return { id: at.id, kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: `i${i - 1}`, to: `i${i - 3}` }
+  if (i % 5 === 4) return { ...at, kind: "ink", w: undefined, h: undefined, pts: Array.from({ length: 24 }, (_, k) => [k * 2.5, Math.round(20 + 14 * Math.sin(k)), 0.5]).flat() }
+  return { ...at, kind: "card", w: 62, h: undefined, text: "Card\nsays", size: 9 }
+})
+
+/** Times what the page does in Blood, and in the browser for it, from the outside. */
+const clock = `{
+  const make = WebAssembly.instantiate
+  window.spent = []
+  WebAssembly.instantiate = async (...given) => {
+    const { instance } = await make(...given), exports = { ...instance.exports }
+    let told = 0
+    for (const name of ["canvas_tell", "canvas_frame"]) exports[name] = (...a) => {
+      const from = performance.now()
+      try { return instance.exports[name](...a) } finally {
+        const ms = performance.now() - from
+        if (name === "canvas_tell") told += ms
+        else { window.spent.push([told, ms, from]); told = 0 }
+      }
+    }
+    return { instance: { exports } }
+  }
+}`
+
+async function speed(s) {
+  const b = await browse()
+  const t = await tab(b, undefined, { w: 1360, h: 820, at: [0, 0] })
+  await t.send("Page.addScriptToEvaluateOnNewDocument", { source: clock })
+  const { name } = await s.post("/api/canvases", { title: "Many" })
+  await post(s, name, ...crowd().map(put))
+  await t.send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("view/${name}", "0 0 1")` })
+  const from = Date.now()
+  await t.go(`${s.url}/#${name}`)
+  console.log(`  open, with 300 items: ${Date.now() - from} ms`)
+  await wait(500)
+  await shots(t, "crowd")
+  assert.equal((await s.items(name)).length, 300)
+  const rows = {}
+  const time = async (what, run) => {
+    await t.eval(() => { window.spent.length = 0 })
+    await run()
+    const all = (await t.eval(() => window.spent)).slice(3)
+    const sorted = all.map(([a, b]) => a + b).sort((x, y) => x - y)
+    const pick = p => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]
+    const gaps = all.slice(1).map((x, i) => x[2] - all[i][2]).sort((x, y) => x - y)
+    rows[what] = pick(0.5)
+    console.log(`  ${what.padEnd(28)} median ${pick(0.5).toFixed(2)} ms, 95 % ${pick(0.95).toFixed(2)} ms, ${all.length} frames, ${gaps[gaps.length >> 1]?.toFixed(1)} ms apart`)
+  }
+  const wave = async (x, y, w, h, n = 90) => { for (let i = 1; i <= n; i++) await t.move(x + w * i / n, y + h * Math.sin(i / 9), 0, 1) }
+  console.log("  one step, from the event to the pixels in the browser's hands, 300 items, 2720 x 1640:")
+  await t.move(507, 350)
+  await t.down()
+  await time("dragging an item", () => wave(507, 350, 500, 60))
+  await t.up()
+  await t.key("z", META)
+  await t.key("Escape")
+  await t.key("p")
+  await t.move(300, 400)
+  await t.down()
+  await time("drawing a stroke", () => wave(300, 400, 1000, 60))
+  await t.up()
+  await t.key("v")
+  await post(s, name, put({ id: "log", kind: "card", x: 500, y: 300, h: undefined, text: "Log" }))
+  await until("the card to be open", async () => { await t.double(600, 324); return t.eval(() => document.activeElement.id === "card") })
+  const log = Array.from({ length: 6000 }, (_, i) => i % 7 ? `line ${i} of a log` : "").join("\n")
+  const [held, back] = await t.eval(log => {
+    const card = document.activeElement, clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", log)
+    const paste = () => {
+      const from = performance.now()
+      getSelection().collapse(card.firstChild.firstChild, 2)
+      card.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+      return performance.now() - from
+    }
+    paste()
+    for (let i = 0; i < 2; i++) document.execCommand("undo")
+    const back = card.textContent
+    return [paste(), back]
+  }, log)
+  assert.equal(back, "Log", "a paste can be undone while typing")
+  await t.key("Escape")
+  await until("all that was pasted", async () => (await s.items(name)).find(i => i.id === "log").text === `Lo${log}g`)
+  console.log(`  6,000 lines pasted in a card: ${held.toFixed(0)} ms`)
+  await post(s, name, { op: "del", id: "log" })
+  await time("panning", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, i % 20 < 10 ? 9 : -9, 7) })
+  await time("zooming, a whole new frame", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, 0, i % 20 < 10 ? 12 : -12, META) })
+  await wait(600)
+  await t.eval(() => { window.spent.length = 0 })
+  await wait(700)
+  assert.equal(await t.eval(() => window.spent.length), 0, "nothing runs while nothing happens")
+  assert.deepEqual(t.errors, [])
+  for (const what of ["dragging an item", "drawing a stroke", "panning"]) assert(rows[what] < 6, `${what} takes ${rows[what]} ms`)
+  assert(rows["zooming, a whole new frame"] < 20)
+  assert(held < 1000, `pasting takes ${held} ms`)
+}
+
+const began = Date.now()
+let failed = 0
+const run = async (name, does) => {
+  const from = Date.now()
+  let t
+  try {
+    const s = await serve(resolve(program), web)
+    t = await does(s)
+    assert.deepEqual(t?.errors ?? [], [], "errors in the console")
+    console.log(`ok   ${name} (${((Date.now() - from) / 1000).toFixed(1)} s)`)
+  } catch (e) {
+    failed++
+    console.log(`FAIL ${name}: ${e.stack}`)
+  }
+}
+try {
+  const b = await browse()
+  const wanted = name => !only.length || only.includes(name)
+  await Promise.all(Object.entries(parts).filter(([name]) => wanted(name)).map(([name, part]) => run(name, s => part(s, b))))
+  if (wanted("speed")) await run("speed", speed)
+} finally { await tidy() }
+console.log(`${failed ? `${failed} failed` : "all well"} in ${((Date.now() - began) / 1000).toFixed(1)} s; pictures in ${out}`)
+process.exit(failed ? 1 : 0)

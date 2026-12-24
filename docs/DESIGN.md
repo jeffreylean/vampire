@@ -187,8 +187,8 @@ somebody makes room next to it.
 place is written down. So of all items that nobody else has moved, made or taken away since, an undo puts
 those you moved or took away over and under the same ones as before. The order of all items that you didn't
 move stays as others left it. An item that your deed knows and that somebody else moved stays on the side of
-yours that it was on all along, unless something comes between them that nobody else moved or that is newer
-than your step.
+yours that it was on all along, unless something comes between them that nobody else moved, that is newer
+than your step or that your deed doesn't know.
 
 A `Deed` has the items its ops named, as they were before and after. If they moved or took away an item, it
 also has the 8 nearest others on each side of the places the item lay at before and after, by id with their
@@ -290,7 +290,9 @@ waited leaves what others did while the page was closed.
 So the text has more than the entries: the last entry heard, the turns to undo and redo that the waiting ones
 are part of, which entry each waiting undo undoes, which one the server was last asked for and may have, and
 what an entry did that can be undone but waits no more. An entry that can't be done any more is told to the
-person and costs none of the others.
+person and costs none of the others. Words that are being typed are in it as if typing had ended, so they can
+be kept before they are done. Each line has a name (`Desk.unsent_lines`), so that whoever keeps the text
+writes only the lines that are new, however many wait.
 
 If the log doesn't go as far as that entry, `?at=` is refused: the canvas was thrown away and another made
 under its name, or its log was cut. The page then asks for the canvas as it is, and gives its desk the text all
@@ -300,8 +302,14 @@ than that entry. While there is no canvas under that name, the page keeps the te
 
 ## The page
 
-`web/host.js` turns the browser's events into calls to `canvas_*` and does what comes back: requests,
-the clipboard, files, the camera. It decides nothing that Blood could.
+`page.Page` holds the bars and the canvases at hand, the open one first. The browser tells it things as
+`page.News`, through the `canvas_*` exports, and it asks for things of `page.Browser`. That service never
+waits: what comes of a thing asked is told later.
+
+The JavaScript in `web/` is the other side of the service, and decides nothing that Blood could:
+`hand.js` has pointers, wheels and keys, `field.js` the text field, `clip.js` the clipboard, files,
+the camera and letters, `pictures.js` pictures, `store.js` what is kept for the server, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
+`vampire.do("…")` in the console, or in a script, asks for what `Page.order` lists.
 
 **Events** go to `Bars.feed` first, then to `Desk.feed` if the bars leave them. What the desk asks
 (`take_asks`) goes to `Bars.ask`, and what only a browser can do comes out of `Bars.take_wishes`. While
@@ -334,22 +342,80 @@ way for a finger. The bars wait until the last pointer is up before changing how
 **A frame** has two surfaces. `ground` has the items, kept between frames and drawn only where they
 changed. `screen` is what is shown: for each part of it that changed, the ground is laid down, then what
 the desk puts on top (selection, handles, guides), then the bars. Only those parts are handed to the
-browser. The camera is moved by whole pixels of the screen, so a pan can slide the ground.
+browser. The camera is moved by whole pixels of the screen, so a pan can slide the ground. Nothing is
+drawn while nothing changes. When whole frames keep taking over 20 ms they get three quarters of the
+pixels each way, then half, until there is a pause.
 
 **Typing.** One real text field lies over the words being typed, on the canvas or in a bar, so every
 language, the clipboard and spelling work as in any page. It has the page's fonts and turns with its item.
+The words under it are left out of the drawing, and it stands so that no letter moves when typing begins
+or ends. It is a `textarea`, but for a card, whose title and body have different sizes: there it is an
+editable element with a line in each `div`.
 
 **Letters.** The bars use a third face for titles. Both measurement and drawing fall back to bold Inter
 for letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks, and one large one
 of each goes to the server for its own pictures.
 
-**The address** is `/#<name>`, so a canvas can be bookmarked and Back works. The camera of each canvas, the
-light, and requests not yet answered are kept in the browser.
+**Files and pictures** are made of the board as it was when they were asked for, once its pictures and
+letters are in. A picture has two pixels to a unit, or fewer if a side would be over 32,767 or the whole over
+64 million, and then the person is told; under a quarter of a pixel nobody could read it, so none is made.
+Copied items go on the clipboard at once. A picture of them follows if four million pixels are enough for it.
+
+**The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens
+the canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first,
+as the server's names are: a text that can't be one goes into no request and isn't kept.
+A canvas that can't be read because the server is away is covered with words that say so, and takes nothing
+until it is here.
+
+**What the browser keeps.** The camera of each canvas (`view/<name>`), the canvas used last (`last`) and the
+light once it is chosen (`light`) are in `localStorage`. What waits for the server is in IndexedDB, which
+has room for days of it. There each page has a *tray* for each canvas it writes to, with a record to each line
+of `Desk.unsent_lines`, so a change writes only what is new. A change to a tray is made whole or not at all.
+When there is no room for one the tray stays as it was, the person is told, and all of it is written again
+at the next change or after a while.
+Words that are being typed go in once a second, and at once when the page is hidden.
+
+A page holds a Web Lock with its name for as long as it lives. When a page is gone one of the others gets the
+lock, whether it was open or is opened later, and goes on with the trays where they are. Nothing is moved, so
+there is no moment when the only copy is in a page. The first tray for a canvas that isn't here yet is what
+the canvas is opened with. Any other tray gets a desk of its own beside the one that is shown, opened in the
+same way, until the server has what it brought. So a page that is in use never jumps back to where another
+left off, and its own undo, tool and selection stay; what another page had done can't be undone there.
+A tray whose canvas isn't there stays, for when it is there again.
+What waits for a canvas that is copied goes into a tray of the copy too.
+What a request changes is kept before the request leaves, so that whoever goes on with a tray knows what the
+server may have. Without room it leaves all the same. If that was an undo, the page closes, and the request
+gets there only after another page has gone on with the tray, that page may show something else than the server
+has until it reads the canvas again.
+`pkg/page/src/proof_tests.blood` proves this for up to two pages at once and three after one another, and one or
+two things done. The browser may be full at any write, requests and answers may be lost or late, and pages may
+close at any time, also between two things that one step asks for. Meanwhile someone else may write, and another
+canvas may come in place of the one there was. A picture may be copied to a canvas on another page, and the
+canvas it came from may be thrown away. What is done is on the server or kept, or the person is told that
+it isn't; what was kept stays kept; nothing is there twice; and all of it gets there once some answers come
+through. An undo takes back what it is for and nothing that someone else wrote, but for the known gap. A page
+that has heard all there is shows what the server has, and one in sight hears it.
+The proof takes a change to a tray as made at once, and so a look into all pages and trays.
+
+**Pictures** are put down at once, with the server there or not. The page names a picture as the server
+does, by a hash of its bytes, so its item needs no answer. Whatever puts a picture on a canvas (a file, a
+paste, the shelf, an undo) also owes it to that canvas. The debt is a line `picture/<src>` in the tray,
+with the bytes if they are at hand, written together with the entry and gone when the server has answered.
+An entry follows its pictures, but waits for no more than one try. A file the server wouldn't take is drawn
+anew first.
+The bytes go from the page to its tray and from there to the server, and leave each only when the server has
+them. So a picture whose bytes aren't at hand is looked for in that order, and can't slip past: in the other
+open pages, in the trays of all pages, and then in the canvases on the server, to be copied from there. A page
+that doesn't answer may have it, so it is asked for again. One that is nowhere can't come any more: the debt
+is dropped, and the person is told.
 
 **The shelf** is a canvas like any other, called `shelf`: each of its outermost groups, frames and loose
 items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,
 for as long as the shelf is open; `Wish.Shelve` has the ops for either. Agents can fill it as they fill any
-canvas. It isn't in the list.
+canvas. It isn't in the list. The page reads it when it is first wanted, asks for what is new while it is
+open on the page, and puts each thing kept there to the right of the others. What is kept there before it
+is read waits in its tray as the line `stow/<name>`. Its ids and keys come from that name, so that it is
+there once, also when a page closes halfway and another goes on.
 
 **Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
 ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The

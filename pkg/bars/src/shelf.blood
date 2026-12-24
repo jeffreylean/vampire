@@ -148,7 +148,7 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
         if shown { p.icon(.Close, board.center(knob), 13.0, ink) }
     }
     b.back(mut p, sheet, 12.0)
-    b.roll(mut p, box(x + 1.0, sheet.y + fixed, w - 2.0, h - fixed - 1.0), scroll, by)
+    b.roll(mut p, sheet.y + fixed, scroll, by)
     move p
 }
 

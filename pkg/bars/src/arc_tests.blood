@@ -85,3 +85,38 @@ test "a pen stroke beside the panel starts on the paper" {
         assert !s.down(pixel.pt(300.0, 400.0), 0)
     }
 }
+
+priv fn daylight_moon() -> pixel.Surface {
+    let p = Pane.new(.Tools)
+    Bars.new().moon(mut p, box(0.0, 0.0, 80.0, 80.0))
+    let s = pixel.Surface.new(320, 320)
+    let t = pixel.Type.new()
+    p.draw(mut s, 4.0, mut t, pixel.Pictures.new())
+    move s
+}
+
+test "the moon curves to its lowest point in daylight" {
+    let s = daylight_moon()
+    // Four rows across the last unit, from the lowest point to the right.
+    let mid = s.w / 2
+    let bottom = mid + 17 * 4
+    let last: u64 = 13 * 4
+    for y in bottom - 4..bottom {
+        let lit = [x for x in mid - 13 * 4..mid if s.px[y * s.w + x] != pixel.rgb(INK)]
+        assert lit.len() > 0 && lit.len() < last
+        last = lit.len()
+    }
+}
+
+test "the dots on either side of the moon’s top dot mirror each other" {
+    let s = daylight_moon()
+    let mid = s.w / 2
+    let top = mid - 31 * 4
+    assert s.px[top * s.w + mid] == pixel.rgb(GOLD)
+    for y in top - 2..top + 4 {
+        let at = y * s.w + mid
+        for x in 0..22u64 {
+            assert s.px[at - 1 - x] == s.px[at + x]
+        }
+    }
+}

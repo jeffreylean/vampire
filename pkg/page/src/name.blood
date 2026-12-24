@@ -1,0 +1,23 @@
+/// What names a canvas.
+namespace page
+
+/// A name as the server makes them, or none yet. Only `of` makes one of a text from outside, so no
+/// other text gets into a request or is kept.
+@derive(Eq, Show)
+struct Name { priv text: str }
+
+fn Name.of(text: str) -> Option<Name> {
+    let b: [u8] = text
+    for c in b { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return .None } }
+    if b.len() > 0 && b.len() <= 64 { .Some(Name { text: text.clone() }) } else { .None }
+}
+
+fn Name.none() -> Name { Name { text: "" } }
+
+fn Name.is_none(n: Name) -> bool { n.text.is_empty() }
+
+const SHELF: str = "shelf"
+
+fn Name.shelf() -> Name { Name { text: SHELF } }
+
+fn Name.is_shelf(n: Name) -> bool { n.text == SHELF }

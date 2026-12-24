@@ -16,6 +16,10 @@ fn Bars.letter(b: Bars) -> u32 { if b.facts.dark { CREAM } else { INK } }
 
 fn dial(mid: pixel.Pt, r: f32) -> pixel.Box { box(mid.x - r, mid.y - r, r * 2.0, r * 2.0) }
 
+fn around(mid: pixel.Pt, start: pixel.Pt, i: u64, n: u64) -> pixel.Pt {
+    board.spin(start, mid, std.f32.TAU * i.to_f32() / n.to_f32())
+}
+
 priv fn disjoint(a: pixel.Box, b: pixel.Box)
     requires a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y {}
 
@@ -104,6 +108,44 @@ priv fn Bars.phase(b: Bars) -> f32 {
     sign * (2.0 * t * t * (3.0 - 2.0 * t) - 1.0)
 }
 
+priv fn moon_face(mid: pixel.Pt, shift: pixel.Pt, k: f32) -> Vec<pixel.Seg> {
+    let origin = pixel.pt(0.0, 0.0)
+    let half = board.middle(origin, shift)
+    let center = board.plus(mid, half, k)
+    let tip = board.aside(board.unit(shift))
+    let height2 = 625.0 - board.dot(half, half)
+    let path: Vec<pixel.Seg> = []
+    // From halfway between the two centres, stop at whichever circle comes first.
+    for i in 0..96u64 {
+        let u = around(origin, tip, i, 96)
+        let b = board.dot(half, u)
+        let distance = std.f32.sqrt(height2 + b * b) - b.abs()
+        let p = board.plus(center, u, distance * k)
+        if i == 0 { path.push(.Move(p)) } else { path.push(.Line(p)) }
+    }
+    path.push(.Close)
+    move path
+}
+
+priv fn moon_dashes(mid: pixel.Pt, shift: pixel.Pt) -> Vec<pixel.Seg> {
+    let dots: Vec<pixel.Seg> = []
+    for i in 0..13u64 {
+        let y = i.to_f32() * 4.0 - 24.0
+        let w = std.f32.sqrt(625.0 - y * y)
+        let h = std.f32.sqrt((625.0 - (y - shift.y) * (y - shift.y)).max(0.0))
+        let lo = (shift.x - h).max(-w)
+        let hi = (shift.x + h).min(w)
+        for j in 0..12u64 {
+            let x = j.to_f32() * 4.0 - 23.0 + (i % 2).to_f32() * 2.0
+            if x > lo + 1.0 && x < hi - 1.0 {
+                dots.push(.Move(pixel.pt(mid.x + x, mid.y + y)))
+                dots.push(.Line(pixel.pt(mid.x + x + 0.6, mid.y + y)))
+            }
+        }
+    }
+    move dots
+}
+
 fn Bars.moon(b: Bars, mut p: Pane, at: pixel.Box) {
     let phase = b.phase()
     let mid = board.center(at)
@@ -114,34 +156,11 @@ fn Bars.moon(b: Bars, mut p: Pane, at: pixel.Box) {
     p.taps.push(move t)
     p.fill(dial(mid, r), r, INK)
     p.ring(dial(mid, r), r, if over { 2.5 } else { 1.0 }, if over { RIM } else { b.engraving() })
-    p.mark(.Stroke { path: pixel.rounded(round(dial(mid, 31.0 * k), 31.0 * k)), width: 1.0, dash: .Dotted, color: GOLD, alpha: 1.0 })
+    p.dotted_ring(mid, 31.0 * k)
     p.rolls(false)
-    let dx = 13.0 * phase
-    let dy = 8.0 * phase
-    let path: Vec<pixel.Seg> = []
-    let dots: Vec<pixel.Seg> = []
-    for i in 0..=48u64 {
-        let y = i.to_f32() - 24.0
-        let w = std.f32.sqrt((625.0 - y * y).max(0.0))
-        let h = std.f32.sqrt((625.0 - (y - dy) * (y - dy)).max(0.0))
-        let lo = (dx - h).max(-w)
-        let hi = (dx + h).min(w)
-        if lo >= hi { continue }
-        let at_y = mid.y + y * k
-        path.push(.Move { p: pixel.pt(mid.x + lo * k, at_y) })
-        path.push(.Line { p: pixel.pt(mid.x + hi * k, at_y) })
-        if i % 4 == 0 && k > 0.8 {
-            for j in 0..12u64 {
-                let x = j.to_f32() * 4.0 - 23.0 + (i % 8).to_f32() * 0.5
-                if x > lo + 1.0 && x < hi - 1.0 {
-                    dots.push(.Move { p: pixel.pt(mid.x + x, at_y) })
-                    dots.push(.Line { p: pixel.pt(mid.x + x + 0.6, at_y) })
-                }
-            }
-        }
-    }
-    p.mark(.Stroke { path: move path, width: k + 0.45, dash: .Solid, color: 0xb41c40, alpha: 1.0 })
-    if dots.len() > 0 { p.mark(.Stroke { path: move dots, width: 1.0, dash: .Solid, color: 0xe35c67, alpha: 1.0 }) }
+    let shift = pixel.pt(13.0 * phase, 8.0 * phase)
+    p.mark(.Fill { path: moon_face(mid, shift, k), color: 0xb41c40, alpha: 1.0 })
+    if !b.narrow() { p.mark(.Stroke { path: moon_dashes(mid, shift), width: 1.0, dash: .Solid, color: 0xe35c67, alpha: 1.0 }) }
     p.rolls(false)
     p.ring(dial(mid, 26.0 * k), 26.0 * k, 1.0, 0xff837c)
     p.icon(.Star, pixel.pt(mid.x + 9.0 * k, mid.y - 2.0 * k), 19.0 * k, 0xffedc3)

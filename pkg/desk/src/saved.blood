@@ -35,31 +35,59 @@ priv fn Sync.from_first_waiting(s: Sync, turns: Vec<Turn>) -> Vec<Turn> {
     turns.slice(from, turns.len())
 }
 
-priv fn Sync.changes(s: Sync) -> Vec<str> {
+/// The items that entries change, the one `next` to come among them.
+priv fn Sync.changes(s: Sync, next: Option<board.Checked>) -> Vec<str> {
     let out: Set<str> = Set.new()
-    for c in s.pending {
-        if s.can_still_change(c.entry().key) is .Some(_) { continue }
-        for o in c.entry().ops { if o is .Set { to } && s.truth.find(to.item.id) is .Some(_) { let _ = out.insert(to.item.id.clone()) } }
-    }
+    for c in s.pending { if s.can_still_change(c.entry().key) is .None { s.note_changes(c, mut out) } }
+    if next is .Some(c) { s.note_changes(c, mut out) }
     out.items()
 }
 
-fn Sync.unsent(s: Sync) -> str {
-    if s.pending.len() == 0 { return "" }
-    let w = FirstLine { n: s.n, asked: s.asked.clone(), undos: s.from_first_waiting(s.undos), redos: s.from_first_waiting(s.redos), undoes: s.undoes.clone(), undoing: s.undoing.clone(), entry_lines: s.pending.len(), deed_lines: [], changes: s.changes() }
+priv fn Sync.note_changes(s: Sync, c: board.Checked, mut out: Set<str>) { for o in c.entry().ops { if o is .Set { to } && s.truth.find(to.item.id) is .Some(_) { let _ = out.insert(to.item.id.clone()) } } }
+
+/// A line of `Desk.unsent`, without its text where that is known. A name stands for the same text
+/// each time, but for the first line and the words being typed, which always have theirs.
+pub struct UnsentLine { name: str, text: Option<str> }
+
+fn Sync.lines(s: Sync, typed: Vec<board.Op>, known: Set<str>) -> Vec<UnsentLine> {
+    let next = s.entry_to_come(typed)
+    if s.pending.len() == 0 && next is .None { return [] }
+    let w = FirstLine { n: s.n, asked: s.asked.clone(), undos: s.from_first_waiting(s.undos), redos: s.from_first_waiting(s.redos), undoes: s.undoes.clone(), undoing: s.undoing.clone(), entry_lines: s.pending.len(), deed_lines: [], changes: s.changes(next) }
+    if next is .Some(c) {
+        w.undos.push(Turn { keys: [c.entry().key.clone()] })
+        w.redos = []
+        w.entry_lines += 1
+    }
     for k in w.undoable().items_view() { if s.deeds.contains(k) && s.place_of(k) is .None { w.deed_lines.push(k.clone()) } }
-    let out = std.bytes.Bytes.new()
-    out.push_str(std.json.encode(w))
+    let out: Vec<UnsentLine> = [UnsentLine { name: "first", text: .Some(std.json.encode(w)) }]
     for c in s.pending {
         let e = c.entry()
-        out.push_byte('\n')
-        if s.can_still_change(e.key) is .Some(_) { board.Entry { ops: [], ..e.to_owned() }.write(mut out) } else { e.write(mut out) }
+        let undo_waits = s.can_still_change(e.key) is .Some(_)
+        let name = if undo_waits { "${e.key}~" } else { e.key.clone() }
+        let text: Option<str> = if known.contains(name) { .None } else { .Some(if undo_waits { line_of(board.Entry { ops: [], ..e.to_owned() }) } else { line_of(e) }) }
+        out.push(UnsentLine { name: move name, text: move text })
     }
+    if next is .Some(c) { out.push(UnsentLine { name: "typed", text: .Some(line_of(c.entry())) }) }
     for k in w.deed_lines {
-        out.push_byte('\n')
-        if s.deeds.index_of_opt(k) is .Some(i) { s.deeds.values_view()[i].write(mut out) }
+        let line = std.bytes.Bytes.new()
+        if s.deeds.index_of_opt(k) is .Some(i) { s.deeds.values_view()[i].write(mut line) }
+        let name = "$k!${std.enc.hex_str(std.hash.blake3(line.view_of()))[..16]}"
+        out.push(UnsentLine { text: if known.contains(name) { .None } else { .Some(line.to_str() ?? "") }, name: move name })
     }
+    move out
+}
+
+priv fn line_of(e: board.Entry) -> str {
+    let out = std.bytes.Bytes.new()
+    e.write(mut out)
     out.to_str() ?? ""
+}
+
+/// What ops would be queued as if they were done now.
+priv fn Sync.entry_to_come(s: Sync, ops: Vec<board.Op>) -> Option<board.Checked> {
+    let some = s.what_they_change(ops.clone())
+    if some.len() == 0 { return .None }
+    try { .Some(s.entry("${s.salt}-${s.made + 1}", "${s.salt}-${s.made + 2}", some)?) } catch { board.Bad { why: _ } => .None }
 }
 
 fn Sync.resume(mut s: Sync, text: str, mut why_lost: Vec<str>) -> Vec<str> fails { board.Bad }

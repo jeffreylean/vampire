@@ -90,6 +90,8 @@ pub enum Ask {
     Menu { at: pixel.Pt }
     /// A change, or a part of one, couldn't be kept. What of it was shown has been taken back.
     Refused { why: str }
+    /// Words were too long, and only their beginning was taken.
+    Shortened { why: str }
 }
 
 /// A desk on a canvas. `by` is who works at it.
@@ -276,8 +278,12 @@ pub fn Desk.wants(d: Desk) -> Option<u64> { d.sync.wants() }
 pub fn Desk.caught_up(mut d: Desk, move log: Vec<board.Entry>) { d.follow(d.sync.caught_up(move log)) }
 
 /// What the server hasn't answered, with what it takes to undo it, to keep in case the page closes and
-/// to give `resume`. It is empty when there is nothing to keep.
-pub fn Desk.unsent(d: Desk) -> str { d.sync.unsent() }
+/// to give `resume`. Words that are being typed are in it as if typing had ended. It is empty when there
+/// is nothing to keep.
+pub fn Desk.unsent(d: Desk) -> str { std.text.join([l.text.clone() ?? "" for l in d.unsent_lines(Set.new())], "\n") }
+
+/// `unsent` line by line, for whoever keeps each by itself, given the names of the lines that are kept.
+pub fn Desk.unsent_lines(d: Desk, known: Set<str>) -> Vec<UnsentLine> { d.sync.lines(d.typed_ops(), known) }
 
 /// Go on with what another page of the same person left `unsent`, as that page would have. Only for a
 /// desk that waits for no answer itself, on the canvas as it was `left_off_at`, or as it is now if its log

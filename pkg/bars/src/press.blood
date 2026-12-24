@@ -75,11 +75,19 @@ fn Bars.hush(mut b: Bars) {
     if b.tip.take() is .Some(h) && h.up { b.stale = true }
 }
 
-fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
+/// The pane a press is for. The second press of a double click is for the canvas, as the first was, though
+/// a bar has opened there since.
+priv fn Bars.pressed(b: Bars, by: desk.Pointer, button: u32, at: pixel.Pt, d: desk.Desk) -> Option<u64> {
+    if d.first_press(by, button, at, b.now) is .Some(p) && b.pane_at(p) is .Some(_) { .None } else { b.pane_at(at) }
+}
+
+fn Bars.down(mut b: Bars, id: u32, by: desk.Pointer, button: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
+    let touch = by is .Touch
     b.hush()
     b.end_turn(true, mut d)
     b.finger = touch
-    let .Some(on) = b.pane_at(at) else {
+    let .Some(on) = b.pressed(by, button, at, d) else {
+        b.here.pointer = .Some(at)
         let open = b.here.front is .Some(_)
         b.shut(mut d)
         b.keys_to(.Canvas)

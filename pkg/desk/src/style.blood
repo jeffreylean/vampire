@@ -69,7 +69,7 @@ pub fn Desk.restyle(mut d: Desk, to: board.Patch, done: bool) {
         let mark = d.tool is .Highlighter || d.picked.len() > 0 && d.only_marks()
         if mark { adopt(mut d.next_mark, to) } else { adopt(mut d.next, to) }
     }
-    if d.doing is .Type { item, made, opened, text } {
+    if d.doing is .Type { item, made, opened, text, cut } {
         let i = item.clone()
         let _ = i.patch(to)
         if !done {
@@ -78,7 +78,7 @@ pub fn Desk.restyle(mut d: Desk, to: board.Patch, done: bool) {
             ops.push(.Set { to: board.Patch { item: move i, has: to.has, clear: to.clear } })
             d.show(move ops)
         } else if made {
-            d.doing = .Type { item: move i, made, opened: opened.clone(), text: text.clone() }
+            d.doing = .Type { item: move i, made, opened: opened.clone(), text: text.clone(), cut }
             d.step()
         } else { d.commit(d.style_ops(to)) }
         return

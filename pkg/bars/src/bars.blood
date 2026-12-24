@@ -118,6 +118,8 @@ pub struct Bars {
     here: Here
     shelf: bool
     low: bool
+    /// Where the style of a wide page stands, or would if it weren't in the way of typing.
+    style_at: Option<pixel.Box>
     file: File
     some: bool
     night: bool
@@ -140,7 +142,7 @@ pub struct Bars {
 @derive(Eq)
 struct Seen {
     edits: u64, picked: Vec<str>, tool: desk.Tool, keep: bool, percent: u32, undo: bool, redo: bool
-    offer: Option<pixel.Pt>, typing: bool, grid: bool, snap: bool, grid_snap: bool
+    offer: Option<pixel.Pt>, typing: bool, in_way: bool, grid: bool, snap: bool, grid_snap: bool
     link: Link, dark: bool, touch: bool, name: str, title: str, minute: u64
 }
 
@@ -157,8 +159,8 @@ pub fn Bars.new() -> Bars {
     Bars {
         facts: Facts {}, wishes: [], page: pixel.pt(1280.0, 800.0), now: 0.0, rests: (pixel.pt(0.0, 0.0), 0.0), minute: 0, palette: look.Palette.of(false), measure: pixel.Measure.even()
         panes: [], laid: 0, stale: true
-        seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", title: "", minute: 0 }
-        here: Here.new(""), shelf: false, low: false
+        seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, in_way: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", title: "", minute: 0 }
+        here: Here.new(""), shelf: false, low: false, style_at: .None
         file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], finger: false, over: .None, hover: .None, tip: .None
         rolls: [0.0; 4], panel_high: 0.0, other_samples: Samples.none(), samples: Samples.none(), things: Things.none(), listed: []
     }
@@ -171,11 +173,7 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
     b.now = desk.now_ms()
     b.arrive()
     match e {
-        .Down { id, by, button, at, .. } => {
-            let mine = b.down(id, by is .Touch, button, at, mut d)
-            if !mine { b.here.pointer = .Some(at) }
-            mine
-        }
+        .Down { id, by, button, at, .. } => b.down(id, by, button, at, mut d)
         .Move { id, at, .. } => {
             // A finger that is lifted from a button points at nothing: what it touched last on the canvas still counts.
             if !(b.finger && b.ours.contains(id)) { b.here.pointer = .Some(at) }
@@ -246,6 +244,7 @@ pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Cloc
             b.in_front() { mut f => f.at = .Some(at) }
         }
         .Refused { why } => b.note = .Some(Note { text: "That change couldn’t be kept, and was undone: $why", until: b.now + 9000.0 })
+        .Shortened { why } => b.note = .Some(Note { text: why.clone(), until: b.now + 9000.0 })
     }
 }
 
@@ -402,7 +401,7 @@ priv fn Bars.is_same(b: Bars, d: desk.Desk) -> bool {
     let s = b.seen
     if s.tool != d.tool || s.keep != d.keep || s.percent != percent(d) || s.link != b.standing() || s.dark != b.facts.dark || s.touch != b.facts.touch || s.name != b.facts.name || s.title != d.shown.title { return false }
     if s.undo != d.sync.undos.len() > 0 || s.redo != d.sync.redos.len() > 0 || s.grid != d.grid || s.snap != d.snap || s.grid_snap != d.grid_snap || s.minute != b.minute { return false }
-    if s.offer != offered(d) || s.typing != (d.doing is .Type { .. }) { return false }
+    if s.offer != offered(d) || s.typing != (d.doing is .Type { .. }) || s.in_way != b.is_in_way(d) { return false }
     if !d.is_dragging() {
         if s.edits != d.edits || s.picked.len() != d.picked.len() { return false }
         let ids = d.picked.items_view()
@@ -417,7 +416,7 @@ priv fn offered(d: desk.Desk) -> Option<pixel.Pt> { if d.offer is .Some(o) { .So
 priv fn Bars.note_seen(mut b: Bars, d: desk.Desk) {
     b.seen = Seen {
         edits: d.edits, picked: d.picked.items(), tool: d.tool, keep: d.keep, percent: percent(d), undo: d.sync.undos.len() > 0, redo: d.sync.redos.len() > 0
-        offer: offered(d), typing: d.doing is .Type { .. }, grid: d.grid, snap: d.snap, grid_snap: d.grid_snap
+        offer: offered(d), typing: d.doing is .Type { .. }, in_way: b.is_in_way(d), grid: d.grid, snap: d.snap, grid_snap: d.grid_snap
         link: b.standing(), dark: b.facts.dark, touch: b.facts.touch, name: b.facts.name.clone(), title: d.shown.title.clone(), minute: b.minute
     }
     if b.lists() { b.listed = b.facts.canvases.clone() }

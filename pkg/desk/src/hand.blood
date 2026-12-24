@@ -23,11 +23,13 @@ enum Doing {
     Nudge { ids: Vec<str>, by: pixel.Pt }
     Restyle { to: board.Patch }
     /// `opened` is what the words were when typing began. `made` when `item` isn't on the board yet.
-    Type { item: board.Item, made: bool, opened: str, text: str }
+    /// `cut` when more was typed than `text` can hold.
+    Type { item: board.Item, made: bool, opened: str, text: str, cut: bool }
 }
 
 enum Click { Stay, Only { id: str }, Toggle { id: str }, Clear, Deeper, Open { link: str } }
 
+@derive(Copy)
 enum Pan {
     Still
     Drag { last: pixel.Pt, tap: Tap }
@@ -40,6 +42,12 @@ enum Tap { Nothing, Menu, Clear }
 const DOUBLE_PRESS_MS: f64 = 400.0
 const LONG_PRESS_MS: f64 = 500.0
 const LONG_AGO: f64 = -1.0e9
+
+/// Where the canvas was pressed just before, if a press now makes it a double click.
+pub fn Desk.first_press(d: Desk, by: Pointer, button: u32, at: pixel.Pt, now: f64) -> Option<pixel.Pt> {
+    let near: f32 = if by is .Mouse { 6.0 } else { 24.0 }
+    if button == 0 && now - d.hand.since < DOUBLE_PRESS_MS && !d.hand.moved && board.far(board.from_to(d.hand.from, at)) < near { .Some(d.hand.from) } else { .None }
+}
 
 fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press: f32, mods: Mods) {
     if d.is_resting_palm(by) { return }
@@ -60,9 +68,9 @@ fn Desk.down(mut d: Desk, id: u32, by: Pointer, button: u32, at: pixel.Pt, press
         d.pan = .Still
     }
     if d.is_dragging() || d.pan is .Drag { .. } { return }
-    let twice = button == 0 && d.now - d.hand.since < DOUBLE_PRESS_MS && !d.hand.moved && board.far(board.from_to(d.hand.from, at)) < (if by is .Mouse { 6.0 } else { 24.0 })
+    let twice = d.first_press(by, button, at, d.now) is .Some(_)
     let p = d.plane(at)
-    d.hand = Hand { by, id, at, press, mods, from: at, start: p, since: if twice { LONG_AGO } else { d.now }, moved: false }
+    d.hand = Hand { by, id, at, press, mods, from: at, start: p, since: if twice || button != 0 { LONG_AGO } else { d.now }, moved: false }
     if button == 1 || d.space || d.tool is .Hand && button == 0 {
         d.pan = .Drag { last: at, tap: .Nothing }
         return
@@ -311,12 +319,12 @@ fn Desk.step(mut d: Desk) {
             d.doing = .Wire { item: move item, left: gone }
             move out
         }
-        .Type { item, made, opened, text } => {
+        .Type { item, made, opened, text, cut } => {
             let now = d.sync.base.copy_of(item.id)
             let new = made && now is .None
             let i = now ?? item.clone()
             let out = if new || text != opened { d.type_ops(i, new, text) } else { [] }
-            d.doing = .Type { item: move i, made: new, opened: move opened, text: move text }
+            d.doing = .Type { item: move i, made: new, opened: move opened, text: move text, cut }
             move out
         }
         other => {
@@ -385,7 +393,7 @@ priv fn Desk.ops_for(mut d: Desk, doing: Doing) -> Vec<board.Op> {
 priv fn notched(a: f32) -> f32 { (a / (std.f32.PI / 12.0)).round() * (std.f32.PI / 12.0) }
 
 fn Desk.finish(mut d: Desk) {
-    let ops = d.over.clone()
+    let ops = if d.doing is .Type { .. } { d.typed_ops() } else { d.over.clone() }
     let moved = d.hand.moved
     let doing = std.mem.replace(mut d.doing, .Nothing)
     match move doing {
@@ -413,7 +421,10 @@ fn Desk.finish(mut d: Desk) {
             d.rest()
             d.commit(d.sync.base.drop(ids.items()))
         }
-        .Type { item, made, text, .. } => d.typed(item, made, text, move ops)
+        .Type { item, .. } => {
+            d.settle(move ops)
+            if d.shown.find(item.id) is .Some(_) { d.pick([item.id.clone()]) }
+        }
     }
 }
 
@@ -609,7 +620,7 @@ priv fn Desk.place(mut d: Desk, move item: board.Item, move ops: Vec<board.Op>) 
         }
         d.rest()
         d.put_down()
-        d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: true }
+        d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: true, cut: false }
         d.picked.clear()
         d.step()
         return

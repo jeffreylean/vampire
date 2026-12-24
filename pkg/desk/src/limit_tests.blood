@@ -18,7 +18,7 @@ fn Hands.answers(mut h: Hands) -> Vec<str> needs { std.sys.Clock } {
 
 fn Hands.told(mut h: Hands) -> u64 {
     let n: u64 = 0
-    for a in h.d.take_asks() { if a is .Refused { .. } { n += 1 } }
+    for a in h.d.take_asks() { if a is .Refused { .. } | .Shortened { .. } { n += 1 } }
     n
 }
 
@@ -37,6 +37,24 @@ test "words past the limit are cut while they are typed, and the person is told 
         let _ = h.key("Escape", NONE)
         h.drag(350.0, 30.0, 380.0, 90.0, NONE)
         assert h.answers() == ["", ""] && h.item("a").text == "${most}a" && h.box("b").x == 330.0
+    }
+}
+
+test "a letter past the end of a full text is told of, and once again after there was room" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let full = "a".repeat(100_000)
+        h.double(50.0, 30.0)
+        h.words(full)
+        assert h.told() == 0
+        h.words("${full}b")
+        h.words("${full}bc")
+        h.words("x${full}bc")
+        assert h.told() == 1 && h.d.editing() is .Some(e) && e.text == "x${full[1..]}"
+        h.words(full)
+        assert h.told() == 0
+        h.words("${full}b")
+        assert h.told() == 1
     }
 }
 

@@ -1,46 +1,92 @@
 # Vampire
 
-A blood-themed infinite canvas with live diagrams and real-time 3D, written in
-[Blood](https://github.com/anomalyco/blood), renderer included. An experiment.
+An infinite canvas for you and your AI agents, on your own Mac. Draw boxes, cards, notes and arrows,
+write by hand, drop in pictures. An agent works on the same canvas through a small HTTP API, and you see
+what it does as it does it.
 
-![Vampire: cards wired together, driving 3D objects, under dripping blood](screenshot.png)
+Vampire is written in [Blood](https://github.com/anomalyco/blood), the renderer included. The page draws
+every pixel itself in WebAssembly.
 
-`web/canvas.wasm` imports nothing from the browser. It rasterizes every
-frame itself, and `web/host.js` forwards events and shows the picture.
+![Vampire](screenshot.png)
 
-## Run
+## Build and start
 
-Open `vampire.html`, or serve `web/` with any file server.
-
-- Drag from a card's right port to another card to wire them. Wires carry the
-  signal, so scopes and 3D objects react to whatever reaches them.
-- Drag inside a 3D card to turn it; drag its header to move it.
-- Scroll to pan, Ctrl or Cmd and scroll (or pinch) to zoom, Space to drag the canvas.
-- V select, H pan, A wire, P draw, E erase, F show everything, Delete, Ctrl or Cmd
-  Z, D and A. Double-click a card to type in it.
-
-## Build
-
-Needs Blood 0.0.19, LLVM 19 or newer (`LLVM_VERSION` picks one, 20 by default) and Node.
-`web/canvas.wasm` and `vampire.html` are built files, committed so the canvas opens without a build.
+You need Blood 0.0.19 and LLVM 19 or newer (`brew install llvm@20 lld@20`; `LLVM_VERSION` picks another).
 
 ```sh
-./build.sh --release --opt 3 && node tools/bundle.mjs
-blood test
+./build.sh --release --opt 3
+blood build vampire.main -o vampire
+./vampire
 ```
 
-## Files
+Then open <http://localhost:1897>. Only programs on your own computer can reach it. `--port` takes
+another port, and `--web` says where the `web` folder is when you start Vampire from somewhere else.
 
-| File | What it does |
+You need a recent browser, for WebAssembly SIMD among other things. Vampire is tested in Chrome.
+
+## Your canvases
+
+They are in `~/Library/Application Support/Vampire/canvases`, a folder for each, with every change in
+`log.jsonl` and the pictures in `assets`. `--data` or `$VAMPIRE_DATA` keeps them elsewhere. A canvas you
+throw away goes to the `trash` folder beside them.
+
+Nothing waits for the server. If it stops, go on drawing: the page keeps what you did, also when you
+close it, and sends it when the server is back.
+
+## Keys
+
+| | |
 |---|---|
-| `src/raster.blood` | Anti-aliased shapes, strokes and polygons, on SIMD |
-| `src/font.blood` | Reads TrueType fonts, caches glyphs, measures text for `ui` |
-| `src/space.blood` | 3D: meshes, lighting, depth-buffered triangles |
-| `src/model.blood` | Cards, wires and the signals running through them |
-| `src/app.blood`, `src/draw.blood` | Tools, camera, undo; what a frame looks like |
-| `src/chrome.blood` | Toolbar and inspector, with Blood's `ui` and `ui.kit` packages |
-| `src/paint.blood` | Draws what `ui` lays out |
-| `src/ink.blood` | The blood theme, by night and by day |
-| `src/store.blood`, `src/web.blood` | Saving; what the page calls |
+| Tools | V select, H hand, R rectangle, O ellipse, D diamond, C card, A arrow, P pen, T text, N note, E eraser, M highlighter, L lasso, K laser, F frame; Q keeps the tool in hand |
+| Move about | scroll, or Space and drag; ⌘ and scroll, or pinch, to zoom; ⇧1 everything, ⇧2 the selection, ⇧0 100 % |
+| Edit | Enter or a double click to type, ⌘Z, ⇧⌘Z, ⌘D, ⌘G, ⌘K link, ⌘F find |
+| Arrange | arrow keys, ⌘] and ⌘[ forward and back, ⇧H and ⇧V flip |
+| All of them | ? |
 
-The fonts are [Inter](https://rsms.me/inter/), under the SIL Open Font License 1.1.
+The crescent marks the tool in hand. Click the moon to change the light. To pick a tool from the
+wheel, click the star or press the backtick key. You can also hold either one, move towards the tool
+and release. On a phone, open **More tools** at the end of the arc.
+
+Right-click, press and hold on a touch screen, or use the Menu key or Shift+F10 for commands.
+Press the centre to close the menu.
+
+Drag from a ring beside an item to draw an arrow from it. Hold ⌘ while you drag to stop things falling
+into line.
+
+## For agents
+
+```sh
+curl localhost:1897/api/canvases
+curl localhost:1897/api/canvases/plan
+curl localhost:1897/api/canvases/plan/ops -d '{"by": "ai", "turn": "1", "key": "1",
+  "ops": [{"op": "put", "item": {"id": "a", "kind": "card", "x": 0, "y": 0, "w": 200, "text": "Hello"}}]}'
+curl "localhost:1897/api/canvases/plan/export?as=png" -o plan.png
+```
+
+[docs/DESIGN.md](docs/DESIGN.md) has every request, kind of item and field.
+
+## How it is laid out
+
+| | |
+|---|---|
+| `pkg/pixel` | shapes, letters and pictures, as pixels, SVG and PDF |
+| `pkg/board` | items, and the changes to them |
+| `pkg/look` | what each item looks like |
+| `pkg/desk` | tools, selection, undo, and keeping in step with the server |
+| `pkg/bars` | the bars, panels, menus and sheets |
+| `pkg/page`, `web` | the page, and the JavaScript around it |
+| `pkg/server` | the program `vampire`: the API, the files, and pictures without a browser |
+| `pkg/scene` | meshes in 3D; not used yet |
+
+```sh
+blood check
+blood test
+node pkg/server/check/drive.mjs ./vampire
+node pkg/page/check/drive.mjs ./vampire
+```
+
+The last one drives the page in a Chrome of its own, without a window, and needs Node 22 or newer.
+
+The canvas uses [Inter](https://rsms.me/inter/). The titles use Eclipse Book, a subset of Linux Libertine
+G Bold, with Inter for missing letters. Both fonts use the SIL Open Font License 1.1
+([Inter](web/Inter-LICENSE.txt), [Eclipse Book](web/EclipseBook-LICENSE.txt)).

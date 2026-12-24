@@ -78,3 +78,68 @@ test "a bar keeps its size while a finger is down, and grows when it is up" {
         assert s.b.facts.touch && s.at("Undo").y > board.center(was[0].box).y
     }
 }
+
+/// Two presses on an item that lies where the style of a selection opens.
+priv fn doubled(by: desk.Pointer, gap: i64) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    let s = sit(PAIR, 1280.0, 800.0)?
+    let at = pixel.pt(187.0, 203.0)
+    let by_now = s.over("a")
+    s.d.pan_by(at.x - by_now.x, at.y - by_now.y)
+    s.tap(by, at)
+    assert s.b.pane_at(at) is .Some(_) && s.d.picked.contains("a")
+    let _ = s.frame(gap)
+    s.tap(by, at)
+    move s
+}
+
+test "a double click opens an item for typing, though the first click has opened the style over it" {
+    provide { std.sys.Clock.Test } {
+        for by in [desk.Pointer.Mouse, .Touch, .Stylus] {
+            for gap in [0i64, 60, 300] {
+                let s = doubled(by, gap)?
+                assert s.d.editing() is .Some(e) && e.id == "a" && s.item("a") == sit(PAIR, 1280.0, 800.0)?.item("a")
+            }
+            let slow = doubled(by, 420)?
+            assert slow.d.editing() is .None && slow.item("a").hue != sit(PAIR, 1280.0, 800.0)?.item("a").hue
+        }
+    }
+}
+
+test "a bar beside the press before gets a quick press, and so does a menu under the pointer" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.touch = true
+        let _ = s.frame(16)
+        let pen = s.at("Pen")
+        let bar = s.b.panes[s.b.pane_at(pen) ?? 0].box
+        let beside = pixel.pt(pen.x, bar.y - 1.0)
+        s.tap(.Touch, beside)
+        assert board.far(board.from_to(beside, pixel.pt(pen.x, pen.y - 20.0))) < 24.0
+        s.tap(.Touch, pixel.pt(pen.x, pen.y - 20.0))
+        assert s.d.tool is .Pen
+        let m = sit(PAIR, 1280.0, 800.0)?
+        let on = pixel.pt(640.0, 600.0)
+        m.click(on, 2)
+        assert m.b.pane_at(on) is .Some(_) && m.down(on, 0) && m.front() is .Some(.List(.Thing))
+    }
+}
+
+fn Seat.shows_style(s: Seat) -> bool { s.b.panes.any({ p => p.name is .Panel }) }
+
+test "the style makes way while words are typed where it stands, and only then" {
+    provide { std.sys.Clock.Test } {
+        for turn in [0.0f32, 1.5] {
+            let s = doubled(.Mouse, 60)?
+            s.d.restyle(board.Patch.of(board.Item { turn, ..s.item("a") }, [.Turn]), true)
+            let _ = s.frame(16)
+            assert s.item("a").turn == turn && s.d.editing() is .Some(_) && !s.shows_style()
+            s.d.pan_by(600.0, 0.0)
+            let _ = s.frame(16)
+            assert s.d.editing() is .Some(_) && s.shows_style()
+            s.d.pan_by(-600.0, 0.0)
+            let _ = s.frame(16)
+            assert !s.shows_style()
+            assert !s.key("Escape", NONE) && s.d.editing() is .None && s.d.picked.contains("a") && s.shows_style()
+        }
+    }
+}

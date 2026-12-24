@@ -10,6 +10,8 @@ fn Bars.lay_out(mut b: Bars, d: desk.Desk) {
     if !b.has_style(d) { b.here.folded_style = false }
     let foot = tools.box.y - GAP
     let panel: Option<Pane> = if b.narrow() || b.here.folded_style { .None } else { b.panel(d, under, foot) }
+    b.style_at = if panel is .Some(p) { .Some(p.box) } else { .None }
+    if b.is_in_way(d) { panel = .None }
     let aside = if panel is .Some(p) { p.box.x + p.box.w + GAP } else { EDGE }
     let found = b.finder(title.box.x + title.box.w + GAP, views.box.x - GAP, under, aside)
     let below = if found is .Some(p) && p.box.y >= under { p.box.y + p.box.h + GAP } else { under }
@@ -193,19 +195,25 @@ priv fn Bars.offers(b: Bars, d: desk.Desk, left: f32) -> Option<Pane> {
         b.icon_tap(mut p, icon, Tap { does: .PutCard { kind }, label: move name, box: square(x + PAD + side * i.to_f32(), sheet.y, side) }, .Bar)
     }
     b.back(mut p, sheet, 12.0)
-    b.fang(mut p, at.x.max(x + 20.0).min(x + w - 20.0), if above { sheet.y + h } else { sheet.y }, !above, b.palette.card, .Some(b.palette.edge))
+    b.fang(mut p, at.x.max(x + 20.0).min(x + w - 20.0), if above { sheet.y + h } else { sheet.y }, !above, b.palette.card, true)
     .Some(move p)
 }
 
-fn Bars.fang(b: Bars, mut p: Pane, x: f32, y: f32, up: bool, color: u32, edge: Option<u32>) {
+priv fn Bars.fang(b: Bars, mut p: Pane, x: f32, y: f32, up: bool, color: u32, outline: bool) {
     let s: f32 = if up { -1.0 } else { 1.0 }
     let (from, tip) = (y - s, y + 8.0 * s)
+    let base = if outline { y - s * 0.5 } else { from }
     let sides: Vec<pixel.Seg> = [
-        .Move { p: pixel.pt(x - 6.0, from) }, .Cubic { b: pixel.pt(x - 5.0, from + 4.0 * s), c: pixel.pt(x - 1.5, from + 6.0 * s), p: pixel.pt(x + 1.0, tip) }
-        .Cubic { b: pixel.pt(x + 3.0, from + 6.0 * s), c: pixel.pt(x + 5.0, from + 4.0 * s), p: pixel.pt(x + 6.0, from) }
+        .Move { p: pixel.pt(x - 6.0, base) }, .Cubic { b: pixel.pt(x - 5.0, from + 4.0 * s), c: pixel.pt(x - 1.5, from + 6.0 * s), p: pixel.pt(x + 1.0, tip) }
+        .Cubic { b: pixel.pt(x + 3.0, from + 6.0 * s), c: pixel.pt(x + 5.0, from + 4.0 * s), p: pixel.pt(x + 6.0, base) }
     ]
-    p.mark(.Fill { path: sides.clone(), color, alpha: 1.0 })
-    if edge is .Some(c) { p.mark(.Stroke { path: move sides, width: 1.0, dash: .Solid, color: c, alpha: 1.0 }) }
+    let fill = sides.clone()
+    if outline {
+        fill.push(.Line(pixel.pt(x + 6.0, from)))
+        fill.push(.Line(pixel.pt(x - 6.0, from)))
+    }
+    p.mark(.Fill { path: move fill, color, alpha: 1.0 })
+    if outline { p.mark(.Stroke { path: move sides, width: 1.0, dash: .Solid, color: b.engraving(), alpha: 1.0 }) }
 }
 
 priv fn Bars.hint(b: Bars) -> Option<Pane> {
@@ -227,7 +235,7 @@ priv fn Bars.hint(b: Bars) -> Option<Pane> {
     let y = if above { t.box.y - hi - 10.0 } else { t.box.y + t.box.h + 10.0 }
     let x = (mid - w * 0.5).min(b.page.x - 6.0 - w).max(6.0).round()
     p.fill(box(x, y, w, hi), 7.0, dark)
-    b.fang(mut p, mid.max(x + 10.0).min(x + w - 10.0), if above { y + hi } else { y }, !above, dark, .None)
+    b.fang(mut p, mid.max(x + 10.0).min(x + w - 10.0), if above { y + hi } else { y }, !above, dark, false)
     for i in 0..rows.len() { b.say(mut p, t.label[rows[i].from..rows[i].to], x + 10.0, y + 14.0 + i.to_f32() * 16.0, 12.5, 0, light) }
     if keys > 0.0 { b.say(mut p, t.keys, x + 20.0 + name, y + hi * 0.5, 12.0, 0, look.blend(dark, light, 0.62)) }
     p.box = box(x, y, w, hi)

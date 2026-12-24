@@ -1,0 +1,56 @@
+/// The real text field over words that are drawn.
+namespace page
+
+fn css_color(c: u32) -> str {
+    let out = "#"
+    for i in 0..6u32 {
+        let d = (c >> (20 - i * 4) & 15).to_u64()
+        out.push("0123456789abcdef"[d..d + 1])
+    }
+    out
+}
+
+/// How far below the top of a line its letters stand.
+priv fn base_of(size: f32, high: f32, m: pixel.Measure) -> f32 { (high + m.cap * size) * 0.5 }
+
+/// The field for a bar's own.
+fn field_in_bar(f: bars.Field, m: pixel.Measure) -> Field {
+    Field {
+        key: "bar ${f.key}", text: f.text.clone(), label: f.label.clone(), hint: f.hint.clone(), quiet: css_color(f.quiet), many: false
+        at: [1.0, 0.0, 0.0, 1.0, f.box.x, f.box.y], w: f.box.w, align: "left"
+        parts: [Part { y: 0.0, h: f.box.h, base: base_of(f.size, f.box.h, m), size: f.size, bold: f.bold, inset: 0.0, color: css_color(f.color) }]
+    }
+}
+
+/// The field for the item that is being typed into, over where the frame with this view, in CSS
+/// pixels, and `dpr` pixels to each has its words.
+fn field_on(d: desk.Desk, view: pixel.View, dpr: f32, palette: look.Palette) -> Option<Field> {
+    let .Some(e) = d.editing() else { return .None }
+    let i = d.shown.copy_of(e.id)?
+    let m = d.shown.measure
+    let first = e.words[0]
+    let left = first.box.x
+    for w in e.words { left = left.min(w.box.x) }
+    let base = base_of(first.size, pixel.LEADING * first.size, m)
+    let from = board.spin(pixel.pt(left, first.box.y), e.about, e.turn)
+    let (x, y) = ((from.x - view.cam.x) * view.k, (from.y - view.cam.y) * view.k)
+    // Letters stand on whole pixels unless they are turned.
+    if e.turn == 0.0 { y = ((y + base * view.k) * dpr).round() / dpr - base * view.k }
+    let (c, s) = (std.f32.cos(e.turn) * view.k, std.f32.sin(e.turn) * view.k)
+    let parts: Vec<Part> = []
+    for n in 0..e.words.len() {
+        let w = e.words[n]
+        parts.push(Part { y: w.box.y - first.box.y, h: w.box.h, base: base_of(w.size, pixel.LEADING * w.size, m), size: w.size, bold: w.face == 1, inset: w.box.x - left, color: css_color(palette.words(i, n)) })
+    }
+    // The body a card gets once its title has a second line.
+    if i.kind is .Card && parts.len() == 1 {
+        let size = i.size * 0.875
+        parts.push(Part { y: first.box.h + board.UNDER, h: 0.0, base: base_of(size, pixel.LEADING * size, m), size, bold: i.bold, inset: 0.0, color: css_color(palette.words(i, 1)) })
+    }
+    .Some(Field {
+        key: "item ${e.id}", text: e.text.clone(), label: "Text", hint: "", quiet: "", many: true
+        at: [c, s, 0.0 - s, c, x, y], w: first.box.x + first.box.w - left
+        align: match first.align { .Left => "left", .Center => "center", .Right => "right" }
+        parts: move parts
+    })
+}

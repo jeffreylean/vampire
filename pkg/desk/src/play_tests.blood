@@ -52,6 +52,7 @@ fn World.reopen(mut w: World, i: u64) {
     w.opened += 1
     let old = w.desks[i].d.clone()
     let kept = old.unsent()
+    if old.editing() is .Some(_) { old.finish() }
     let n = left_off_at(kept) ?? w.log.len()
     let d = try { open_page(w.board_after(n)?, n, old.sync.by, w.opened)? } catch { board.Bad { why } => {
         w.wrong = "desk $i can't open: $why"

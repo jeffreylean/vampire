@@ -29,29 +29,30 @@ fn Desk.words_at(d: Desk, p: pixel.Pt) -> Option<str> {
 fn Desk.type_into(mut d: Desk, id: str) {
     let .Some(i) = d.shown.copy_of(id) else { return }
     d.pick([id.clone()])
-    d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: false }
+    d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: false, cut: false }
 }
 
 fn Desk.write_at(mut d: Desk, p: pixel.Pt) {
     d.clear_picked()
     let i = d.styled(.Text)
     pin(mut i, 0.0, 0.5, p, d.shown.measure)
-    d.doing = .Type { item: move i, made: true, opened: "", text: "" }
+    d.doing = .Type { item: move i, made: true, opened: "", text: "", cut: false }
     d.step()
 }
 
 fn Desk.words(mut d: Desk, now: str) {
-    if d.doing is .Type { item, made, opened, text: was } {
+    if d.doing is .Type { item, made, opened, cut: told, .. } {
         let text = cut_at(now, board.TEXT_MAX.to_u64())
-        if text.len() < now.len() && text != was { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
-        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text }
+        let cut = text.len() < now.len()
+        if cut && !told { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
+        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text, cut }
     }
     d.step()
 }
 
 fn cut_at(text: str, most: u64) -> str { text[0..text.floor_char_boundary(pixel.least(text.len(), most))].clone() }
 
-fn cut_short(what: str, most: u64) -> Ask { .Refused { why: "$what can have at most $most bytes; the rest is left out" } }
+fn cut_short(what: str, most: u64) -> Ask { .Shortened { why: "$what can have at most $most bytes, so the end was left out" } }
 
 fn Desk.type_ops(d: Desk, was: board.Item, made: bool, text: str) -> Vec<board.Op> {
     let i = was.clone()
@@ -67,15 +68,11 @@ fn keep_side(was: board.Item, mut i: board.Item, m: pixel.Measure) {
     pin(mut i, x, 0.0, Frame { box: was.fit(m), turn: was.turn }.point(x, 0.0), m)
 }
 
-fn Desk.typed(mut d: Desk, item: board.Item, made: bool, text: str, move ops: Vec<board.Op>) {
-    let id = item.id.clone()
-    if item.kind is .Text && text.trim().is_empty() {
-        d.rest()
-        if !made { d.commit(d.sync.base.drop([id])) }
-        return
-    }
-    d.settle(move ops)
-    if d.shown.find(id) is .Some(_) { d.pick([id]) }
+/// What typing does to the canvas if it ends now.
+fn Desk.typed_ops(d: Desk) -> Vec<board.Op> {
+    let .Type { item, made, text, .. } = d.doing else { return [] }
+    if !(item.kind is .Text && text.trim().is_empty()) { return d.over.clone() }
+    if made { [] } else { d.sync.base.drop([item.id.clone()]) }
 }
 
 pub fn Desk.editing(d: Desk) -> Option<Editing> {
@@ -90,4 +87,15 @@ pub fn Desk.editing(d: Desk) -> Option<Editing> {
         words = [i.label(at, m) ?? board.Words { box: pixel.Box { x: at.x - 4.0, y: at.y - i.size * 0.7, w: 8.0, h: i.size * pixel.LEADING }, face: if i.bold { 1 } else { 0 }, size: i.size, align: .Center, from: 0, to: 0 }]
     }
     .Some(Editing { id: item.id.clone(), text: i.text.clone(), words: move words, turn: if i.kind is .Arrow { 0.0 } else { i.turn }, about: board.center(box) })
+}
+
+/// Whether some of the words being typed lie in a box of the page.
+pub fn Desk.types_in(d: Desk, box: pixel.Box) -> bool {
+    let .Some(e) = d.editing() else { return false }
+    let part = board.span([d.plane(pixel.pt(box.x, box.y)), d.plane(pixel.pt(box.x + box.w, box.y + box.h))])
+    for w in e.words {
+        let ends = [board.spin(pixel.pt(w.box.x + w.box.w * x, w.box.y + w.box.h * y), e.about, e.turn) for (x, y) in [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]]
+        if board.meets(board.span(ends), part) { return true }
+    }
+    false
 }

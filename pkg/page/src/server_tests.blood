@@ -1,0 +1,131 @@
+namespace page
+
+struct Server { logs: Map<str, Vec<board.Entry>>, pics: Set<(str, str)>, since: u64, measure: pixel.Measure }
+
+fn Server.new(names: Vec<str>, measure: pixel.Measure) -> Server {
+    let logs: Map<str, Vec<board.Entry>> = Map.new()
+    for n in names { logs.insert(n.clone(), []) }
+    Server { logs: move logs, pics: Set.new(), since: 0, measure: measure.clone() }
+}
+
+fn Server.len(s: Server, name: str) -> u64 { (s.logs.get(name) ?? []).len() }
+
+fn Server.board(s: Server, name: str) -> board.Board { board.replay(s.logs.get(name) ?? [], std.u64.MAX, s.measure.clone()) }
+
+/// Write to a canvas's log, once for each key.
+fn Server.write(mut s: Server, name: str, e: board.Entry) -> str {
+    let log = s.logs.remove(name) ?? []
+    let at = log.find_index({ x => x.key == e.key }) ?? log.len()
+    if at == log.len() { log.push(board.Entry { n: log.len() + 1, t: s.since + log.len() + 1, ..e.clone() }) }
+    let out = "{\"n\":${log[at].n},\"t\":${log[at].t}}"
+    s.logs.insert(name.clone(), move log)
+    out
+}
+
+fn Server.make(mut s: Server, move log: Vec<board.Entry>) -> str {
+    let name = "new-${s.logs.len()}"
+    s.logs.insert(name.clone(), move log)
+    "{\"name\":\"$name\",\"title\":\"\"}"
+}
+
+fn last_t(log: Vec<board.Entry>) -> u64 { if log.is_empty() { 0 } else { log[log.len() - 1].t } }
+
+fn request_of(line: str) -> Option<str> {
+    if line.starts_with("ask ") { return .Some(line[4..].clone()) }
+    if !line.starts_with("send ") { return .None }
+    let a = line.split(" ")
+    .Some("${a[1]} /api/canvases/${a[2]}/send/${a[3]} ")
+}
+
+fn id_of(ask: str) -> u32 { (std.num.parse_u64(ask.split(" ")[0]) ?? 0).to_u32() }
+
+fn Server.reply(mut s: Server, ask: str, at_hand: Set<str>) -> (u32, str) {
+    let from = (ask.find(" ") ?? 0) + 1
+    let to = from + (ask[from..].find(" ") ?? 0)
+    let body = ask[to + 1..].clone()
+    let whole = ask[from..to].clone().replace("/api/canvases", "")
+    let cut = whole.find("?at=") ?? whole.len()
+    let url = whole[0..cut].clone()
+    let parts = url.split("/")
+    if parts.len() < 2 && !body.is_empty() { return (200, s.make([])) }
+    if parts.len() < 2 { return (200, "[${std.text.join(["{\"name\":\"$n\",\"title\":\"\",\"changed\":0,\"items\":0}" for n in s.logs.keys() if n != SHELF], ",")}]") }
+    let name = parts[1]
+    let .Some(log) = s.logs.lookup(name) else { return (404, "{\"error\":\"none\"}") }
+    let out = std.bytes.Bytes.new()
+    if parts.len() == 2 {
+        let n = if cut < whole.len() { std.num.parse_u64(whole[cut + 4..]) ?? 0 } else { log.len() }
+        if n > log.len() { return (400, "{\"error\":\"no such entry\"}") }
+        let then = log.slice(0, n)
+        board.replay(then, std.u64.MAX, s.measure.clone()).write(name, n, last_t(then), mut out)
+        return (200, out.to_str() ?? "")
+    }
+    match parts[2] {
+        "copy" => return (200, s.make(log.clone()))
+        "trash" => {
+            let _ = s.logs.remove(name)
+            return (200, "{}")
+        }
+        "send" => return s.take_picture(name, parts[3], at_hand)
+        "ops" => {
+            let e = board.Entry.read(body) catch { board.Bad { why } => return (400, "{\"error\":\"$why\"}") }
+            return (200, s.write(name, e))
+        }
+        _ => {}
+    }
+    let after = std.num.parse_u64(parts[2]["log?after=".len()..]) ?? 0
+    out.push_str("[")
+    for i in after..log.len() {
+        if i > after { out.push_byte(',') }
+        log[i].write(mut out)
+    }
+    out.push_str("]")
+    (200, out.to_str() ?? "")
+}
+
+fn Server.has_picture(s: Server, src: str) -> bool { s.pics.items().any({ x => x.1 == src && s.logs.contains(x.0) }) }
+
+/// Answer `Browser.send` as `web/pictures.js` does.
+priv fn Server.take_picture(mut s: Server, name: str, src: str, at_hand: Set<str>) -> (u32, str) {
+    if !at_hand.contains(src) && !s.has_picture(src) { return (GONE, "") }
+    s.pics.insert((name.clone(), src.clone()))
+    (200, "{}")
+}
+
+/// The browser's store as `web/store.js` keeps it, which can be full.
+struct Store { trays: Map<(str, str), Map<str, str>>, full: bool }
+
+fn Store.new() -> Store { Store { trays: Map.new(), full: false } }
+
+/// Do what `Browser.Memory` was asked to. `failed` are the trays that a change of the same page
+/// couldn't be kept in. Answers what the page is told of it.
+fn Store.keep(mut s: Store, c: Change, mut at_hand: Set<str>, mut failed: Set<(str, str)>) -> Option<News> {
+    let at = (c.canvas.clone(), c.tray.clone())
+    if c.whole { let _ = failed.remove(at) } else if failed.contains(at) { return .None }
+    if s.full && c.add.len() > 0 {
+        failed.insert(at)
+        return .Some(.Unkept { canvas: c.canvas.clone(), tray: c.tray.clone() })
+    }
+    let had = s.trays.remove(at) ?? Map.new()
+    if c.whole { had.clear() }
+    for name in c.drop {
+        let _ = had.remove(name)
+        if name.starts_with(PICTURE_LINE) { let _ = at_hand.remove(name[PICTURE_LINE.len()..]) }
+    }
+    for x in c.add { had.insert(x.name.clone(), if x.name.starts_with(PICTURE_LINE) && at_hand.contains(x.name[PICTURE_LINE.len()..]) { BYTES.clone() } else { x.text.clone() }) }
+    if had.len() > 0 { s.trays.insert(at, move had) }
+    .None
+}
+
+fn Store.has_picture(s: Store, src: str) -> bool { s.trays.keys().any({ k => s.tray(k).bytes().contains(src) }) }
+
+fn change_of(line: str) -> Option<Change> { if line.starts_with("store ") { told<Change>(line["store ".len()..]) } else { .None } }
+
+const BYTES: str = "bytes"
+
+fn Store.has(s: Store, canvas: str) -> bool { s.trays.keys().any({ k => k.0 == canvas }) }
+
+fn Store.left(s: Store, but: str) -> Vec<Found> { [s.tray(k) for k in s.trays.keys() if !k.1.starts_with("$but.")] }
+
+fn Store.tray(s: Store, k: (str, str)) -> Found { Found { canvas: k.0.clone(), tray: k.1.clone(), lines: [Kept { name: name.clone(), text: text.clone() } for (name, text) in (s.trays.get(k) ?? Map.new()).entries()] } }
+
+fn Found.bytes(f: Found) -> Vec<str> { [x.name[PICTURE_LINE.len()..].clone() for x in f.lines if x.text == BYTES] }
