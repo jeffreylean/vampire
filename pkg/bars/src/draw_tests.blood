@@ -223,3 +223,22 @@ pub fn bench_lay_out_and_draw_arc(mut b: std.perf.Bencher) -> u64 {
         sum
     }
 }
+
+test "the outline of the arrow menu continues around its point" {
+    provide { std.sys.Clock.Test } {
+        let s = sit("", 800.0, 600.0)?
+        s.b.seen.offer = .Some(pixel.pt(200.0, 100.0))
+        s.b.lay_out(s.d)
+        let p = s.b.panes[s.b.panes.find_index({ a => a.name is .Offer }) ?? 0]
+        assert p.name is .Offer
+        let page = pixel.Surface.new(900, 450)
+        let t = pixel.Type.new()
+        p.draw(mut page, 3.0, mut t, pixel.Pictures.new())
+        let top = p.box.y.to_u64() * 3
+        let mid = board.center(p.box).x.to_u64() * 3
+        let edge = page.px[top * page.w + mid - 30]
+        for y in top - 18..top {
+            assert [x for x in mid - 20..mid + 20 if page.px[y * page.w + x] == edge].len() > 0
+        }
+    }
+}
