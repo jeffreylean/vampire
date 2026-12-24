@@ -75,11 +75,11 @@ fn brush(line: Vec<Dab>, mut out: Vec<pixel.Seg>) {
         out.append_move(circle(line[0].at, line[0].r))
         return
     }
-    let line = thinned(line)
+    let few = thinned(line)
     let from: u64 = 0
-    for i in 1..line.len() {
-        if i + 1 == line.len() || sharp(line[i - 1].at, line[i].at, line[i + 1].at) {
-            stretch(line[from..i + 1], mut out)
+    for i in 1..few.len() {
+        if i + 1 == few.len() || sharp(few[i - 1].at, few[i].at, few[i + 1].at) {
+            stretch(few[from..i + 1], mut out)
             from = i
         }
     }

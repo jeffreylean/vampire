@@ -102,10 +102,11 @@ fn ports_of(b: board.Board, slot: u64, p: Palette) -> Vec<Port> {
     let out: Vec<Port> = []
     if !(i.kind is .Arrow) { return move out }
     let w = b.wire_of(i)
-    for e in [(true, w.tail.at), (false, w.head.at)] {
-        let end = if e.0 { i.line.from.clone() } else { i.line.to.clone() }
-        if port(b, end, e.1, p) is .Some(marks) {
-            out.push(Port { card: end.id.clone(), ring: keep(pixel.Plate { marks: marks.clone(), turn: 0.0, about: e.1, alpha: i.alpha }, b.measure) })
+    for tail in [true, false] {
+        let end = if tail { i.line.from } else { i.line.to }
+        let at = if tail { w.tail.at } else { w.head.at }
+        if port(b, end, at, p) is .Some(marks) {
+            out.push(Port { card: end.id.clone(), ring: keep(pixel.Plate { marks: marks.clone(), turn: 0.0, about: at, alpha: i.alpha }, b.measure) })
         }
     }
     move out

@@ -26,15 +26,15 @@ fn Hand.line(mut h: Hand, a: pixel.Pt, b: pixel.Pt, width: f32, past: f32) -> Ve
     let way = board.unit(board.from_to(a, b))
     let far = board.far(board.from_to(a, b))
     let much = h.much * (0.45 + (far / 130.0).min(1.0) * 0.55)
-    let (a, b) = (h.near(board.plus(a, way, -past * h.luck.range_f32(0.1, 1.0) * much), 0.8 * much), h.near(board.plus(b, way, past * h.luck.range_f32(0.1, 1.0) * much), 0.8 * much))
+    let (from, to) = (h.near(board.plus(a, way, -past * h.luck.range_f32(0.1, 1.0) * much), 0.8 * much), h.near(board.plus(b, way, past * h.luck.range_f32(0.1, 1.0) * much), 0.8 * much))
     let side = board.aside(way)
-    let len = board.far(board.from_to(a, b))
+    let len = board.far(board.from_to(from, to))
     let (bow, w) = (h.off((len * 0.012).min(3.5) * much), h.waver())
     let n = std.f32.clamp(len / 17.0, 2.0, 40.0).to_u64()
     let out: Vec<Dab> = []
     for i in 0..=n {
         let t = i.to_f32() / n.to_f32()
-        let on = board.plus(a, board.from_to(a, b), t)
+        let on = board.plus(from, board.from_to(from, to), t)
         out.push(Dab { at: board.plus(on, side, bow * 4.0 * t * (1.0 - t) + w.at(len * t) * 0.55 * much), r: pressed(width, len * t, len, w) })
     }
     move out
