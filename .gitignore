@@ -6,5 +6,4 @@
 *.exp
 *.o
 *.obj
-/vampire
 web/canvas.wasm
