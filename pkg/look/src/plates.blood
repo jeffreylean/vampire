@@ -3,6 +3,9 @@ namespace look
 /// A plate and a box nothing of it is outside of, on the plane.
 struct Kept { plate: pixel.Plate, reach: pixel.Box }
 
+/// The words of an item that show again above a marker.
+struct Lifted { id: str, marker: str, words: Kept }
+
 struct Looks { id: str, whole: Kept, ports: Vec<Port> }
 
 struct Port { card: str, ring: Kept }
@@ -19,8 +22,7 @@ pub struct Plates {
     /// Where each id is in `looks`.
     at: Map<str, u64>
     layers: Vec<Layer>
-    /// The words that show again above a marker.
-    lifted: Vec<Kept>
+    lifted: Vec<Lifted>
     /// The parts of the plane that look different since `changed` was last asked.
     stale: Vec<pixel.Box> = []
 }
@@ -52,8 +54,15 @@ pub fn Plates.reach(p: Plates, id: str) -> Option<pixel.Box> {
 /// Have what is drawn for an item drawn again.
 pub fn Plates.soil(mut p: Plates, id: str) { if p.reach(id) is .Some(b) { p.stale.push(b) } }
 
-priv fn Plates.soil_lifted(mut p: Plates) {
-    for k in 0..p.lifted.len() { if p.stale.any({ a => board.meets(p.lifted[k].reach, a) }) { p.stale.push(p.lifted[k].reach) } }
+priv fn Plates.soil_lifted(mut p: Plates, before: Vec<Lifted>, changed: Vec<str>) {
+    if before.len() == 0 && p.lifted.len() == 0 { return }
+    let moved: Set<str> = Set.new()
+    for id in changed { let _ = moved.insert(id.clone()) }
+    for (some, others) in [(before.view_of(), p.lifted.view_of()), (p.lifted.view_of(), before.view_of())] {
+        let same: Set<(str, str)> = Set.new()
+        for l in others { let _ = same.insert((l.id.clone(), l.marker.clone())) }
+        for l in some { if moved.contains(l.marker) || !same.contains((l.id.clone(), l.marker.clone())) { p.stale.push(l.words.reach) } }
+    }
 }
 
 /// Make the plates again for the ids that `Board.apply` answered.
@@ -79,9 +88,9 @@ pub fn Plates.update(mut p: Plates, b: board.Board, ids: Vec<str>) {
         }
         p.soil(id)
     }
-    p.soil_lifted()
+    let before = std.mem.take(mut p.lifted)
     p.stack(b)
-    p.soil_lifted()
+    p.soil_lifted(before, ids)
 }
 
 pub fn Plates.light(mut p: Plates, b: board.Board, dark: bool) { if p.palette.dark != dark { p = Plates.of(b, dark) } }
@@ -152,7 +161,7 @@ priv fn Plates.lift(mut p: Plates, b: board.Board, rank: u64, marker: u64) {
         }
         if hid { continue }
         p.layers.push(Layer { at, what: .Words { n: p.lifted.len() } })
-        p.lifted.push(move words)
+        p.lifted.push(Lifted { id: i.id.clone(), marker: p.looks[marker].id.clone(), words: move words })
     }
 }
 
@@ -180,7 +189,7 @@ pub fn Plates.frame(mut p: Plates, mut s: pixel.Surface, b: board.Board, it: Sce
                 bare.draw(mut s, it.view, fade, mut t, pics)
             } else { p.looks[l.at].whole.draw(mut s, it.view, fade, mut t, pics) }
             .Port { n } => p.looks[l.at].ports[n].ring.draw(mut s, it.view, fade, mut t, pics)
-            .Words { n } => if !edited { p.lifted[n].draw(mut s, it.view, fade, mut t, pics) }
+            .Words { n } => if !edited { p.lifted[n].words.draw(mut s, it.view, fade, mut t, pics) }
         }
     }
 }

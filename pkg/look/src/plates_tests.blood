@@ -326,22 +326,32 @@ priv fn Plates.check_frame(mut p: Plates, mut s: pixel.Surface, b: board.Board, 
     assert s.px == whole.px
 }
 
-test "a card crossing marked words changes the whole line in both lights" {
+const BEFORE: str = r#"{"items":[{"id":"t","kind":"text","x":40,"y":60,"text":"Ship the redesign on Friday","size":28,"z":1},{"id":"c","x":440,"z":2,"#
+const AFTER: str = r#"},{"id":"m","kind":"ink","x":35,"y":80,"nib":"marker","width":34,"hue":"yellow","pts":[0,0,0.5,200,0,0.5,390,0,0.5],"z":3}]}"#
+
+test "what hides marked words, or shows them again, changes the whole line in both lights" {
     provide { std.sys.Host } {
         let t = inter()?
-        let items = r#"{"items":[
-            {"id":"t","kind":"text","x":40,"y":60,"text":"Ship the redesign on Friday","size":28,"z":1},
-            {"id":"c","kind":"card","x":440,"y":50,"w":150,"text":"Gateway\nChecks the token","hue":"blue","z":2},
-            {"id":"m","kind":"ink","x":35,"y":80,"nib":"marker","width":34,"hue":"yellow","pts":[0,0,0.5,200,0,0.5,390,0,0.5],"z":3}
-        ]}"#
-        for dark in [false, true] {
-            let b = board.Board.of(board.Canvas.read(std.bytes.of_str(items))?, t.measure.clone())
-            let p = Plates.of(b, dark)
-            let _ = p.changed()
-            let v = pixel.View { cam: pixel.pt(0.0, 0.0), k: 2.0 }
-            let s = fresh_frame(b, dark, v, 1200, 400, mut t)
-            for x in [430u64, 420, 410, 200, 440] {
-                p.update(b, b.apply(ops_in("{\"op\":\"set\",\"id\":\"c\",\"to\":{\"x\":$x}}")?))
+        let hiding = [
+            r#""kind":"card","y":50,"w":150,"text":"Gateway\nChecks the token","hue":"blue""#
+            r#""kind":"diamond","y":30,"w":140,"h":100,"fill":"soft""#
+            r#""kind":"ellipse","y":30,"w":140,"h":100,"fill":"solid""#
+            r#""kind":"diamond","y":30,"w":140,"h":100,"fill":"solid","rough":1,"turn":0.4"#
+        ]
+        for what in hiding {
+            let items = "$BEFORE$what$AFTER"
+            for dark in [false, true] {
+                let b = board.Board.of(board.Canvas.read(std.bytes.of_str(items))?, t.measure.clone())
+                let p = Plates.of(b, dark)
+                let _ = p.changed()
+                let v = pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }
+                let s = fresh_frame(b, dark, v, 620, 200, mut t)
+                for step in 0..60u64 {
+                    let x = 440 - step
+                    p.update(b, b.apply(ops_in("{\"op\":\"set\",\"id\":\"c\",\"to\":{\"x\":$x}}")?))
+                    p.check_frame(mut s, b, v, mut t)
+                }
+                p.update(b, b.apply(ops_in(r#"{"op":"set","id":"c","to":{"x":440}}"#)?))
                 p.check_frame(mut s, b, v, mut t)
             }
         }
@@ -360,7 +370,10 @@ test "random edits to overlapping layers match a fresh frame" (seed: u64) {
             {"id":"n","kind":"note","x":20,"y":85,"w":70,"h":60,"text":"Next","z":4},
             {"id":"r","kind":"rect","x":120,"y":105,"w":70,"h":45,"text":"Test","fill":"solid","z":5},
             {"id":"a","kind":"arrow","from":"r","to":"b","text":"go","z":6},
-            {"id":"b","kind":"card","x":210,"y":100,"w":75,"text":"Ship","z":7}
+            {"id":"b","kind":"card","x":210,"y":100,"w":75,"text":"Ship","z":7},
+            {"id":"d","kind":"diamond","x":150,"y":10,"w":90,"h":60,"fill":"soft","turn":0.2,"z":2.5},
+            {"id":"o","kind":"ellipse","x":60,"y":100,"w":80,"h":50,"fill":"solid","rough":1,"z":2.6},
+            {"id":"q","kind":"ink","x":20,"y":110,"nib":"marker","width":30,"hue":"green","pts":[0,0,0.5,170,10,0.5],"z":8}
         ]}"#
         let start = board.Board.of(board.Canvas.read(std.bytes.of_str(items))?, t.measure.clone())
         let dark = seed % 2 == 1

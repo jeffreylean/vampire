@@ -18,7 +18,7 @@ priv fn Shot.take(shot: Shot, b: board.Board) -> Taken {
     let out = Taken { plates: [], box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, ground: p.palette.ground, links: [] }
     for l in p.layers {
         let looks = p.looks[l.at]
-        let k = match l.what { .Whole => looks.whole, .Port { n } => looks.ports[n].ring, .Words { n } => p.lifted[n] }
+        let k = match l.what { .Whole => looks.whole, .Port { n } => looks.ports[n].ring, .Words { n } => p.lifted[n].words }
         out.box = if out.plates.len() > 0 { board.both(out.box, k.reach) } else { k.reach }
         out.plates.push(k.plate.clone())
         if l.what is .Whole && b.find(looks.id) is .Some(s) && !b.slots[s].item.link.is_empty() { out.links.push(pixel.Link { box: b.bounds(s), to: b.slots[s].item.link.clone() }) }
