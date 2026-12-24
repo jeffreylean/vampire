@@ -187,6 +187,48 @@ const parts = {
     return `${answered.size} answered, ${sent.size - answered.size} cut off`
   },
 
+  async "kill -9 while canvases are made"() {
+    const data = join(root, "made")
+    const png = blackPng(8, 8)
+    const told = []
+    const holds = async (s, { name, key, said, src }) => {
+      if (key) {
+        assert.deepEqual(await post(s, name, [put(key)], key), said, `${key} was answered and is not in ${name}`)
+      } else if (src) {
+        assert((await ask(s, "GET", `/api/canvases/${name}/assets/${src}`)).raw.equals(png), `${src} was kept and is not in ${name}`)
+      } else {
+        assert.equal((await ask(s, "GET", `/api/canvases/${name}`)).status, 200, `${name} was made and is not there`)
+      }
+    }
+    const work = async (s, round) => {
+      const fill = async name => {
+        for (let k = 0; k < 2; k++) {
+          const key = `r${round}-${k}`
+          told.push({ name, key, said: await post(s, name, [put(key)], key) })
+        }
+      }
+      await fill("shelf")
+      const name = await make(s, "Made")
+      told.push({ name })
+      await fill(name)
+      told.push({ name, src: (await ok(s, "POST", `/api/canvases/${name}/assets`, png)).src })
+      const copy = (await ok(s, "POST", `/api/canvases/${name}/copy`)).name
+      told.push(...told.filter(t => t.name === name).map(t => ({ ...t, name: copy })))
+    }
+    for (let round = 0; round < 16; round++) {
+      const s = await start(data)
+      const working = work(s, round).catch(() => {})
+      await Promise.race([working, wait(round * 30)])
+      await stop(s)
+      await working
+    }
+    const s = await start(data)
+    for (const t of told) await holds(s, t)
+    for (const { name } of await ok(s, "GET", "/api/canvases")) assert.equal((await ask(s, "GET", `/api/canvases/${name}`)).status, 200, name)
+    await stop(s)
+    return `${told.length} answers held`
+  },
+
   async "who may ask, and for what"() {
     const s = await start(join(root, "safe"))
     const name = await make(s, "Safe")
