@@ -104,3 +104,55 @@ test "what is pasted while a canvas is being read is on it afterwards, and kept 
         }
     }
 }
+
+/// Begin a text on the open canvas.
+fn World.write_text(mut w: World, words: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let _ = w.p.tell(.Key { down: true, key: "t", code: "KeyT", mods: 0 })
+    for what in [Phase.Down, .Up] { let _ = w.p.tell(.Point { what, id: 1, by: .Mouse, button: 0, x: 500.0, y: 300.0, press: 0.5, mods: 0, trail: [] }) }
+    let _ = w.p.tell(.Words { text: words.clone() })
+}
+
+test "words that are being typed outlive the page, but for the last second of them" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        w.write_text("a thought")
+        w.listen()
+        w.said = []
+        let changes: u64 = 0
+        for k in 0..100u64 {
+            let _ = w.p.tell(.Words { text: "a thought, and $k" })
+            changes += starting(Asked.take(), "store ").len()
+            pass(10)
+        }
+        assert changes <= 1
+        w.p.frame()
+        w.open("a")
+        w.rest()
+        assert w.board("a").len() == 1 && w.board("a").slots[0].item.text == "a thought, and 99"
+    }
+}
+
+test "words that are being typed are kept at once when the page is hidden or its canvas thrown away" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for hidden in [false, true] {
+            let w = World.new(["a", "b"])
+            w.open("a")
+            w.rest()
+            w.write_text("one")
+            let _ = w.p.tell(.Words { text: "one, two" })
+            w.listen()
+            let was = w.logs.get("a") ?? []
+            if hidden { let _ = w.p.tell(.Seen { on: false }) } else {
+                w.trash("a")
+                w.rest()
+                assert w.p.seats[0].name.text == "b"
+                w.logs.insert("a", was)
+            }
+            w.open("b")
+            w.rest()
+            assert w.board("a").len() == 1 && w.board("a").slots[0].item.text == "one, two" && w.store.trays.len() == 0
+        }
+    }
+}

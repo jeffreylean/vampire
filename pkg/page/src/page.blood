@@ -266,7 +266,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
     }
     p.take_up()
     p.tend()
-    for i in 0..p.seats.len() { p.keep(i) }
+    for i in 0..p.seats.len() { p.keep(i, !p.seen) }
 }
 
 priv fn Page.show_field(mut p: Page) needs { Browser } {

@@ -371,6 +371,7 @@ has room for days of it. There each page has a *tray* for each canvas it writes 
 of `Desk.unsent_lines`, so a change writes only what is new. A change to a tray is made whole or not at all.
 When there is no room for one the tray stays as it was, the person is told, and all of it is written again
 at the next change or after a while.
+Words that are being typed go in once a second, and at once when the page is hidden.
 
 A page holds a Web Lock with its name for as long as it lives. When a page is gone one of the others gets the
 lock, whether it was open or is opened later, and goes on with the trays where they are. Nothing is moved, so
