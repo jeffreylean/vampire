@@ -278,6 +278,14 @@ priv fn Was.fill(mut w: Was, first: Was) {
     w.before = .Some(move from)
 }
 
+priv fn given_back(before: Item, after: Item, now: Item) -> Fields {
+    let (had, have, theirs) = (before.kind.fields().bits, after.kind.fields().bits, now.differs(after).bits)
+    let mine = Fields { bits: before.differs(after).bits & ~theirs }
+    if mine.has(.Kind) && theirs & ~had == 0 { return Fields { bits: (mine.bits | ~have) & had } }
+    mine.drop(.Kind)
+    Fields { bits: mine.bits & had & have & now.kind.fields().bits }
+}
+
 /// The ops that undo a deed on the board as it is now. Only what still is as the deed left it goes
 /// back, so nobody else's change is lost. To undo several, do the latest first and apply each
 /// before working out the next.
@@ -290,9 +298,7 @@ pub fn Board.inverse(b: Board, d: Deed) -> Vec<Op> {
             .Some(before) => match w.after {
                 .None => if now is .None { out.push(.Put { item: before.clone(), top: false }) }
                 .Some(after) => if now is .Some(n) {
-                    let has = Fields { bits: before.differs(after).bits & ~n.differs(after).bits }
-                    if has.has(.Kind) { has.bits |= before.kind.fields().bits & ~after.kind.fields().bits }
-                    has.bits &= (if has.has(.Kind) { before.kind } else { n.kind }).fields().bits
+                    let has = given_back(before, after, n)
                     if !has.is_empty() { out.push(.Set { to: Patch { item: before.clone(), has, clear: Fields.none() } }) }
                 }
             }

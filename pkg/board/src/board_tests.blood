@@ -91,6 +91,26 @@ test "undo leaves alone what someone else did since" {
     assert a.x == 1.0 && a.y == 3.0 && a.hue is .Blue && b.title == "Three" && stacked(b) == "a b"
 }
 
+fn undone(start: str, mine: str, since: str) -> Item fails { Bad } {
+    let b = made("{\"id\":\"a\",$start}")?
+    let deed = b.perform(ops("{\"op\":\"set\",\"id\":\"a\",\"to\":{$mine}}")?)
+    let _ = b.apply(ops("{\"op\":\"set\",\"id\":\"a\",\"to\":{$since}}")?)
+    let _ = b.apply(b.inverse(deed))
+    item_at(b, "a")
+}
+
+fn one(fields: str) -> Item fails { Bad } { item_at(made("{\"id\":\"a\",$fields}")?, "a") }
+
+test "undoing a change of kind takes along nothing that somebody wrote since" {
+    let (text, to_rect) = (r#""kind":"text","x":5,"text":"hi""#, r#""kind":"rect","x":9,"dash":"dotted""#)
+    assert undone(text, to_rect, r#""hue":"blue""#)? == one(r#""kind":"text","x":5,"text":"hi","hue":"blue""#)?
+    assert undone(text, to_rect, r#""fill":"soft","width":4"#)? == one(r#""kind":"rect","x":5,"text":"hi","align":"left","dash":"dotted","fill":"soft","width":4"#)?
+    let (rect, to_ink) = (r#""w":80,"h":80"#, r#""kind":"ink","pts":[0,0,1]"#)
+    assert undone(rect, to_ink, r#""x":3"#)? == one(r#""x":3,"w":80,"h":80"#)?
+    assert undone(rect, to_ink, r#""pts":[0,0,1,9,9,1]"#)? == one(r#""kind":"ink","pts":[0,0,1,9,9,1]"#)?
+    assert undone(rect, to_ink, r#""kind":"note","text":"yo""#)? == one(r#""kind":"note","text":"yo""#)?
+}
+
 test "undoing twice in turn goes all the way back, and undoing the undo comes forward" {
     let b = blank()
     let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","x":1}}"#)?)

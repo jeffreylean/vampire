@@ -118,6 +118,11 @@ and apply each inverse before working out the next.
 Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
 too, so a page and the server never differ by a rounding.
 
+**What an undo gives back.** A kind goes back only if nobody has since written a field that the old kind
+doesn't have. Say you turn a text into a box and someone fills the box. Undo that, and the person sees
+the box stay, with its fill and with the dashes you gave it. What text and box both have, such as the
+place and the words, goes back.
+
 ## The API
 
 The server listens on loopback only, port 1897. It refuses a request whose `Host` isn't
