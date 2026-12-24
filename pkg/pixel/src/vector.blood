@@ -22,7 +22,7 @@ priv const IMAGE_PIXELS_PER_UNIT: f32 = 3.0
 priv fn Mark.pieces(m: Mark, t: Type, pics: Pictures, mut out: Vec<Piece>) {
     match m {
         .Fill { path, color, alpha } => out.push(.Fill { path: path.clone(), color, alpha })
-        .Stroke { path, width, dash, color, alpha } => out.push(.Stroke { path: path.clone(), width, dash, color, alpha })
+        .Stroke { path, width, dash, color, alpha } => if width > 0.0 { out.push(.Stroke { path: path.clone(), width, dash, color, alpha }) }
         .Shade { box, hid, blur, color, alpha } => out.push(.Shade { box, hid, blur, color, alpha })
         .Words { face, size, at, text, color, alpha } => {
             let line = t.line(face, size, at, text)

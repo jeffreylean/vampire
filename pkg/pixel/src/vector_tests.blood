@@ -93,3 +93,13 @@ test "SVG links keep their destination without forbidden XML characters" {
     assert svg.contains("https://a.b/%01%EF%BF%BE%EF%BF%BF🌍&amp;x")
     for c in svg.chars() { assert c != 1 && c != 0xfffe && c != 0xffff }
 }
+
+test "a zero width outline leaves only the fill in a PDF" {
+    let path = rounded(RRect { x: 10.0, y: 10.0, w: 40.0, h: 30.0, r: 4.0 })
+    let p = Plate { marks: [
+        .Fill { path: path.clone(), color: 0xff0000, alpha: 1.0 }
+        .Stroke { path: move path, width: 0.0, dash: .Solid, color: 0, alpha: 1.0 }
+    ], turn: 0.0, about: pt(0.0, 0.0), alpha: 1.0 }
+    let inside = streams(pdf_of([move p], AREA, .None, [], Type.new(), Pictures.new()))?
+    assert inside.contains("1 0 0 rg") && !inside.contains("\nS\n")
+}
