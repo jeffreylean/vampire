@@ -92,6 +92,13 @@ const given = new Map()
 export const own = (src, bytes) => given.set(src, new Blob([bytes]))
 // Those that were nowhere when they were looked for, and those that came for them and aren't kept yet.
 const missed = new Set(), owed = new Set()
+// How it stands with the latter, as the page was told.
+let saving = 'Done'
+function owe(how) {
+  if (how === saving) return
+  saving = how
+  tell({ Owed: { saving } })
+}
 /** Look for a picture. When it is nowhere, another page may still have it, and is asked for it. */
 export async function find(src) {
   const file = given.get(src) ?? (db && await done(db.transaction('pictures').objectStore('pictures').get(src)))
@@ -112,6 +119,7 @@ export function hear(said) {
     // What names it may be kept already.
     if (!db) return
     owed.add(said.shares)
+    if (saving === 'Done') owe('Going')
     ask({ canvas: '', picture: said.shares })
   }
 }
@@ -267,9 +275,12 @@ async function keep() {
     for (const c of lost) if (c.entries.length) failed.add(c.canvas)
     for (const canvas of new Set(lost.map(c => c.canvas))) tell({ Unkept: { canvas } })
     if (now.some(c => 'trash' in c || c.known)) tell({ Trouble: { why: 'This browser didn’t let the page change what is in the trash.' } })
-    for (const c of now) if (owed.has(c.picture)) setTimeout(ask, 5000, c)
+    const late = now.filter(c => owed.has(c.picture))
+    if (late.length) owe('Failed')
+    for (const c of late) setTimeout(ask, 5000, c)
     return
   }
+  if (!owed.size) owe('Done')
   tell_all(news)
   if (lasts || !now.some(c => c.entries?.length)) return
   lasts = true

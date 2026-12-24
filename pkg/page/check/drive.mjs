@@ -187,6 +187,19 @@ function quota(s) {
 const warns = async t => /no room left/.test(await says(t))
 const box = async (t, x) => { await t.key("r"); await t.drag(x, 60, x + 60, 110) }
 
+/** Load the page again, and stay when the browser asks whether to. */
+async function stays(t) {
+  let asks = false
+  t.on = d => {
+    if (d.method !== "Page.javascriptDialogOpening") return
+    asks = true
+    t.send("Page.handleJavaScriptDialog", { accept: false })
+  }
+  await t.send("Page.reload").catch(() => {})
+  await until("the browser to ask", () => asks)
+  t.on = undefined
+}
+
 /** What the page tells the person, on the screen or for those who have it read to them. */
 const says = t => t.eval(() => [document.getElementById("say").textContent, ...[...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel)].join("\n"))
 
@@ -810,6 +823,35 @@ const parts = {
     for (let k = 0; k < 6; k++) await Promise.all(Object.keys(ways).map(way => one(way, k)))
   },
 
+  // A picture is put down on a canvas that isn't read yet, and another one is worked on when the browser asks whether
+  // to go. Who stays goes on typing, and the picture gets there.
+  async unread(s) {
+    const { t, name } = await canvas(s), slow = await s.make("Slow"), file = await red(t, 200, 100)
+    // Nobody can read while somebody writes.
+    await s.raw.eval(() => {
+      indexedDB.open("vampire").onsuccess = e => {
+        const all = e.target.result.transaction("canvases", "readwrite").objectStore("canvases"), hold = () => { if (!window.free) all.get("").onsuccess = hold }
+        hold()
+        window.held = true
+      }
+    })
+    await until("nobody to read", () => s.raw.eval(() => window.held))
+    await t.do(`open ${slow}`)
+    await t.drop(300, 300, file)
+    await until("the picture to wait", () => t.eval(async () => (await import("/wasm.js")).call("holds")))
+    await t.do(`open ${name}`)
+    await t.key("t")
+    await t.click(300, 600)
+    await t.type("go")
+    await stays(t)
+    await t.type("ne")
+    await until("the words", () => t.eval(() => document.activeElement.value === "gone"))
+    await s.raw.eval(() => { window.free = true })
+    await has(s, slow, all => all.length === 1 && all[0].kind === "image")
+    await t.key("Escape")
+    await has(s, name, all => all.length === 1 && all[0].text === "gone")
+  },
+
   // The browser has no room for a while, and then again.
   async full(s) {
     const { room, none } = quota(s)
@@ -827,23 +869,15 @@ const parts = {
     await strokes(500, 1)
     assert.equal((await s.items(name)).length, 2)
     // The browser asks before the page goes, and who stays goes on typing.
-    let asks = 0
-    t.on = d => {
-      if (d.method !== "Page.javascriptDialogOpening") return
-      asks++
-      t.send("Page.handleJavaScriptDialog", { accept: false })
-    }
     await t.key("t")
     await t.click(300, 600)
     await t.type("go")
-    await t.send("Page.reload").catch(() => {})
-    await until("the browser to ask", () => asks)
+    await stays(t)
     await t.type("ne")
     await until("the words", () => t.eval(() => document.activeElement.value === "gone"))
     await t.key("a", META, ["selectAll"])
     await t.key("Backspace")
     await t.key("Escape")
-    t.on = undefined
     await room(2e6)
     await has(s, name, all => all.length === 7)
     await until("the page to be at ease", async () => !await warns(t))
@@ -966,8 +1000,6 @@ const parts = {
   // The page in which a picture was copied is closed, and the canvas it comes from deleted for good. It is there all the
   // same where it is pasted, on the page that deleted it and on one that is opened after that.
   async closed(s) {
-    const { room, none } = quota(s)
-    await room(2e6)
     const [second, third] = [await s.make("Second"), await s.make("Third")], { t, name } = await canvas(s, [], { title: "First" })
     await t.drop(300, 500, await red(t, 200, 100))
     const [{ src }] = await has(s, name, all => all.length === 1), u = await s.tab(name)
@@ -990,20 +1022,33 @@ const parts = {
     }
     assert.deepEqual(await s.pictures(), [src])
 
-    // The same without room. The page that has it still is closed as soon as the other shows it.
+    // The same with room for what is done, but not for the picture. The page that has it still is closed as soon as the
+    // other says so. Nothing is said to be kept until the picture is. How much room that would be isn't to be known:
+    // Chrome counts what was deleted for a while.
     const w = await s.tab(await s.make("Fourth"))
     for (const x of [t, v]) await s.trash(await x.name())
     await until("another canvas", async () => (await t.read())?.title === "Fourth")
     for (const x of [v, w]) await x.close()
     await empty(t, 2)
     await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
-    const y = await s.tab(await s.make("Fifth"))
-    await none()
+    const fifth = await s.make("Fifth"), y = await s.tab(fifth)
+    await y.eval(() => {
+      const { put } = IDBObjectStore.prototype
+      IDBObjectStore.prototype.put = function (x, ...at) {
+        if (x instanceof Blob && !window.roomy) return this.transaction.abort()
+        return put.call(this, x, ...at)
+      }
+    })
     await paste(y, html)
     await shows(y)
     await until("the page to say so", () => warns(y))
     await t.close()
-    await room(2e6)
+    await box(y, 700)
+    await until("what was drawn", async () => (await s.log(fifth)).flatMap(e => e.ops).filter(o => o.op === "put").length === 2)
+    await y.still()
+    assert.deepEqual([await s.pictures(), await warns(y), /is kept now/.test(await says(y))], [[], true, false])
+    await y.eval(() => { window.roomy = true })
+    await until("the page to say that all is kept", async () => /is kept now/.test(await says(y)))
     await until("the page to be at ease", async () => !await warns(y))
     await y.reload()
     await shows(y)

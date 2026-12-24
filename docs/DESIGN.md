@@ -296,8 +296,9 @@ pictures.
 
 A page that finds a picture nowhere, when something it hands over names it or when it is looked at, asks the others for it.
 One that still has it in its memory hands it over. From then on the page that asked has it, and keeps it with what names
-it or, when that is kept already, by itself as soon as there is room. When no page has it, there is a blank box until the
-picture's file is put down, on any canvas.
+it or, when that is kept already, by itself as soon as there is room. `News.Owed { saving }` tells the page how it stands
+with those that are kept by themselves, so it doesn't say that all is kept before they are. When no page has it, there is
+a blank box until the picture's file is put down, on any canvas.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its beginning is
 worse than none, so whatever comes for a canvas in `gone/` is dropped. Its name is never given to another. What was left
@@ -328,9 +329,9 @@ work never comes after newer. What got there after all is passed over by its key
 
 `localStorage` takes about 5 million characters from all pages together, and no pictures. When more than a million are
 under way in one, or a picture is, or something couldn't be kept, `beforeunload` has the browser ask the person
-whether to go. So up to five pages that go at once have room for what they leave. When there is no such reason the page is
-told `Leave` before that already, since what waits for a canvas to be read may be one. Otherwise it isn't, so who stays
-goes on typing or dragging.
+whether to go. So up to five pages that go at once have room for what they leave. The same goes for what waits for its
+canvas to be read, which is told by `canvas_holds(page)`. Who stays goes on typing or dragging. When there is no such reason
+the page is told `Leave` before that already, since what is only then handed over may be more than a million.
 
 ### A canvas as a file
 

@@ -1,5 +1,5 @@
 // Pointers, wheels, keys and the page's own comings and goings, told as they happen.
-import { tell } from './wasm.js'
+import { call, tell } from './wasm.js'
 import { typing } from './field.js'
 import { can_leave, leave } from './store.js'
 
@@ -73,11 +73,12 @@ export function listen(canvas) {
   addEventListener('blur', () => tell('Blur'))
 
   document.addEventListener('visibilitychange', () => tell({ Seen: { on: !document.hidden } }))
-  // The browser asks the person whether to go when something would be lost. What waits for a canvas to be read may be that
-  // too. But who stays is to go on where they were, so the page is told only when nothing else is a reason to ask.
+  // The browser asks the person whether to go when something would be lost. What the page hands over only as it goes may be
+  // that too. But who stays is to go on where they were, so the page is told only when nothing else is a reason to ask.
   addEventListener('beforeunload', e => {
-    if (can_leave()) tell('Leave')
-    if (!can_leave()) e.preventDefault()
+    const asks = () => call('holds') || !can_leave()
+    if (!asks()) tell('Leave')
+    if (asks()) e.preventDefault()
   })
   addEventListener('pagehide', () => {
     tell('Leave')

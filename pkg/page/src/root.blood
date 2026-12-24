@@ -23,6 +23,13 @@ pub fn canvas_tell(page: u64, json: [u8]) -> bool needs { Js } {
     provide { Browser.Live, Browser.Clock, Browser.Random } { p.tell(news) }
 }
 
+@export("canvas_holds")
+pub fn canvas_holds(page: u64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return false }
+    defer { std.hot.box_put<Page>(page, move p) }
+    p.holds()
+}
+
 /// What the browser keeps of a canvas. `there` is 0 when there is none, 2 when it is in the trash, and 3 when it was
 /// deleted for good.
 @export("canvas_read")

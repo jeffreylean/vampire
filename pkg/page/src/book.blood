@@ -148,10 +148,7 @@ pub fn Page.read(mut p: Page, canvas: str, found: Found) needs { Browser, std.sy
             p.seats.retain { s => s.name.text != canvas }
         }
         p.clear_seats()
-        if p.full && !p.seats.any({ s => s.waits() }) {
-            p.full = false
-            if found is .All { .. } { Browser.say("Everything you did here is kept now.", false) }
-        }
+        p.have_room(found is .All { .. })
     }
     p.rouse()
 }
@@ -226,11 +223,25 @@ fn Page.seek_again(mut p: Page) { for src in p.pics.keys() { if p.pics.lookup(sr
 fn Page.unkept(mut p: Page, canvas: str) needs { Browser, std.sys.Clock } {
     let .Some(i) = p.seats.find_index({ s => s.name.text == canvas }) else { return }
     p.seats[i].again = .Some(desk.now_ms() + RETRY)
-    if p.keeps && !p.full && p.seats[i].waits() {
-        p.full = true
-        Browser.say("This browser has no room left. What you do here isn’t kept until there is.", false)
-    }
+    if p.seats[i].waits() { p.lack_room() }
 }
+
+/// Tell the person, once, that what is done here isn't kept.
+fn Page.lack_room(mut p: Page) needs { Browser } {
+    if !p.keeps || p.full { return }
+    p.full = true
+    Browser.say("This browser has no room left. What you do here isn’t kept until there is.", false)
+}
+
+/// Tell them when all of it is, unless a part went with a canvas that was deleted.
+fn Page.have_room(mut p: Page, all: bool) needs { Browser } {
+    if !p.full || !(p.owed is .Done) || p.seats.any({ s => s.waits() }) { return }
+    p.full = false
+    if all { Browser.say("Everything you did here is kept now.", false) }
+}
+
+/// Whether something waits for its canvas to be read before it is handed over.
+pub fn Page.holds(p: Page) -> bool { p.seats.any({ s => !s.ready && s.has_new() }) }
 
 /// There is no room for what a page that went had left, or there is again. The browser tries by itself.
 fn Page.wait_for_room(mut p: Page, on: bool) needs { Browser } {

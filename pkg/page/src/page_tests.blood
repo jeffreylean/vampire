@@ -435,6 +435,47 @@ test "the person is told once that what was left waits for room, and when it is 
     }
 }
 
+test "a picture that another page handed over waits for room: the person is told once, and that all is kept only when it is" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        let _ = w.p.tell(.Owed { saving: .Going })
+        w.rest()
+        assert w.p.bars.facts.saving is .Going && !w.heard("say This browser")
+        w.full = true
+        for _ in 0..2u64 {
+            let _ = w.p.tell(.Owed { saving: .Failed })
+            w.draw(pixel.pt(500.0, 300.0))
+            w.rest()
+        }
+        // There is room for what was drawn, but not for the picture.
+        w.full = false
+        pass(6000)
+        w.p.frame()
+        w.rest()
+        assert w.is_even() && w.p.bars.facts.saving is .Failed && !w.heard("say Everything you did here is kept now")
+        let _ = w.p.tell(.Owed { saving: .Done })
+        w.rest()
+        assert w.p.bars.facts.saving is .Done
+        assert starting(w.said, "say This browser has no room left").len() == 1 && starting(w.said, "say Everything you did here is kept now").len() == 1
+    }
+}
+
+test "what is put down on a canvas that isn't read yet is held until it is, or the page goes" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for goes in [false, true] {
+            let w = World.new(["a"])
+            w.open("a")
+            assert !w.p.holds()
+            w.drop_red("a")
+            assert w.p.holds()
+            if goes { let _ = w.p.tell(.Leave) } else { w.rest() }
+            assert !w.p.holds()
+        }
+    }
+}
+
 test "a canvas made in a browser without room stays open and can be used, and is kept once there is room" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])

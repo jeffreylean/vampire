@@ -281,6 +281,8 @@ const parts = {
     await y.close()
     await wait(300)
     assert.deepEqual([await has(u, "only.png"), await kept(u), await u.eval(() => store.can_leave())], [true, "f", false])
+    const saving = () => u.eval(() => heard.filter(h => h.Owed).map(h => h.Owed.saving))
+    assert.deepEqual(await saving(), ["Going", "Failed"])
     // Neither does it matter to it that nothing more can be written down in `localStorage`.
     const v = await open(url), much = await v.eval(() => {
       const all = []
@@ -289,7 +291,7 @@ const parts = {
     })
     await room(v, 1e8)
     assert.deepEqual(await until("the picture", () => v.eval(() => heard.find(h => h.Others?.pictured)?.Others)), { canvas: "", pictured: true })
-    assert.deepEqual([await kept(v), await u.eval(() => store.can_leave())], ["fo", true])
+    assert.deepEqual([await kept(v), await u.eval(() => store.can_leave()), await saving()], ["fo", true, ["Going", "Failed", "Done"]])
     await v.eval(all => { for (const name of all) localStorage.removeItem(name) }, much)
     await v.close()
     assert.equal(await kept(u), "fo")
