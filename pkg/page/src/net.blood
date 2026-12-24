@@ -272,7 +272,7 @@ priv fn Page.gone(mut p: Page, name: Name) needs { Browser, std.sys.Clock, std.s
 priv fn Page.elsewhere(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
     let next = p.seats.find_index { s => s.ready && !s.name.is_shelf() }
     let name = if next is .Some(i) { p.seats[i].name.clone() } else { Name.none() }
-    p.sit(Seat.new(Name.none(), ""))
+    p.sit(Seat.new(Name.none(), "", p.glass.type.measure))
     Browser.keep("last", "")
     if !name.is_none() { p.open(name, false) }
 }

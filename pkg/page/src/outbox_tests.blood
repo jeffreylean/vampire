@@ -105,6 +105,21 @@ test "what is pasted while a canvas is being read is on it afterwards, and kept 
     }
 }
 
+test "what is pasted while a canvas is being read is measured with the page's own letters" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a", "b"])
+        w.start("")
+        let _ = w.p.font(std.sys.Fs.read("web/Inter-400.ttf")?)
+        for (name, read) in [("a", true), ("b", false)] {
+            let _ = w.p.tell(.Went { name: name.clone() })
+            if read { w.rest() }
+            let _ = w.p.tell(.Paste { words: "illi".repeat(20), items: "" })
+        }
+        w.rest()
+        assert w.board("a").slots[0].item.w == w.board("b").slots[0].item.w
+    }
+}
+
 /// Begin a text on the open canvas.
 fn World.write_text(mut w: World, words: str) needs { Browser, std.sys.Clock, std.sys.Random } {
     let _ = w.p.tell(.Key { down: true, key: "t", code: "KeyT", mods: 0 })
