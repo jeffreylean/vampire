@@ -13,21 +13,21 @@ layer Draws: std.sys.Random {
     }
 }
 
-struct World { p: Page, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32> }
+struct World { p: Page, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32>, since: u64 }
 
 fn put(id: str, more: str) -> board.Op fails { board.Bad } { board.Canvas.read("{\"items\":[{\"id\":\"$id\"$more}]}")?.items.map({ i => board.Op.Put { item: i.clone(), top: false } })[0].clone() }
 
 fn World.new(names: Vec<str>) -> World needs { std.sys.Random } {
     let logs: Map<str, Vec<board.Entry>> = Map.new()
     for n in names { logs.insert(n.clone(), []) }
-    World { p: Page.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "", drawn_at: [] }
+    World { p: Page.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "", drawn_at: [], since: 0 }
 }
 
 /// Write to a canvas's log, once for each key, and tell the page if it follows that canvas.
 fn World.write(mut w: World, name: str, e: board.Entry) -> str needs { Browser, std.sys.Clock, std.sys.Random } {
     let log = w.logs.remove(name) ?? []
     let at = log.find_index({ x => x.key == e.key })
-    if at is .None { log.push(board.Entry { n: log.len() + 1, t: log.len() + 1, ..e.clone() }) }
+    if at is .None { log.push(board.Entry { n: log.len() + 1, t: w.since + log.len() + 1, ..e.clone() }) }
     let done = log[at ?? log.len() - 1].clone()
     w.logs.insert(name.clone(), move log)
     if at is .None && w.live == name {
@@ -471,6 +471,57 @@ test "a new canvas is linked to what was selected when it was asked for" {
             w.rest()
             let links = [(s.item.id.clone(), s.item.link.clone()) for s in w.board("a").slots]
             assert links.contains(("x", "canvas:new-2")) && links.contains(("y", "")) && w.board("b").len() == 0
+        }
+    }
+}
+
+test "a change that is made while a canvas is being read is fetched" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.agent("a", "k1", [put("x", "")?])
+        w.open("a")
+        let id = (std.num.parse_u64(w.asks[0].split(" ")[0]) ?? 0).to_u32()
+        let (status, text) = w.reply_to(w.asks[0])
+        w.asks = []
+        w.live = ""
+        w.agent("a", "k2", [board.Op.Title { to: "After" }])
+        w.live = "a"
+        w.greet()
+        w.p.answer(id, status, text)
+        w.rest()
+        assert w.open_board().title == "After"
+    }
+}
+
+test "a canvas whose log is another one than the page knew is read anew, and gets what is unsent" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for name in ["a", SHELF] {
+            for many in 1..=4u64 {
+                let w = World.new(["a", SHELF])
+                w.agent(name, "k1", [put("old", "")?])
+                w.agent(name, "k2", [put("older", "")?])
+                w.open("a")
+                w.rest()
+                if name == SHELF { let _ = w.p.tell(.Key { down: true, key: "L", code: "KeyL", mods: 1 }) }
+                w.rest()
+                let i = w.p.seats.find_index({ s => s.name.text == name }) ?? 0
+                assert w.p.seats[i].desk.shown.len() == 2
+                w.live = ""
+                w.logs.insert(name.clone(), [])
+                w.since = 100
+                for k in 0..many { w.agent(name, "new$k", [put("new$k", "")?]) }
+                w.p.seats[i].desk.paste("mine")
+                if name == "a" {
+                    w.live = "a"
+                    w.greet()
+                }
+                pass(3000)
+                w.p.frame()
+                w.rest()
+                assert (many, w.board(name).len()) == (many, many + 1)
+                assert shown(w.p.seats[i].desk.shown) == shown(w.board(name))
+                if name == SHELF { assert w.p.bars.facts.shelf is .Some(b) && shown(b) == shown(w.board(name)) }
+            }
         }
     }
 }

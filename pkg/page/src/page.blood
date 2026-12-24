@@ -32,7 +32,12 @@ struct Seat {
     name: Name
     desk: desk.Desk
     ready: bool
+    /// The last entry the page has, and the last that the server said there is while it was read.
+    last: Taken
+    told: Taken
+    /// There may be more in the log, or another log, or it is known to be another one.
     behind: bool
+    strange: bool
     again: f64
     mark: str
     /// The pictures known to be in its folder.
@@ -99,7 +104,7 @@ pub fn Page.new() -> Page needs { std.sys.Random } {
 }
 
 fn Seat.new(name: Name) -> Seat needs { std.sys.Random } {
-    Seat { name: name.clone(), desk: new_desk(board.Board.new(pixel.Measure.even()), 0), ready: false, behind: false, again: 0.0, mark: "", pics: Set.new() }
+    Seat { name: name.clone(), desk: new_desk(board.Board.new(pixel.Measure.even()), 0), ready: false, last: Taken { n: 0, t: 0 }, told: Taken { n: 0, t: 0 }, behind: false, strange: false, again: 0.0, mark: "", pics: Set.new() }
 }
 
 /// A browser always has chance to give, and without it two pages could make the same ids.
