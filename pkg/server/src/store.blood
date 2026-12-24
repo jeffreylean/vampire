@@ -152,8 +152,15 @@ priv fn Store.found(s: Store, name: str, title: str, log: [u8], n: u64, t: u64, 
     std.sys.Fs.remove_tree(made)?
     std.sys.Fs.make_dir_all("$made/assets")?
     if assets is .Some(from) {
-        for f in std.sys.Fs.list(from)? { if type_of(f.name) is .Some(_) { let _ = std.sys.Fs.copy_file("$from/${f.name}", "$made/assets/${f.name}")? } }
-        settle(["$made/assets"])?
+        let copied: Vec<str> = []
+        for f in std.sys.Fs.list(from)? {
+            if type_of(f.name) is .None { continue }
+            let to = "$made/assets/${f.name}"
+            let _ = std.sys.Fs.copy_file("$from/${f.name}", to)?
+            copied.push(move to)
+        }
+        copied.push("$made/assets")
+        settle(copied)?
     }
     let text = std.bytes.Bytes.from_vec(log.to_vec())
     text.push_str(line_of(board.Entry { n: n + 1, t, by: "", turn: "", key: "", ops: [.Title { to: title.clone() }] }))

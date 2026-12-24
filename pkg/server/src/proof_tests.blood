@@ -4,6 +4,8 @@ fn shelf() -> Ask { .Read { name: "shelf" } }
 
 fn add(key: str) -> Ask { .Add { name: "shelf", key: key.clone() } }
 
+fn copying() -> Vec<Ask> { [.Make, .Keep { name: "c" }, .Double { name: "c" }] }
+
 fn done(asks: Vec<Ask>) -> Vec<Act> { [Act.Do { ask: a.clone() } for a in asks] }
 
 /// Go through everything that can happen, however often the power is cut.
@@ -27,10 +29,10 @@ test "so they are when another program puts a new file in the place of the log" 
     Plan { asks: [.Edit { name: "shelf" }, add("b")], given: done([.Start, shelf()]) }.prove("edited")
 }
 
-test "a canvas is made, filled with pictures and thrown away whole or not at all" {
+test "a canvas is made, copied with its pictures and thrown away whole or not at all" {
     Plan { asks: [.Make, .Trash { name: "c" }], canvases: 2 }.prove("thrown away")
     Plan { asks: [shelf(), .Trash { name: "shelf" }], canvases: 1 }.prove("shelf thrown away")
-    Plan { asks: [.Make, .Keep { name: "c" }], canvases: 1 }.prove("filled")
+    Plan { asks: copying(), canvases: 2 }.prove("copied")
 }
 
 test "the list says what is in the logs, whatever became of its summaries" {
@@ -38,7 +40,8 @@ test "the list says what is in the logs, whatever became of its summaries" {
 }
 
 test "a long mix of all requests and mishaps loses nothing" (seed: u64) {
-    let asks: Vec<Ask> = [add("a"), add("b"), .Edit { name: "shelf" }, .Trash { name: "shelf" }, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List, .Make, .Keep { name: "c" }]
+    let asks: Vec<Ask> = [add("a"), add("b"), .Edit { name: "shelf" }, .Trash { name: "shelf" }, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List]
+    asks.append_move(copying())
     verify.spec<Plan, World, Act>(Plan { asks, canvases: 3 }).try_campaign(.{ name: "mix", seed: seed * 1000, trials: 8, max_steps: 80 }).assert_ok()
 }
 
@@ -47,6 +50,7 @@ test "a server that leaves out a flush, or the cut of a log before it writes, is
     let fresh: Vec<Ask> = [.Start]
     let with_shelf: Vec<Ask> = [.Start, shelf()]
     let with_canvas: Vec<Ask> = [.Start, .Make]
+    let with_picture: Vec<Ask> = [.Start, .Make, .Keep { name: "c" }]
     let cases: Vec<(str, Flaw, Vec<Ask>, Vec<Ask>, str)> = [
         ("a line", .Full { path: log.clone() }, with_shelf.clone(), [add("b")], "answered")
         ("a log that is opened", .Ordered { path: log.clone() }, with_shelf.clone(), [add("b")], "answered")
@@ -57,6 +61,7 @@ test "a server that leaves out a flush, or the cut of a log before it writes, is
         ("the trash", .Full { path: "/trash" }, fresh.clone(), [.Make], "whole")
         ("a picture", .Full { path: "/canvases/c/assets/" }, with_canvas.clone(), [.Keep { name: "c" }], "pictures")
         ("the folder of a picture", .Full { path: "/canvases/c/assets" }, with_canvas.clone(), [.Keep { name: "c" }], "answered")
+        ("a copied picture", .Ordered { path: "/$HALF_MADE/c-copy/assets/" }, with_picture.clone(), [.Double { name: "c" }], "pictures")
         ("no cut", .Cut, with_shelf.clone(), [add("a"), add("b")], "memory")
     ]
     verify.assert_all_break([verify.breaks(c.0, Plan { asks: c.3.clone(), given: done(c.2), canvases: 2, flaw: c.1.clone() }.explored(c.0), op: .Some(c.4.clone())) for c in cases])
@@ -77,14 +82,4 @@ test "every way that the simulated power cut can go is among those tried" {
             }
         }
     }
-}
-
-// The test below passes while a bug is there and fails once it is mended. Then `Double` belongs in the proofs above,
-// and the test can go.
-
-test "known bug: a copy that was answered loses its pictures in a power cut, where the system copies their bytes" {
-    let p = Plan { asks: [], canvases: 2 }
-    let copied = done([.Start, .Make, .Keep { name: "c" }, .Double { name: "c" }])
-    copied.append_move([.Stop { ask: .List, at: 0 }, .CutPower { choices: [] }, .Do { ask: .Start }])
-    assert [l.0.clone() for l in p.laws_broken(p.after(copied))] == ["pictures"]
 }
