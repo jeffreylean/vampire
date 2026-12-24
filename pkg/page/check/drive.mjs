@@ -717,8 +717,11 @@ const parts = {
       } else await write(texts, "", way === "at_once")
       await ways[way](t)
       await wait(300)
-      const u = await s.tab(name), { items } = await u.read()
-      assert.deepEqual(items.map(i => i.text), words ? [...texts, "half a wor"] : texts, `${way} ${k}`)
+      const u = await s.tab(name), want = words ? [...texts, "half a wor"] : texts
+      let there
+      // On a busy computer the page may still be going when this one has read all there is. Then it hears of the rest.
+      await until("all of it", async () => { there = (await u.read()).items.map(i => i.text); return there.length === want.length }).catch(() => {})
+      assert.deepEqual(there, want, `${way} ${k}`)
       const keys = (await s.log(name)).map(e => e.key)
       assert.equal(new Set(keys).size, keys.length)
       for (const x of [t, u]) await x.close().catch(() => {})

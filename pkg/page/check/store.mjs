@@ -184,11 +184,16 @@ const parts = {
       const can = [store.can_leave()]
       store.append(entry("a", "k4"))
       can.push(store.can_leave())
-      store.append({ ...entry("a"), entries: [{ key: "k5", text: "x".repeat(5e6) }] })
+      store.append({ ...entry("a"), entries: [{ key: "k5", text: "x".repeat(1e6) }] })
       return [...can, store.can_leave()]
     })
     assert.deepEqual(can, [true, true, false])
     await until("all to be through", () => t.eval(() => store.can_leave()))
+    // Five pages that go at once have room for all that they may leave without a question.
+    await t.eval(() => {
+      for (let i = 0; i < 5; i++) localStorage.setItem(`page ${i}`, "x".repeat(1e6))
+      localStorage.clear()
+    })
   },
 
   // The database of an older Vampire is made anew, and a newer Vampire can do the same.

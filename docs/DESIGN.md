@@ -287,8 +287,9 @@ and so does each page that opens, before it reads anything. When there is no roo
 next append that any page makes, and before it: so older work never comes after newer. What got there after all is
 passed over by its key.
 
-`localStorage` takes about 5 million characters. When more than 4 million are under way, or something couldn't be
-kept, `beforeunload` has the browser ask the person whether to go.
+`localStorage` takes about 5 million characters from all pages together. When more than a million are under way in one,
+or something couldn't be kept, `beforeunload` has the browser ask the person whether to go. So up to five pages
+that go at once have room for what they leave.
 
 ## The page's copy
 

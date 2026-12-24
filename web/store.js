@@ -127,7 +127,8 @@ export const trash = (canvas, on) => ask({ canvas, trash: on })
 
 // A page that goes can't wait for what isn't through yet, and the browser may drop it. So the others that
 // are open keep it, or the next one that opens. What did get there is passed over by its key.
-const LEFT = 'left/', ROOM = 4e6
+// `localStorage` takes about 5 million characters from all pages together, so five that go at once have room.
+const LEFT = 'left/', ROOM = 1e6
 const waiting = () => JSON.stringify([...now, ...asked].filter(c => !c.board))
 export function leave() {
   const all = waiting()
@@ -135,7 +136,7 @@ export function leave() {
 }
 addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) put([]).then(tell_all).catch(() => {}) })
 
-/** Whether the page can go without losing anything: `localStorage` takes about 5 million characters. */
+/** Whether the page can go without losing anything. */
 export const can_leave = () => !failed.size && waiting().length < ROOM
 
 /** Tell the page of all canvases, once what was asked for before is through. */
