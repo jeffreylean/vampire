@@ -23,24 +23,24 @@ fn Pass.opens(mut p: Pass, name: str, differs: bool) -> bool {
 fn Pass.num(mut p: Pass, r: Row, mut a: f32, b: f32) {
     match p.task {
         .Read => {
-            if number(p.node, r.lo, r.hi, r.places) is .Some(v) {
+            if number(p.node, r.lo, r.most(), r.places) is .Some(v) {
                 a = v
                 return
             }
-            p.refuse_node(r.name, between(r))
+            p.refuse_node(r.name, r.range())
         }
-        .Write { only_new: _ } => if p.opens(r.name, a != b) { push_num(mut p.out, kept(b, a, r.lo, r.hi, r.places), r.places) }
+        .Write { only_new: _ } => if p.opens(r.name, a != b) { push_num(mut p.out, kept(b, a, r.lo, r.most(), r.places), r.places) }
         .Take => {
-            let v = kept(b, a, r.lo, r.hi, r.places)
+            let v = kept(b, a, r.lo, r.most(), r.places)
             p.differs = p.differs || a != v
             a = v
         }
         .Same => p.differs = p.differs || a != b
-        .Check => if std.f32.is_nan(b) { p.refuse(r.name, "NaN", between(r)) }
+        .Check => if std.f32.is_nan(b) { p.refuse(r.name, "NaN", r.range()) }
     }
 }
 
-priv fn between(r: Row) -> str { "a number from ${short(r.lo)} to ${short(r.hi)}" }
+fn Row.range(r: Row) -> str { "a number from ${short(r.lo)} to ${short(r.hi)}" }
 
 fn Pass.flag(mut p: Pass, r: Row, mut a: bool, b: bool) {
     match p.task {
@@ -280,7 +280,7 @@ priv fn push_end(mut out: std.bytes.Bytes, e: End) {
     out.push_byte('}')
 }
 
-priv fn short(v: f64) -> str {
+fn short(v: f64) -> str {
     let out = std.bytes.Bytes.new()
     push_num(mut out, v.to_f32(), 4)
     out.to_str() ?? ""

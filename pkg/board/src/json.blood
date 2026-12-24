@@ -191,7 +191,7 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
     let list = list_in(n, "was")?
     let it = list.elems()
     while it.next(list) is .Some(w) {
-        only(w, "an item of a deed", ["before", "then"])?
+        only(w, "an item of a deed", ["before", "then", "between"])?
         let before: Option<Item> = if w.get("before") is .Some(v) { .Some(read_whole(v)?) } else { .None }
         let .Some(v) = w.get("then") else { fail Bad { why: "\"then\" is missing" } }
         let then = read_op(v)?
@@ -206,8 +206,15 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
             .Del { id } => (id.clone(), .None)
             .Title { to: _ } => fail Bad { why: "\"then\" is a title" }
         }
+        let gap: Option<Gap> = .None
+        if w.get("between") is .Some(_) {
+            let g = two_texts(w, "between")?
+            if !g.0.is_empty() { check_id(g.0)? }
+            if !g.1.is_empty() { check_id(g.1)? }
+            gap = .Some(Gap { over: g.0.clone(), under: g.1.clone() })
+        }
         changed.push(id.clone())
-        was.push(Was { id: move id, before: move before, after: move after })
+        was.push(Was { id: move id, before: move before, after: move after, gap: move gap })
     }
     Deed { changed: move changed, was: move was, title: move title }
 }
@@ -230,6 +237,13 @@ pub fn Deed.write(d: Deed, mut out: std.bytes.Bytes) {
         }
         out.push_str("\"then\":")
         w.then().write(mut out)
+        if w.gap is .Some(g) {
+            out.push_str(",\"between\":[")
+            std.json.push_str(mut out, g.over)
+            out.push_byte(',')
+            std.json.push_str(mut out, g.under)
+            out.push_byte(']')
+        }
         out.push_byte('}')
     }
     out.push_str("]}")

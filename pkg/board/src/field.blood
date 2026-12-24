@@ -21,8 +21,14 @@ priv const WORDED: u32 = 0x0ff
 
 /// The furthest anything can be from the middle of the plane.
 pub const FAR: f64 = 1_000_000.0
+/// The highest layer that can be asked for on a canvas that has had none above it. A new item on top
+/// may go higher, up to `LAYER_TOP`, past which an `f32` skips whole numbers.
+pub const LAYER_MAX: f64 = 8_000_000.0
+const LAYER_TOP: f64 = 16_000_000.0
 pub const TEXT_MAX: f64 = 100_000.0
 pub const INK_MAX: u64 = 10_000
+
+fn Row.most(r: Row) -> f64 { if r.field is .Z { LAYER_TOP } else { r.hi } }
 
 pub const FIELDS: [Row; 30] = [
     Row { field: .Kind, name: "kind", kinds: ALL }
@@ -31,7 +37,7 @@ pub const FIELDS: [Row; 30] = [
     Row { field: .W, name: "w", kinds: ALL - ARROW - INK, lo: 0.0, hi: 100_000.0, places: 2 }
     Row { field: .H, name: "h", kinds: ALL - ARROW - INK, lo: 0.0, hi: 100_000.0, places: 2 }
     Row { field: .Turn, name: "turn", kinds: ALL - ARROW, lo: -6.2832, hi: 6.2832, places: 4 }
-    Row { field: .Z, name: "z", kinds: ALL, lo: -FAR, hi: FAR, places: 3 }
+    Row { field: .Z, name: "z", kinds: ALL, lo: -FAR, hi: LAYER_MAX, places: 3 }
     Row { field: .Text, name: "text", kinds: WORDED, hi: TEXT_MAX }
     Row { field: .Hue, name: "hue", kinds: ALL }
     Row { field: .Fill, name: "fill", kinds: SHAPES + NOTE }

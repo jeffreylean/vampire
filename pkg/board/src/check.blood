@@ -21,14 +21,14 @@ pub fn Checked.entry(c: Checked) -> view Entry { c.e }
 /// `on` is the board the entry goes on next.
 pub fn Entry.check(move e: Entry, on: Board) -> Checked fails { Bad } {
     e.keeps_rules()?
-    on.keeps_points(e.ops)?
+    on.allows(e.ops)?
     Checked { e: move e }
 }
 
 fn Board.vouch(b: Board, move ops: Vec<Op>) -> Vec<Op> {
     let fault: Option<Bad> = try {
         keep_rules(ops)?
-        b.keeps_points(ops)?
+        b.allows(ops)?
         .None
     } catch { Bad { why } => .Some(Bad { why }) }
     vouched(move ops, fault)
@@ -38,26 +38,36 @@ priv fn vouched(move ops: Vec<Op>, fault: Option<Bad>) -> Vec<Op>
     requires fault is .None
 { ops }
 
-priv fn Board.keeps_points(b: Board, ops: Vec<Op>) fails { Bad } {
+priv fn Board.allows(b: Board, ops: Vec<Op>) fails { Bad } {
     let kinds: Map<str, Option<Kind>> = Map.new()
-    for i in 0..ops.len() {
-        match ops[i] {
-            .Put { item, top: _ } => kinds.insert(item.id.clone(), .Some(item.kind))
-            .Del { id } => kinds.insert(id.clone(), .None)
-            .Title { to: _ } => {}
-            .Set { to } => {
-                let id = to.item.id
-                let here = kinds.get(id) ?? if b.find(id) is .Some(s) { .Some(b.slots[s].item.kind) } else { .None }
-                let .Some(was) = here else { continue }
-                let kind = to.kind_after(was)
-                if kind is .Ink && !to.has.has(.Pts) && (!(was is .Ink) || to.clear.has(.Pts)) {
-                    let is = if to.clear.has(.Pts) { "null" } else { "missing" }
-                    fail Bad { why: "op ${i + 1}: item \"$id\": \"pts\" is $is; an \"ink\" needs at least one point" }
-                }
-                kinds.insert(id.clone(), .Some(kind))
+    for i in 0..ops.len() { try { b.allows_next(ops[i], mut kinds)? } catch { Bad { why } => fail Bad { why: "op ${i + 1}: $why" } } }
+}
+
+priv fn Board.allows_next(b: Board, o: Op, mut kinds: Map<str, Option<Kind>>) fails { Bad } {
+    match o {
+        .Put { item, top } => {
+            if !top { b.allows_layer(item)? }
+            kinds.insert(item.id.clone(), .Some(item.kind))
+        }
+        .Del { id } => kinds.insert(id.clone(), .None)
+        .Title { to: _ } => {}
+        .Set { to } => {
+            if to.has.has(.Z) { b.allows_layer(to.item)? }
+            let id = to.item.id
+            let here = kinds.get(id) ?? if b.find(id) is .Some(s) { .Some(b.slots[s].item.kind) } else { .None }
+            let .Some(was) = here else { return }
+            let kind = to.kind_after(was)
+            if kind is .Ink && !to.has.has(.Pts) && (!(was is .Ink) || to.clear.has(.Pts)) {
+                let is = if to.clear.has(.Pts) { "null" } else { "missing" }
+                fail Bad { why: "item \"$id\": \"pts\" is $is; an \"ink\" needs at least one point" }
             }
+            kinds.insert(id.clone(), .Some(kind))
         }
     }
+}
+
+priv fn Board.allows_layer(b: Board, i: Item) fails { Bad } {
+    if i.z.to_f64() > b.layer_max() { fail Bad { why: "item \"${i.id}\": \"z\" is ${short(i.z.to_f64())}; it can be ${FIELDS[std.EnumTag.tag(Field.Z)].range()}" } }
 }
 
 fn Entry.keeps_rules(e: Entry) fails { Bad } {

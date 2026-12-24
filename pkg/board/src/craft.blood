@@ -85,22 +85,7 @@ pub fn Board.arrange(b: Board, ids: Vec<str>, to: Shift) -> Vec<Op> {
     b.layers(all, [i.to_f32() for i in 0..all.len()])
 }
 
-/// `n` layers going up between those of two neighbours in `rest`; none when they don't fit.
-priv fn Board.between(b: Board, rest: Vec<u64>, under: u64, n: u64) -> Vec<f32> {
-    let low: f64 = if under > 0 { b.slots[rest[under - 1]].item.z.to_f64() } else if rest.len() > 0 { b.slots[rest[0]].item.z.to_f64() - n.to_f64() - 1.0 } else { -1.0 }
-    let high = if under < rest.len() { b.slots[rest[under]].item.z.to_f64() } else { low + n.to_f64() + 1.0 }
-    let out: Vec<f32> = []
-    let last = if under > 0 { low.to_f32() } else { std.f32.NEG_INFINITY }
-    for i in 0..n {
-        let z = tidy((low + (high - low) * (i + 1).to_f64() / (n + 1).to_f64()).max(-FAR).min(FAR), 3)
-        if z <= last || under < rest.len() && z.to_f64() >= high { return [] }
-        out.push(z)
-        last = z
-    }
-    move out
-}
-
-priv fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {
+fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {
     let out: Vec<Op> = []
     for i in 0..slots.len() {
         let it = b.slots[slots[i]].item

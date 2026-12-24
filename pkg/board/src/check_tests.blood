@@ -44,6 +44,15 @@ test "ink always has a point, whichever way it is changed" {
     ] { assert why_not(asked(ops(q.0)?), b) == q.1 }
 }
 
+test "a layer can be asked for up to a limit, or as high as there has been one" {
+    let b = made(r#"{"id":"a","z":8000000}"#)?
+    let over = ops(r#"{"op":"set","id":"a","to":{"z":8000001}}"#)?
+    assert why_not(asked(over), b) == r#"op 1: item "a": "z" is 8000001; it can be a number from -1000000 to 8000000"#
+    assert why_not(asked(ops(r#"{"op":"put","item":{"id":"b","z":8000001}}"#)?), b) != ""
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"new"}},{"op":"del","id":"new"}"#)?)
+    assert why_not(asked(over), b) == ""
+}
+
 test "a field is given or put back to its default, never both at once" {
     let b = made(r#"{"id":"i","kind":"ink","pts":[0,0,1]}"#)?
     for r in FIELDS {
@@ -163,12 +172,12 @@ test "an arrow holds on to a line without a width when its other end is let go" 
 test "a deed that was written down can still be undone, and only as far as nobody changed it since" (seed: u64) {
     let d = Dice { at: seed * 7001 + 3 }
     let b = blank()
-    let _ = b.apply(d.allowed(b, 9))
+    let _ = b.apply(d.changes(b, 9))
     for _ in 0..60u64 {
-        let deed = b.perform(d.allowed(b, 4))
+        let deed = b.perform(d.changes(b, 4))
         let out = std.bytes.Bytes.new()
         deed.write(mut out)
-        let _ = b.apply(d.allowed(b, 2))
+        let _ = b.apply(d.changes(b, 2))
         assert b.inverse(Deed.read(out)?) == b.inverse(deed)
     }
 }

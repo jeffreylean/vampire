@@ -70,6 +70,7 @@ test "what is wrong is said in words to act on" {
         (r#"{"id":"a","kind":"box"}"#, "op 1: item \"a\": \"kind\" is \"box\"; it can be $kinds")
         (r#"{"id":"a","w":-5}"#, r#"op 1: item "a": "w" is -5; it can be a number from 0 to 100000"#)
         (r#"{"id":"a","x":1e999}"#, r#"op 1: item "a": "x" is 1e999; it can be a number from -1000000 to 1000000"#)
+        (r#"{"id":"a","z":20000000}"#, r#"op 1: item "a": "z" is 20000000; it can be a number from -1000000 to 8000000"#)
         (r#"{"id":"a","x":"12"}"#, r#"op 1: item "a": "x" is "12"; it can be a number from -1000000 to 1000000"#)
         (r#"{"id":"a","turn":45}"#, r#"op 1: item "a": "turn" is 45; it can be a number from -6.2832 to 6.2832"#)
         (r#"{"id":"a","bold":1}"#, r#"op 1: item "a": "bold" is 1; it can be true or false"#)
@@ -148,6 +149,14 @@ test "a list that is missing or isn't one is refused, not taken as empty" {
     for x in ["[]", "[\"a\"]", "[\"a\",\"b\",\"c\"]", "[1,2]", "[\"a\",null]"] { assert deed_error("{\"title\":$x,\"was\":[]}") == "\"title\" is $x; it must be two texts" }
     assert canvas_error("{}") == "\"items\" is missing" && deed_error("{\"title\":[\"\",\"\"]}") == "\"was\" is missing" && deed_error("{\"was\":[]}") == "\"title\" is missing"
     assert canvas_error("{\"items\":[]}") == "taken" && deed_error("{\"title\":[\"a\",\"b\"],\"was\":[]}") == "taken"
+}
+
+test "a deed says between which two items another one lay" {
+    let del = "\"before\":{\"id\":\"a\",\"kind\":\"rect\"},\"then\":{\"op\":\"del\",\"id\":\"a\"}"
+    for (gap, why) in [
+        ("[\"b\",\"\"]", "taken"), ("[\"b\"]", "\"between\" is [\"b\"]; it must be two texts"), ("5", "\"between\" is 5; it must be a list")
+        ("[\"\",\"b c\"]", "\"id\" is \"b c\"; it must be 1 to 64 of a-z A-Z 0-9 _ - .")
+    ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{$del,\"between\":$gap}]}") == why }
 }
 
 test "a deed holds only items that keep the rules" {

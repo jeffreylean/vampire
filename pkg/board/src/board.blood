@@ -8,6 +8,7 @@ pub struct Board {
     slots: Vec<Slot>
     /// Which slots, lowest first: by z, then id.
     order: Vec<u64>
+    highest_ever: f32
     /// Each id's slot.
     at: Map<str, u64>
     /// The arrows holding on to each id, whether it is here or not.
@@ -29,7 +30,7 @@ impl Eq for Board {
 }
 
 pub fn Board.new(move measure: pixel.Measure) -> Board {
-    Board { title: "", slots: [], order: [], at: Map.new(), held: Map.new(), measure: move measure }
+    Board { title: "", slots: [], order: [], highest_ever: 0.0, at: Map.new(), held: Map.new(), measure: move measure }
 }
 
 pub fn Board.len(b: Board) -> u64 { b.slots.len() }
@@ -50,7 +51,7 @@ pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
                 let i = Item.new(item.id, item.kind)
                 let _ = i.take(item, item.kind.fields())
                 let was = b.find(item.id)
-                if top { i.z = if was is .Some(s) { b.slots[s].item.z } else { b.make_room_on_top(mut moved) } }
+                if top { i.z = if was is .Some(s) { b.slots[s].item.z } else { b.layer_on_top() } }
                 if was is .Some(s) && b.slots[s].item == i { continue }
                 b.put_unmeasured(move i)
                 moved.insert(item.id.clone())
@@ -69,16 +70,9 @@ pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
     b.settle(move moved)
 }
 
-priv fn Board.make_room_on_top(mut b: Board, mut moved: Set<str>) -> f32 {
+priv fn Board.layer_on_top(b: Board) -> f32 {
     let n = b.order.len()
-    if n == 0 { return 0.0 }
-    let top = b.slots[b.order[n - 1]].item.z.to_f64()
-    if top + 1.0 <= FAR { return tidy((top + 1.0).floor(), 3) }
-    for i in 0..n {
-        b.slots[b.order[i]].item.z = i.to_f32()
-        moved.insert(b.slots[b.order[i]].item.id.clone())
-    }
-    n.to_f32()
+    if n == 0 { 0.0 } else { (b.slots[b.order[n - 1]].item.z + 1.0).floor().min(LAYER_TOP.to_f32()) }
 }
 
 /// Copy some fields from another item, those this one's kind has. Answers whether any was different.
@@ -123,19 +117,12 @@ fn Item.patch(mut i: Item, p: Patch) -> bool {
     turned || given || cleared
 }
 
-priv fn Board.rank(b: Board, z: f32, id: str) -> u64 {
-    let (lo, hi): (u64, u64) = (0, b.order.len())
-    while lo < hi {
-        let mid = (lo + hi) / 2
-        let i = b.slots[b.order[mid]].item
-        if i.z < z || i.z == z && i.id < id { lo = mid + 1 } else { hi = mid }
-    }
-    lo
-}
+priv fn Board.rank(b: Board, z: f32, id: str) -> u64 { b.rank_in(b.order, z, id) }
 
 priv fn Board.put_unmeasured(mut b: Board, move i: Item) {
     let slot = b.find(i.id) ?? b.slots.len()
     let z = i.z
+    b.highest_ever = b.highest_ever.max(z)
     let id = i.id.clone()
     if slot < b.slots.len() {
         b.let_go(slot)
@@ -240,8 +227,9 @@ priv fn named(ops: Vec<Op>) -> Set<str> {
 /// What some ops did, kept for undoing them.
 pub struct Deed { changed: Vec<str>, was: Vec<Was>, title: (str, str) }
 
-/// An item before some ops and after them; `.None` where it wasn't there.
-pub struct Was { id: str, before: Option<Item>, after: Option<Item> }
+/// An item before some ops and after them; `.None` where it wasn't there. `gap` says where it lay
+/// if they moved it to another layer or took it away.
+pub struct Was { id: str, before: Option<Item>, after: Option<Item>, gap: Option<Gap> = .None }
 
 pub fn Board.copy_of(b: Board, id: str) -> Option<Item> { .Some(b.slots[b.find(id)?].item.clone()) }
 
@@ -252,6 +240,7 @@ pub fn Board.perform(mut b: Board, ops: Vec<Op>) -> Deed {
     let title = b.title.clone()
     let changed = b.apply(ops)
     for w in mut was { w.after = b.copy_of(w.id) }
+    b.note_gaps(mut was)
     Deed { changed: move changed, was: move was, title: (move title, b.title.clone()) }
 }
 
@@ -270,6 +259,7 @@ priv fn Was.fill(mut w: Was, first: Was) {
     }
     if w.before == first.after {
         w.before = first.before.clone()
+        if first.gap is .Some(_) { w.gap = first.gap.clone() }
         return
     }
     let .Some(now) = w.after else { return }
@@ -279,12 +269,14 @@ priv fn Was.fill(mut w: Was, first: Was) {
     let has = Fields { bits: then.differs(old).bits & ~now.differs(before).bits }
     let from = before.clone()
     let _ = from.patch(.{ item: old.clone(), has, clear: Fields.none() })
+    if has.has(.Z) { w.gap = first.gap.clone() }
     w.before = .Some(move from)
 }
 
 priv fn given_back(before: Item, after: Item, now: Item) -> Fields {
     let (had, have, theirs) = (before.kind.fields().bits, after.kind.fields().bits, now.differs(after).bits)
     let mine = Fields { bits: before.differs(after).bits & ~theirs }
+    mine.drop(.Z)
     if mine.has(.Kind) && theirs & ~had == 0 { return Fields { bits: (mine.bits | ~have) & had } }
     mine.drop(.Kind)
     Fields { bits: mine.bits & had & have & now.kind.fields().bits }
@@ -295,19 +287,29 @@ priv fn given_back(before: Item, after: Item, now: Item) -> Fields {
 /// before working out the next.
 pub fn Board.inverse(b: Board, d: Deed) -> Vec<Op> {
     let out: Vec<Op> = []
+    let layers = b.layers_back(d)
     for w in d.was {
         let now = b.copy_of(w.id)
-        match w.before {
-            .None => if now is .Some(_) && now == w.after { out.push(.Del { id: w.id.clone() }) }
-            .Some(before) => match w.after {
-                .None => if now is .None { out.push(.Put { item: before.clone(), top: false }) }
-                .Some(after) => if now is .Some(n) {
-                    let has = given_back(before, after, n)
-                    if !has.is_empty() { out.push(.Set { to: Patch { item: before.clone(), has, clear: Fields.none() } }) }
-                }
-            }
+        let .Some(before) = w.before else {
+            if now is .Some(_) && now == w.after { out.push(.Del { id: w.id.clone() }) }
+            continue
         }
+        let item = before.clone()
+        if layers.lookup(w.id) is .Some(z) { item.z = z }
+        let .Some(after) = w.after else {
+            if now is .None {
+                let _ = layers.remove(w.id)
+                out.push(.Put { item: move item, top: false })
+            }
+            continue
+        }
+        let .Some(n) = now else { continue }
+        let has = given_back(before, after, n)
+        if layers.remove(w.id) is .Some(z) && z != n.z { has.add(.Z) }
+        if !has.is_empty() { out.push(.Set { to: Patch { item: move item, has, clear: Fields.none() } }) }
     }
+    let others = [s for s in b.order if layers.contains(b.slots[s].item.id)]
+    out.append_move(b.layers(others, [layers.lookup(b.slots[s].item.id) ?? 0.0 for s in others]))
     if d.title.0 != d.title.1 && b.title == d.title.1 { out.push(.Title { to: d.title.0.clone() }) }
     b.vouch(move out)
 }

@@ -1,0 +1,63 @@
+namespace board
+
+fn Dice.changes(mut d: Dice, on: Board, most: u64) -> Vec<Op> {
+    loop {
+        let o = d.high_ops(most)
+        if d.roll(3) == 0 && on.len() > 0 { o = on.arrange([on.slots[d.roll(on.len())].item.id.clone()], [Shift.Front, .Back, .Forward, .Backward][d.roll(4)]) }
+        if why_not(unsent(o), on).is_empty() { return o }
+    }
+}
+
+test "an undo leaves what others wrote and the order they see, in long play with kinds, layers and the highest one" (seed: u64) {
+    let d = Dice { at: seed * 15_485_863 + 9 }
+    let b = blank()
+    for _ in 0..80u64 {
+        let start = b.clone()
+        let deed = b.perform(d.changes(b, 3))
+        let mine = b.clone()
+        for _ in 0..d.roll(3) { let _ = b.apply(d.changes(b, 2)) }
+        let s = Story.of(start, mine, b, b.inverse(deed))
+        assert s.broken() == .None
+    }
+}
+
+test "entries undone one after the other, the latest first, go all the way back" (seed: u64) {
+    let d = Dice { at: seed * 32_452_843 + 1 }
+    let b = blank()
+    for _ in 0..30u64 {
+        let (deeds, before): (Vec<Deed>, Vec<Board>) = ([], [])
+        for _ in 0..4u64 {
+            before.push(b.clone())
+            deeds.push(b.perform(d.changes(b, 3)))
+        }
+        let end = b.clone()
+        for back in 1..=deeds.len() {
+            let _ = b.apply(b.inverse(deeds[deeds.len() - back]))
+            assert b == before[before.len() - back]
+        }
+        b = move end
+    }
+}
+
+fn any_change(mut t: std.Tape, on: Board) -> Vec<Op> {
+    if on.len() > 0 && t.pick(4) == 0 {
+        let ops = on.arrange([on.slots[t.pick(on.len())].item.id.clone()], [Shift.Front, .Back, .Forward, .Backward][t.pick(4)])
+        t.show("entry", written(unsent(ops)).to_str() ?? "")
+        return ops
+    }
+    any_entry(mut t, on).ops.clone()
+}
+
+test "for any board, any entry of mine and any of others after it, my undo changes nothing they wrote and no order they see" {
+    verify.property(seed: 5, trials: 4000, shrink_replays: 4000) { mut t =>
+        let start = any_board(mut t)
+        let mine = start.clone()
+        let deed = mine.perform(any_change(mut t, start))
+        let now = mine.clone()
+        for _ in 0..t.pick(3) { now = with(now, unsent(any_change(mut t, now))) }
+        let s = Story.of(start, mine, now, now.inverse(deed))
+        let broken = s.broken()
+        if broken is .Some(l) { t.show("broken", l) }
+        broken is .None
+    }
+}

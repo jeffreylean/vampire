@@ -44,7 +44,7 @@ them, so an agent's typo never passes silently.
 | `x` `y` | all but `arrow` | top left |
 | `w` `h` | all but `arrow` `ink` | 0 means fitted to its text; a box is never smaller than its text needs |
 | `turn` | all but `arrow` | 0 |
-| `z` | all | layer, higher on top, ties by id. A `put` without it goes on top if new, and keeps its layer if not. When the highest layer is taken, all are numbered from 0 again to make room |
+| `z` | all | layer, from -1000000 to 8000000, higher on top, ties by id. A `put` without it goes on top if new, higher than that if need be, and keeps its layer if not. A layer above the limit can be asked for once there has been one as high. Nothing gets another layer unless an op gives it one |
 | `text` | all but `ink` `image` | `""`. A card's first line is its title. On an arrow it is the label |
 | `hue` | all | `ink` `grey` `red` `orange` `yellow` `green` `blue` `violet` |
 | `fill` | shapes, note | `none` `soft` `solid` `hatch`; a note's default is `soft` |
@@ -118,10 +118,18 @@ and apply each inverse before working out the next.
 Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
 too, so a page and the server never differ by a rounding.
 
-**What an undo gives back.** A kind goes back only if nobody has since written a field that the old kind
-doesn't have. Say you turn a text into a box and someone fills the box. Undo that, and the person sees
-the box stay, with its fill and with the dashes you gave it. What text and box both have, such as the
-place and the words, goes back.
+**What an undo gives back.** For any board, any entry of yours and any entries of others after it, your
+undo changes nothing they wrote and no order they see. With nobody in between it brings the board back
+exactly.
+
+A kind goes back only if nobody has since written a field that the old kind doesn't have. Say you turn a
+text into a box and someone fills the box. Undo that, and the person sees the box stay, with its fill and with
+the dashes you gave it. What text and box both have, such as the place and the words, goes back.
+
+A layer goes back as a place, not as a number. A `Deed` notes between which two others an item lay that it
+moved or took away (`Gap`). The undo puts the item between those two, whatever layers they have now. Its old
+number comes back with it where that fits. If there is no room, the undo numbers all layers anew in the order
+they have. An item that somebody else has since put on another layer stays there.
 
 ## The API
 

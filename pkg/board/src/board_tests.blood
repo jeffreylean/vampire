@@ -111,6 +111,26 @@ test "undoing a change of kind takes along nothing that somebody wrote since" {
     assert undone(rect, to_ink, r#""kind":"note","text":"yo""#)? == one(r#""kind":"note","text":"yo""#)?
 }
 
+test "an undo puts nothing on another layer" {
+    let high = r#"{"id":"a","z":5},{"id":"mid","z":7},{"id":"top","z":1000000}"#
+    let four = r#"{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"}"#
+    for q in [
+        (high.clone(), r#"{"op":"set","id":"a","to":{"x":10}},{"op":"put","item":{"id":"new"}}"#, "", "a mid top")
+        (high.clone(), r#"{"op":"del","id":"mid"},{"op":"put","item":{"id":"new"}}"#, "", "a mid top")
+        (high.clone(), r#"{"op":"set","id":"a","to":{"z":9}}"#, r#"{"op":"set","id":"mid","to":{"z":3}},{"op":"set","id":"top","to":{"z":4}}"#, "a mid top")
+        (four.clone(), r#"{"op":"del","id":"b"}"#, r#"{"op":"set","id":"a","to":{"z":7}},{"op":"set","id":"d","to":{"z":8}},{"op":"set","id":"c","to":{"z":9}}"#, "a b d c")
+        (four.clone(), r#"{"op":"set","id":"d","to":{"z":-1}}"#, r#"{"op":"put","item":{"id":"e"}}"#, "a b c d e")
+        (four.clone(), r#"{"op":"set","id":"b","to":{"z":-1}}"#, r#"{"op":"set","id":"b","to":{"z":4}}"#, "a c d b")
+        (r#"{"id":"a","z":1},{"id":"b","z":3}"#, r#"{"op":"set","id":"b","to":{"z":2}}"#, r#"{"op":"put","item":{"id":"c","z":2.5}}"#, "a b c")
+    ] {
+        let b = made(q.0)?
+        let mine = b.perform(ops(q.1)?)
+        let _ = b.apply(ops(q.2)?)
+        let _ = b.apply(b.inverse(mine))
+        assert stacked(b) == q.3 && check_books(b)
+    }
+}
+
 test "undoing twice in turn goes all the way back, and undoing the undo comes forward" {
     let b = blank()
     let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","x":1}}"#)?)
@@ -215,8 +235,8 @@ test "any ops: twice is once, undo is exact, JSON changes nothing, and the books
 
 test "a new item goes on top, also when something is on the highest layer" {
     let b = blank()
-    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"y","z":1000000}},{"op":"put","item":{"id":"z","z":1000000}},{"op":"put","item":{"id":"low","z":-1000000}}"#)?)
-    assert b.apply(ops(r#"{"op":"put","item":{"id":"b"}}"#)?).len() == 4
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"y","z":8000000}},{"op":"put","item":{"id":"z","z":8000000}},{"op":"put","item":{"id":"low","z":-1000000}}"#)?)
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"b"}}"#)?) == ["b"]
     let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a"}}"#)?)
     assert stacked(b) == "low y z b a" && check_books(b)
 }
@@ -225,7 +245,7 @@ fn Dice.high_ops(mut d: Dice, most: u64) -> Vec<Op> {
     let out: Vec<Op> = []
     for o in d.ops(most) {
         let high = o.clone()
-        if high is .Put { item, top } && d.roll(4) == 0 { high = .Put { item: Item { z: FAR.to_f32(), ..item.clone() }, top } }
+        if high is .Put { item, top } && d.roll(4) == 0 { high = .Put { item: Item { z: LAYER_MAX.to_f32(), ..item.clone() }, top } }
         out.push(move high)
     }
     move out
