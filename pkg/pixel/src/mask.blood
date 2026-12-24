@@ -31,8 +31,14 @@ priv const SUBPIXELS: f32 = 1024.0
 
 fn snap_pixel(x: f32) -> f32 { (x * SUBPIXELS).round() / SUBPIXELS }
 
-/// Camera position in pixels. Whole-pixel pans keep the same fractional offset.
-pub fn View.offset(v: View) -> Pt { pt(snap_pixel(v.cam.x * v.k), snap_pixel(v.cam.y * v.k)) }
+priv fn camera_pixel(cam: f32, k: f32) -> f32 {
+    let x = cam * k
+    let whole = x.round()
+    if x == whole || whole / k == cam { whole } else { snap_pixel(x) }
+}
+
+/// For whole-pixel pans, set each camera coordinate to the absolute pixel position divided by k.
+pub fn View.offset(v: View) -> Pt { pt(camera_pixel(v.cam.x, v.k), camera_pixel(v.cam.y, v.k)) }
 
 fn Place.on_screen(v: View, turn: f32, about: Pt) -> Place {
     let cam = v.offset()

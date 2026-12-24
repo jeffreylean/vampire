@@ -306,3 +306,25 @@ test "dashes and dots keep their phase when the line starts far off screen" {
         assert far.px == near.px
     }
 }
+
+test "a whole pixel pan far from the origin keeps the text baseline" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        let words = plate([.Words { face: 0, size: 24.0, at: pt(12.0, 9045.0), text: std.bytes.of_str("Ship the redesign on Friday"), color: 0, alpha: 1.0 }])
+        let pics = Pictures.new()
+        let k = 1.1f32
+        let start = View { cam: pt(0.0, 9900.0 / k), k }
+        let end = View { cam: pt(0.0, 9903.0 / k), k }
+        let s = Surface.new(400, 80)
+        s.clear(rgb(GROUND))
+        s.plate(words, start, mut t, pics)
+        s.scroll(0, -3)
+        s.set_clip(0.0, 77.0, 400.0, 3.0)
+        s.clear(rgb(GROUND))
+        s.plate(words, end, mut t, pics)
+        let whole = Surface.new(s.w, s.h)
+        whole.clear(rgb(GROUND))
+        whole.plate(words, end, mut t, pics)
+        assert s.px == whole.px
+    }
+}
