@@ -34,3 +34,16 @@ test "fonts need complete tables and usable glyph and width counts" {
         }
     }
 }
+
+test "the title face leaves the canvas alone and borrows missing letters from bold" {
+    provide { std.sys.Host } {
+        let t = Type.new()
+        for name in ["Inter-400", "Inter-600", "EclipseBook"] {
+            let .Some(f) = Font.open(std.sys.Fs.read("web/${name}.ttf")?) else { fail std.NotFound {} }
+            t.add(move f)
+        }
+        assert t.find(2, 65).0 == 2 && t.find(2, 0x03b1).0 == 1
+        assert t.measure.width(2, 24.0, "α") == t.measure.width(1, 24.0, "α")
+        assert t.measure.width(2, 24.0, "Payments") != t.measure.width(1, 24.0, "Payments")
+    }
+}
