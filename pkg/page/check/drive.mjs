@@ -498,7 +498,6 @@ const parts = {
     await t.key("t")
     await t.click(700, 400)
     await t.type("words")
-    await t.key("Escape")
     await t.drop(720, 400, file)
     await until("both to be kept", async () => (await t.kept()).some(k => Object.keys(k.lines).filter(n => n.startsWith("picture/")).length === 1 && Object.keys(k.lines).filter(n => /^\w+-\d+$/.test(n)).length === 3))
     await t.close()

@@ -53,9 +53,9 @@ function take(files, html, text, at) {
 }
 
 document.addEventListener('paste', e => {
-  if (typing(e.target)) return
-  e.preventDefault()
   const c = e.clipboardData
+  if (typing(e.target) && (c.getData('text/plain') || !c.files.length)) return
+  e.preventDefault()
   take([...c.files], c.getData('text/html'), c.getData('text/plain'))
 })
 
@@ -73,13 +73,15 @@ export async function paste() {
   } catch { trouble('This browser didn’t let the page read the clipboard. Press ⌘V instead.') }
 }
 
+// Text that is dropped on words is the browser's to put in.
+const for_words = e => typing(e.target) && !e.dataTransfer.types.includes('Files')
 addEventListener('dragover', e => {
-  if (typing(e.target)) return
+  if (for_words(e)) return
   e.preventDefault()
   e.dataTransfer.dropEffect = 'copy'
 })
 addEventListener('drop', e => {
-  if (typing(e.target)) return
+  if (for_words(e)) return
   e.preventDefault()
   const d = e.dataTransfer
   tell({ Point: { what: 'Move', id: 1, by: 'Mouse', button: 0, x: e.clientX, y: e.clientY, press: 0, mods: 0, trail: [] } })

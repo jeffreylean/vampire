@@ -86,3 +86,15 @@ test "a picture that couldn't be loaded is asked for again, unless there is none
         }
     }
 }
+
+test "a picture that is put down while words are being typed costs none of them" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        w.write_text("some words")
+        w.drop_red("a")
+        w.rest()
+        assert w.red_on("a").len() == 1 && w.board("a").slots.any({ s => s.item.text == "some words" })
+    }
+}
