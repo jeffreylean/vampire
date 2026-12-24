@@ -256,6 +256,26 @@ fn Desk.add(mut d: Desk, mut t: Turn, move ops: Vec<board.Op>) -> Vec<str> {
     } }
 }
 
+/// Go on from the board that the log makes up to entry `n`. What was done here before stays on top.
+pub fn Desk.start_from(mut d: Desk, move on: board.Board, n: u64)
+    requires d.sync.n == 0
+{
+    let ids = [s.item.id.clone() for s in on.slots]
+    d.sync.truth = move on
+    d.sync.n = n
+    d.follow(d.sync.rebase(move ids))
+}
+
+/// Put down what a new canvas starts with, the lowest item first. No undo takes it back.
+pub fn Desk.fill(mut d: Desk, title: str, items: Vec<board.Item>) {
+    let ops = [board.Op.Put { item: i.clone(), top: true } for i in items]
+    ops.push(.Title { to: cut_at(title, board.TITLE_MAX) })
+    let t = d.sync.turn()
+    let ids = d.add(mut t, move ops)
+    d.sync.forget([move t])
+    d.follow(move ids)
+}
+
 /// What was done and hasn't been given out yet, for the end of the log. It comes back with `heard`.
 pub fn Desk.next(mut d: Desk) -> Vec<board.Checked> { d.sync.next() }
 

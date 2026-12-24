@@ -23,11 +23,13 @@ pub fn canvas_tell(page: u64, json: [u8]) -> bool needs { Js } {
     provide { Browser.Live, Browser.Clock, Browser.Random } { p.tell(news) }
 }
 
-@export("canvas_answer")
-pub fn canvas_answer(page: u64, id: u32, status: u32, text: [u8]) needs { Js } {
+/// What the browser keeps of a canvas; `there` is 0 when there is none, or it is in the trash.
+@export("canvas_read")
+pub fn canvas_read(page: u64, canvas: [u8], there: u32, title: [u8], changed: f64, items: f64, n: f64, board: [u8], log: [u8]) needs { Js } {
     let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
     defer { std.hot.box_put<Page>(page, move p) }
-    provide { Browser.Live, Browser.Clock, Browser.Random } { p.answer(id, status, std.text.from_utf8_lossy(text)) }
+    let kept: Option<Kept> = if there == 0 { .None } else { .Some(Kept { title: std.text.from_utf8_lossy(title), changed: changed.to_u64(), items: items.to_u64(), n: n.to_u64(), board: std.text.from_utf8_lossy(board), log: std.text.from_utf8_lossy(log) }) }
+    provide { Browser.Live, Browser.Clock, Browser.Random } { p.read(std.text.from_utf8_lossy(canvas), kept) }
 }
 
 @export("canvas_frame")
@@ -38,10 +40,10 @@ pub fn canvas_frame(page: u64) needs { Js } {
 }
 
 @export("canvas_picture")
-pub fn canvas_picture(page: u64, canvas: [u8], src: [u8], w: u32, h: u32, lacks: u32, rgba: [u8]) needs { Js } {
+pub fn canvas_picture(page: u64, src: [u8], w: u32, h: u32, rgba: [u8]) needs { Js } {
     let .Some(p) = std.hot.try_box_take<Page>(page) else { return }
     defer { std.hot.box_put<Page>(page, move p) }
-    provide { Browser.Live } { p.picture(std.text.from_utf8_lossy(canvas), std.text.from_utf8_lossy(src), w.to_u64(), h.to_u64(), lacks != 0, rgba) }
+    provide { Browser.Live } { p.picture(std.text.from_utf8_lossy(src), w.to_u64(), h.to_u64(), rgba) }
 }
 
 /// A PNG, JPEG or WebP file for a canvas, `w` by `h` when it is upright.

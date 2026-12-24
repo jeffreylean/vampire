@@ -1,6 +1,6 @@
 namespace page
 
-fn World.take_said(mut w: World) -> Vec<str> needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
+fn World.take_said(mut w: World) -> Vec<str> needs { Asked } {
     w.listen()
     std.mem.take(mut w.said)
 }
@@ -14,16 +14,22 @@ fn World.frames(mut w: World, many: u64) needs { Browser, std.sys.Clock, std.sys
     }
 }
 
+fn World.give_glyph(mut w: World, line: str) needs { Browser } {
+    let size = (std.num.parse_u64(line.split(" ")[2]) ?? 0).to_u32()
+    w.drawn_at.push(size)
+    w.p.glyph(pixel.Lack { c: 0x4f1a, face: 0, size }, 1, 1, 0.0, 0.0, [0, 0, 0, 255])
+}
+
 const PICTURE: str = "0123456789abcdef0123456789abcdef.png"
 
 test "a file is of the canvas it was asked for, as it was then" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a", "b"])
-        w.agent("a", "k1", [board.Op.Title { to: "Alpha" }, put("x", ",\"x\":0,\"y\":0,\"text\":\"first\"")?, put("pic", ",\"kind\":\"image\",\"src\":\"$PICTURE\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
-        w.agent("b", "k2", [board.Op.Title { to: "Beta" }])
+        w.other("a", "k1", [board.Op.Title { to: "Alpha" }, put("x", ",\"x\":0,\"y\":0,\"text\":\"first\"")?, put("pic", ",\"kind\":\"image\",\"src\":\"$PICTURE\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
+        w.other("b", "k2", [board.Op.Title { to: "Beta" }])
         w.open("a")
         w.rest()
-        w.p.picture("a", PICTURE, 1, 1, false, [9, 9, 9, 255])
+        w.p.picture(PICTURE, 1, 1, [9, 9, 9, 255])
         let _ = w.p.tell(.Do { what: "save svg" })
         w.frames(1)
         let whole = starting(w.take_said(), "file ")
@@ -32,13 +38,12 @@ test "a file is of the canvas it was asked for, as it was then" {
         w.p.pics.clear()
         let _ = w.p.tell(.Do { what: "save svg" })
         let _ = w.p.tell(.Do { what: "open b" })
-        let r = Dice { left: 0 }
-        w.serve(mut r, true)
+        w.serve()
         w.frames(20)
-        w.agent("a", "k3", [.Del { id: "x" }])
+        w.other("a", "k3", [.Del { id: "x" }])
         w.frames(5)
         assert starting(w.take_said(), "file ").len() == 0
-        w.p.picture("a", PICTURE, 1, 1, false, [9, 9, 9, 255])
+        w.p.picture(PICTURE, 1, 1, [9, 9, 9, 255])
         w.frames(1)
         assert starting(w.take_said(), "file ") == whole
     }
@@ -49,13 +54,13 @@ test "a letter drawn by the browser is as sharp in a file at any zoom" {
         for zoom in [0.1f32, 1.0, 6.0] {
             for (file, size) in [("png", 48u32), ("svg", 256)] {
                 let w = World.new(["a"])
-                w.agent("a", "k", [put("x", ",\"kind\":\"text\",\"x\":0,\"y\":0,\"size\":24,\"text\":\"会\"")?])
+                w.other("a", "k", [put("x", ",\"kind\":\"text\",\"x\":0,\"y\":0,\"size\":24,\"text\":\"会\"")?])
                 w.open("a")
                 for f in ["Inter-400.ttf", "Inter-600.ttf"] { let _ = w.p.font(std.sys.Fs.read("web/$f")?) }
                 w.rest()
                 w.p.seats[0].desk.view = pixel.View { cam: pixel.pt(-40.0, -40.0), k: zoom }
                 w.frames(2)
-                for l in starting(w.take_said(), "glyph 会 ") { if l.ends_with("false") { w.give_glyph(l) } }
+                for l in starting(w.take_said(), "glyph 会 ") { w.give_glyph(l) }
                 let _ = w.p.tell(.Do { what: "save $file" })
                 for _ in 0..3u64 {
                     w.frames(2)
@@ -70,7 +75,7 @@ test "a letter drawn by the browser is as sharp in a file at any zoom" {
 test "copied items are on the clipboard at once, and their picture follows unless it would be too large" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
-        w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"near\"")?, put("y", ",\"x\":2500,\"y\":2500,\"text\":\"by\"")?, put("z", ",\"x\":90000,\"y\":90000,\"text\":\"far\"")?])
+        w.other("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"near\"")?, put("y", ",\"x\":2500,\"y\":2500,\"text\":\"by\"")?, put("z", ",\"x\":90000,\"y\":90000,\"text\":\"far\"")?])
         w.open("a")
         w.rest()
         w.p.seats[0].desk.pick(["x", "y"])
@@ -96,7 +101,7 @@ test "copied items are on the clipboard at once, and their picture follows unles
 test "the picture that follows is of what was copied last, also when an earlier one takes longer" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
-        w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"near\"")?, put("pic", ",\"kind\":\"image\",\"src\":\"$PICTURE\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
+        w.other("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"near\"")?, put("pic", ",\"kind\":\"image\",\"src\":\"$PICTURE\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
         w.open("a")
         w.rest()
         w.p.pics.clear()
@@ -108,7 +113,7 @@ test "the picture that follows is of what was copied last, also when an earlier 
         w.said = []
         w.frames(3)
         assert starting(w.take_said(), "art ").len() == 1
-        w.p.picture("a", PICTURE, 1, 1, false, [9, 9, 9, 255])
+        w.p.picture(PICTURE, 1, 1, [9, 9, 9, 255])
         w.frames(3)
         let late = starting(w.take_said(), "art ")
         assert late.len() == 1 && late[0].starts_with("art Canvas.png")
@@ -118,7 +123,7 @@ test "the picture that follows is of what was copied last, also when an earlier 
 test "a picture with a side too long for one is made smaller, and the person is told" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
-        w.agent("a", "k", [put("x", ",\"kind\":\"text\",\"x\":0,\"y\":0,\"text\":\"${"x".repeat(5000)}\"")?])
+        w.other("a", "k", [put("x", ",\"kind\":\"text\",\"x\":0,\"y\":0,\"text\":\"${"x".repeat(5000)}\"")?])
         w.open("a")
         w.rest()
         w.said = []
@@ -133,7 +138,8 @@ test "a picture with a side too long for one is made smaller, and the person is 
             assert wide > 30_000 && wide <= 32_767
             assert starting(all, "say ").any({ l => l.contains("smaller") })
         }
-        w.agent("a", "k2", [put("y", ",\"x\":900000,\"y\":0")?])
+        w.other("a", "k2", [put("y", ",\"x\":900000,\"y\":0")?])
+        w.serve()
         for what in ["save png", "picture"] {
             let _ = w.p.tell(.Do { what: what.clone() })
             w.frames(3)

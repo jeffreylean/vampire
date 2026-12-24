@@ -7,26 +7,24 @@ pub shareable service Browser {
     fn show(s: pixel.Surface, c: pixel.Clip);
     /// Come back after so many milliseconds, or at the next frame for 0. Only the last one counts.
     fn wake(ms: f64);
-    /// Ask the server: with a POST when there is a body, once what was given to `store` before is kept
-    /// or couldn't be. The answer comes with `id`.
-    fn ask(id: u32, url: str, body: Option<str>);
-    /// Follow a canvas's stream, in place of any other; "" for none.
-    fn follow(url: str);
+    /// Which canvases there are: `News.Canvases` answers.
+    fn list();
+    /// Give the page a canvas, whole or what came after an entry: `Page.read` answers.
+    fn read(canvas: str, after: Option<u64>);
+    /// Keep entries and the row, all of it or nothing. `News.Stirred` tells that they are kept, and
+    /// `News.Unkept` that they couldn't be.
+    fn append(a: Append);
+    /// Keep the board after entry `n` in place of the one before, so that nobody replays the log up to there.
+    fn board(canvas: str, n: u64, text: str);
+    /// Put a canvas in the trash, or take it out.
+    fn trash(canvas: str, on: bool);
     /// Keep a text beyond this page, or forget it with "".
     fn keep(key: str, value: str);
     fn kept(key: str) -> str;
-    /// Hold a name for as long as this page lives, and hand in the trays of pages that don't live any
-    /// more as `News.Left`: a tray is named after its page, with a dot and a number behind it.
-    fn hold(name: str);
-    /// Change a tray, which outlives this page. After a change that failed, and was told as
-    /// `News.Unkept`, the tray takes only one that is `whole`.
-    fn store(c: Change);
     fn address(name: str, push: bool);
     fn title(text: str);
     /// Tell the person: on the page, or with `quiet` only to those who have it read to them.
     fn say(text: str, quiet: bool);
-    /// Cover the whole page with words, or with "" uncover it.
-    fn cover(why: str);
     fn cursor(css: str);
     fn light(dark: bool);
     fn field(f: Option<Field>);
@@ -40,21 +38,27 @@ pub shareable service Browser {
     /// Choose pictures from files, or take one. Each comes to `Page.place`.
     fn choose();
     fn snap();
-    /// Have the bytes of a picture at hand, for `picture` and `send`. They are kept with the line
-    /// `picture/<src>` of a tray, and are at hand for the page that goes on with it.
+    /// Keep the bytes of a picture, together with the next entries that are appended.
     fn own(src: str, bytes: [u8]);
-    /// Give a canvas a picture it may lack: the one at hand, that of another page or of any tray, or
-    /// another canvas's. The answer comes with `id`, and is 410 when there is none in any of these.
-    fn send(id: u32, canvas: str, src: str);
-    /// Load a picture for a canvas, no more than `side` pixels long: its own, or as `send` finds it.
-    fn picture(canvas: str, src: str, side: u32);
-    /// Draw a glyph with the system's fonts, `wide` pixels from one letter to the next. With `share`
-    /// on it goes to the server too, for its own pictures.
-    fn glyph(l: pixel.Lack, text: str, wide: f32, share: bool);
+    /// Load a picture, no more than `side` pixels long: `Page.picture` or `News.Lost` answers.
+    fn picture(src: str, side: u32);
+    /// Draw a glyph with the system's fonts, `wide` pixels from one letter to the next.
+    fn glyph(l: pixel.Lack, text: str, wide: f32);
     /// Save a file, or a picture as a PNG; one without a name is for the clipboard.
     fn file(name: str, kind: str, bytes: Vec<u8>);
     fn art(name: str, s: pixel.Surface);
+    /// Answer the script that asks for the canvas, while it waits in `News.Do`.
+    fn told(text: str);
 }
+
+/// Entries for the end of a canvas's log, and the row that the list has of it from then on. After one
+/// that couldn't be kept, only one with `again` is taken: it has all that isn't known to be kept.
+@derive(Eq, Show, std.Json)
+pub struct Append { canvas: str, title: str, changed: u64, items: u64, again: bool, entries: Vec<LogLine> }
+
+/// An entry as `board.Entry.write` writes it. One whose key is there already is passed over.
+@derive(Eq, Show, std.Json)
+pub struct LogLine { key: str, text: str }
 
 /// A real text field over words that are drawn, laid out in the units of the words and then put in
 /// place by the matrix `at`, as CSS writes it.
@@ -93,17 +97,17 @@ shareable extern service Js {
     fn chance(mut out: [u8]) = "host_chance";
     fn show(px: [u32], w: u32, h: u32, x: u32, y: u32, wide: u32, high: u32) = "host_show";
     fn wake(ms: f64) = "host_wake";
-    fn ask(id: u32, url: [u8], body: [u8], post: u32) = "host_ask";
-    fn follow(url: [u8]) = "host_follow";
+    fn list() = "host_list";
+    fn read_canvas(name: [u8], after: f64) = "host_read_canvas";
+    fn append(json: [u8]) = "host_append";
+    fn board(name: [u8], n: f64, text: [u8]) = "host_board";
+    fn trash(name: [u8], on: u32) = "host_trash";
     fn keep(key: [u8], value: [u8]) = "host_keep";
     fn kept(key: [u8]) -> u32 = "host_kept";
     fn read(mut out: [u8]) = "host_read";
-    fn hold(name: [u8]) = "host_hold";
-    fn store(json: [u8]) = "host_store";
     fn address(name: [u8], push: u32) = "host_address";
     fn title(text: [u8]) = "host_title";
     fn say(text: [u8], quiet: u32) = "host_say";
-    fn cover(why: [u8]) = "host_cover";
     fn cursor(css: [u8]) = "host_cursor";
     fn light(dark: u32) = "host_light";
     fn field(json: [u8]) = "host_field";
@@ -114,11 +118,11 @@ shareable extern service Js {
     fn choose() = "host_choose";
     fn snap() = "host_snap";
     fn own(src: [u8], bytes: [u8]) = "host_own";
-    fn send(id: u32, canvas: [u8], src: [u8]) = "host_send";
-    fn picture(canvas: [u8], src: [u8], side: u32) = "host_picture";
-    fn glyph(c: u32, face: u32, size: u32, text: [u8], wide: f32, share: u32) = "host_glyph";
+    fn picture(src: [u8], side: u32) = "host_picture";
+    fn glyph(c: u32, face: u32, size: u32, text: [u8], wide: f32) = "host_glyph";
     fn file(name: [u8], kind: [u8], bytes: [u8]) = "host_file";
     fn art(name: [u8], px: [u32], w: u32) = "host_art";
+    fn told(text: [u8]) = "host_told";
 }
 
 priv fn bit(on: bool) -> u32 { if on { 1 } else { 0 } }
@@ -126,20 +130,20 @@ priv fn bit(on: bool) -> u32 { if on { 1 } else { 0 } }
 pub layer Browser.Live: Browser needs { Js } {
     fn show(s: pixel.Surface, c: pixel.Clip) { Js.show(s.px, s.w.to_u32(), s.h.to_u32(), c.x0.to_u32(), c.y0.to_u32(), (c.x1 - c.x0).to_u32(), (c.y1 - c.y0).to_u32()) }
     fn wake(ms: f64) { Js.wake(ms) }
-    fn ask(id: u32, url: str, body: Option<str>) { if body is .Some(b) { Js.ask(id, url, b, 1) } else { Js.ask(id, url, "", 0) } }
-    fn follow(url: str) { Js.follow(url) }
+    fn list() { Js.list() }
+    fn read(canvas: str, after: Option<u64>) { Js.read_canvas(canvas, if after is .Some(n) { n.to_f64() } else { -1.0 }) }
+    fn append(a: Append) { Js.append(std.json.encode(a)) }
+    fn board(canvas: str, n: u64, text: str) { Js.board(canvas, n.to_f64(), text) }
+    fn trash(canvas: str, on: bool) { Js.trash(canvas, bit(on)) }
     fn keep(key: str, value: str) { Js.keep(key, value) }
     fn kept(key: str) -> str {
         let out: Vec<u8> = Vec.filled(Js.kept(key).to_u64(), 0)
         Js.read(mut out)
         std.text.from_utf8_lossy(out)
     }
-    fn hold(name: str) { Js.hold(name) }
-    fn store(c: Change) { Js.store(std.json.encode(c)) }
     fn address(name: str, push: bool) { Js.address(name, bit(push)) }
     fn title(text: str) { Js.title(text) }
     fn say(text: str, quiet: bool) { Js.say(text, bit(quiet)) }
-    fn cover(why: str) { Js.cover(why) }
     fn cursor(css: str) { Js.cursor(css) }
     fn light(dark: bool) { Js.light(bit(dark)) }
     fn field(f: Option<Field>) { Js.field(std.json.encode(f)) }
@@ -150,11 +154,11 @@ pub layer Browser.Live: Browser needs { Js } {
     fn choose() { Js.choose() }
     fn snap() { Js.snap() }
     fn own(src: str, bytes: [u8]) { Js.own(src, bytes) }
-    fn send(id: u32, canvas: str, src: str) { Js.send(id, canvas, src) }
-    fn picture(canvas: str, src: str, side: u32) { Js.picture(canvas, src, side) }
-    fn glyph(l: pixel.Lack, text: str, wide: f32, share: bool) { Js.glyph(l.c, l.face.to_u32(), l.size, text, wide, bit(share)) }
+    fn picture(src: str, side: u32) { Js.picture(src, side) }
+    fn glyph(l: pixel.Lack, text: str, wide: f32) { Js.glyph(l.c, l.face.to_u32(), l.size, text, wide) }
     fn file(name: str, kind: str, bytes: Vec<u8>) { Js.file(name, kind, bytes) }
     fn art(name: str, s: pixel.Surface) { Js.art(name, s.px, s.w.to_u32()) }
+    fn told(text: str) { Js.told(text) }
 }
 
 pub layer Browser.Clock: std.sys.Clock needs { Js } {
@@ -194,14 +198,14 @@ pub layer Browser.Memory: Browser, Asked {
     fn kept(key: str) -> str { m.with_mutex(|mut s: Memory| -> str { s.kept.get(key) ?? "" }) }
     fn show(_s: pixel.Surface, _c: pixel.Clip) { () }
     fn wake(ms: f64) { note(m, "wake $ms") }
-    fn ask(id: u32, url: str, body: Option<str>) { note(m, "ask $id $url ${body ?? ""}") }
-    fn follow(url: str) { note(m, "follow $url") }
-    fn hold(name: str) { note(m, "hold $name") }
-    fn store(c: Change) { note(m, "store ${std.json.encode(c)}") }
+    fn list() { note(m, "list") }
+    fn read(canvas: str, after: Option<u64>) { note(m, "read $canvas${if after is .Some(n) { " $n" } else { "" }}") }
+    fn append(a: Append) { note(m, "append ${std.json.encode(a)}") }
+    fn board(canvas: str, n: u64, text: str) { note(m, "board $canvas $n $text") }
+    fn trash(canvas: str, on: bool) { note(m, "trash $canvas $on") }
     fn address(name: str, push: bool) { note(m, "address $name $push") }
     fn title(text: str) { note(m, "title $text") }
     fn say(text: str, _quiet: bool) { note(m, "say $text") }
-    fn cover(why: str) { note(m, "cover $why") }
     fn cursor(css: str) { note(m, "cursor $css") }
     fn light(dark: bool) { note(m, "light $dark") }
     fn field(f: Option<Field>) { note(m, "field ${std.json.encode(f)}") }
@@ -212,9 +216,9 @@ pub layer Browser.Memory: Browser, Asked {
     fn choose() { note(m, "choose") }
     fn snap() { note(m, "snap") }
     fn own(src: str, bytes: [u8]) { note(m, "own $src ${bytes.len()}") }
-    fn send(id: u32, canvas: str, src: str) { note(m, "send $id $canvas $src") }
-    fn picture(canvas: str, src: str, side: u32) { note(m, "picture $canvas $src $side") }
-    fn glyph(l: pixel.Lack, text: str, _wide: f32, share: bool) { note(m, "glyph $text ${l.size} $share") }
+    fn picture(src: str, side: u32) { note(m, "picture $src $side") }
+    fn glyph(l: pixel.Lack, text: str, _wide: f32) { note(m, "glyph $text ${l.size}") }
     fn file(name: str, kind: str, bytes: Vec<u8>) { note(m, "file $name $kind ${bytes.len()}") }
     fn art(name: str, s: pixel.Surface) { note(m, "art $name ${s.w} ${s.h}") }
+    fn told(text: str) { note(m, "told $text") }
 }

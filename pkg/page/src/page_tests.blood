@@ -1,7 +1,7 @@
-/// A page with a server that is told by hand when to answer, and when not to.
+/// A page with a browser that is told by hand when to answer, and when not to.
 namespace page
 
-/// The same each time, but not the same twice, as `Random.Fixed` is: two pages must not share a name.
+/// The same each time, but not the same twice, as `Random.Fixed` is: two pages must not make the same ids.
 layer Draws: std.sys.Random {
     let n: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
     fn bytes(many: u64) -> Vec<u8> fails { std.os.Errno } { draw_from(n, many) }
@@ -15,87 +15,58 @@ fn draw_from(n: std.sync.Shared<std.sync.Mutex<u64>>, many: u64) -> Vec<u8> {
     std.rand.stream_bytes(seed, many)
 }
 
-struct World { p: Page, server: Server, store: Store, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32>, failed: Set<(str, str)>, at_hand: Set<str> }
+/// `said` is what the page asked the browser for besides keeping and reading.
+/// A browser that doesn't keep anything has every canvas, and each is empty.
+struct World { p: Page, store: Store, way: Way, keeps: bool, full: bool, said: Vec<str>, drawn_at: Vec<u32> }
 
 fn put(id: str, more: str) -> board.Op fails { board.Bad } { board.Canvas.read("{\"items\":[{\"id\":\"$id\"$more}]}")?.items.map({ i => board.Op.Put { item: i.clone(), top: false } })[0].clone() }
 
-fn World.new(names: Vec<str>) -> World needs { std.sys.Random } { World { p: Page.new(), server: Server.new(names, pixel.Measure.even()), store: Store.new(), asks: [], gone_for: [], said: [], live: "", drawn_at: [], failed: Set.new(), at_hand: Set.new() } }
+fn ops(text: str) -> Vec<board.Op> fails { board.Bad } { board.Entry.read("{\"ops\":[$text]}")?.ops.clone() }
 
-fn World.board(w: World, name: str) -> board.Board { w.server.board(name) }
-
-/// The page follows a canvas, and hears what is new of it: all but the `known` first entries.
-fn World.stream(mut w: World, known: u64) needs { Browser, std.sys.Clock, std.sys.Random } {
-    if w.live.is_empty() { return }
-    let .Some(log) = w.server.logs.lookup(w.live) else {
-        w.live = ""
-        let _ = w.p.tell(.Stream { event: "gone", text: "{}" })
-        return
-    }
-    for e in log[known..] {
-        let out = std.bytes.Bytes.new()
-        e.write(mut out)
-        let _ = w.p.tell(.Stream { event: "entry", text: out.to_str() ?? "" })
-    }
+fn World.new(names: Vec<str>) -> World needs { std.sys.Random } {
+    let w = World { p: Page.new(), store: Store.new(), way: Way.new(), keeps: true, full: false, said: [], drawn_at: [] }
+    for name in names { w.store.rows.insert(name.clone(), Row { name: name.clone(), title: "", changed: 0, items: 0 }) }
+    move w
 }
 
-fn World.agent(mut w: World, name: str, key: str, move ops: Vec<board.Op>) needs { Browser, std.sys.Clock, std.sys.Random } {
-    let known = w.server.len(w.live)
-    let _ = w.server.write(name, board.Entry { n: 0, t: 0, by: "ai", turn: key.clone(), key: key.clone(), ops: move ops })
-    w.stream(known)
+fn World.board(w: World, name: str) -> board.Board { w.store.board(name) }
+
+/// Another page adds to a canvas, and this one hears that something was kept.
+fn World.other(mut w: World, name: str, key: str, move ops: Vec<board.Op>) needs { Browser, std.sys.Clock, std.sys.Random } {
+    w.store.add(name, key, move ops)
+    let _ = w.p.tell(.Stirred { canvas: name.clone() })
 }
 
+/// Another page puts a canvas in the trash.
 fn World.trash(mut w: World, name: str) needs { Browser, std.sys.Clock, std.sys.Random } {
-    let known = w.server.len(w.live)
-    let _ = w.server.logs.remove(name)
-    w.stream(known)
+    w.store.trash.insert(name.clone())
+    let _ = w.p.tell(.Stirred { canvas: name.clone() })
 }
 
-fn World.reply_to(mut w: World, ask: str) -> (u32, str) needs { Browser, std.sys.Clock, std.sys.Random } {
-    let known = w.server.len(w.live)
-    let out = w.server.reply(ask, w.at_hand)
-    w.stream(known)
-    out
-}
+fn World.listen(mut w: World) needs { Asked } { for line in Asked.take() { if !w.way.take(line) { w.said.push(line.clone()) } } }
 
-fn World.listen(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    for line in Asked.take() {
-        if request_of(line) is .Some(ask) {
-            w.gone_for.push(ask.split(" ")[1].clone())
-            w.asks.push(move ask)
-        } else if line.starts_with("own ") { w.at_hand.insert(line.split(" ")[1].clone()) } else if line.starts_with("follow ") {
-            w.live = if line.len() > 7 { line.split("/")[3].clone() } else { "" }
-            if !w.live.is_empty() { w.greet() }
-        } else if change_of(line) is .Some(c) { w.keep(c) } else { w.said.push(line.clone()) }
-    }
-}
-
-fn World.keep(mut w: World, c: Change) needs { Browser, std.sys.Clock, std.sys.Random } { if w.store.keep(c, mut w.at_hand, mut w.failed) is .Some(news) { let _ = w.p.tell(news) } }
-
-fn World.greet(mut w: World) needs { Browser, std.sys.Clock, std.sys.Random } {
-    let log = w.server.logs.get(w.live) ?? []
-    let _ = w.p.tell(.Stream { event: "at", text: "{\"n\":${log.len()},\"t\":${last_t(log)}}" })
-}
-
-/// Answer all that is asked. With dice, some requests get lost, and some of the answers.
-fn World.serve(mut w: World, mut r: Dice, sure: bool) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
+/// The browser keeps what it was asked to, if it has room.
+fn World.keep(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.listen()
-    for line in std.mem.take(mut w.asks) {
-        let id = id_of(line)
-        let luck = if sure { 9 } else { r.of(10) }
-        let nothing: (u32, str) = (0, "")
-        let (status, text) = if luck < 2 { move nothing } else { w.reply_to(line) }
-        if luck < 4 { w.p.answer(id, 0, "") } else { w.p.answer(id, status, text) }
-    }
+    for news in w.way.keep(mut w.store, w.full) { let _ = w.p.tell(news) }
+}
+
+/// The browser keeps what it was asked to, and gives what it was asked for.
+fn World.serve(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
+    w.keep()
+    for read in std.mem.take(mut w.way.reads) { w.p.read(read.split(" ")[0], if w.keeps { w.store.give(read) } else { .Some(Kept {}) }) }
+    if std.mem.replace(mut w.way.lists, false) { let _ = w.p.tell(w.store.list()) }
     w.listen()
 }
 
+/// Go on until nothing more happens.
 fn World.rest(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
-    let r = Dice { left: 0 }
-    for k in 0..99u64 {
-        w.serve(mut r, true)
-        if k > 8 && w.asks.len() == 0 && w.p.seats.all({ s => s.desk.sync.pending.len() == 0 }) { return }
+    for _ in 0..20u64 {
+        w.serve()
         pass(1500)
         w.p.frame()
+        w.listen()
+        if w.way.changes.len() == 0 && w.way.reads.len() == 0 && !w.way.lists && w.p.seats.all({ s => s.desk.sync.pending.len() == 0 }) { return }
     }
 }
 
@@ -104,48 +75,16 @@ fn World.press(mut w: World, label: str) needs { Browser, Asked, std.sys.Clock, 
     w.rest()
 }
 
-/// A page in place of the one there was, which goes on with what is left.
+/// The page is told that it goes, and another opens in its place, which keeps what was still on its way.
 fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    w.end()
-    w.begin(name, w.left())
-}
-
-/// A page beside the one there was, which isn't gone yet.
-fn World.start(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    w.end()
-    w.begin(name, [])
-}
-
-/// The page hears that the others are gone.
-fn World.hand_in(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    let _ = w.p.tell(.Left { all: w.left() })
+    let _ = w.p.tell(.Leave)
     w.listen()
-}
-
-fn World.left(mut w: World) -> Vec<Found> {
-    let out = w.store.left(w.p.tab)
-    for f in out { for src in f.bytes() { w.at_hand.insert(src.clone()) } }
-    move out
-}
-
-fn World.end(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    w.live = ""
-    for line in Asked.take() { if change_of(line) is .Some(c) { w.keep(c) } }
-    w.failed.clear()
-    w.at_hand.clear()
+    let _ = w.store.keep(w.way.changes)
+    w.way = Way.new()
     w.p = Page.new()
-}
-
-fn World.begin(mut w: World, name: str, left: Vec<Found>) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     let _ = w.p.tell(.Size { w: 1200.0, h: 800.0, wide: 120, high: 80, dpr: 0.1 })
-    let _ = w.p.tell(.Open { name: name.clone(), dark: false, keeps: true, left: left.clone() })
+    let _ = w.p.tell(.Open { name: name.clone(), dark: false, keeps: w.keeps })
     w.listen()
-}
-
-fn World.give_glyph(mut w: World, line: str) needs { Browser } {
-    let size = (std.num.parse_u64(line.split(" ")[2]) ?? 0).to_u32()
-    w.drawn_at.push(size)
-    w.p.glyph(pixel.Lack { c: 0x4f1a, face: 0, size }, 1, 1, 0.0, 0.0, [0, 0, 0, 255])
 }
 
 /// Draw something as a person does: a rectangle, or an arrow where one starts.
@@ -154,13 +93,34 @@ fn World.draw(mut w: World, at: pixel.Pt) needs { Browser, std.sys.Clock, std.sy
     for (what, by) in [(Phase.Move, 0.0f32), (.Down, 0.0), (.Move, 30.0), (.Move, 60.0), (.Up, 60.0)] { let _ = w.p.tell(.Point { what, id: 1, by: .Mouse, button: 0, x: at.x + by, y: at.y + by, press: 0.5, mods: 0, trail: [] }) }
 }
 
+/// Begin a text on the open canvas.
+fn World.write_text(mut w: World, words: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let _ = w.p.tell(.Key { down: true, key: "t", code: "KeyT", mods: 0 })
+    for what in [Phase.Down, .Up] { let _ = w.p.tell(.Point { what, id: 1, by: .Mouse, button: 0, x: 500.0, y: 300.0, press: 0.5, mods: 0, trail: [] }) }
+    let _ = w.p.tell(.Words { text: words.clone() })
+}
+
+fn World.order(mut w: World, what: str) needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
+    let _ = w.p.tell(.Do { what: what.clone() })
+    w.rest()
+}
+
 fn shown(b: board.Board) -> Vec<str> { ["${b.slots[s].item.id} ${b.slots[s].item.x} ${b.slots[s].item.y}" for s in b.order] }
 
 fn World.open_board(w: World) -> board.Board { w.p.seats[0].desk.shown.clone() }
 
+fn World.name(w: World) -> str { w.p.seats[0].name.text.clone() }
+
 fn World.heard(w: World, start: str) -> bool { w.said.any({ s => s.starts_with(start) }) }
 
-test "nothing drawn is lost or doubled, whatever happens to the server, the stream and the page" (seed: u64) {
+/// Whether the page shows what is kept, and the list says the same of it.
+fn World.is_even(w: World) -> bool {
+    let (name, b) = (w.name(), w.open_board())
+    let there = w.board(name)
+    shown(b) == shown(there) && b.title == there.title && w.store.rows.lookup(name) is .Some(r) && r.title == b.title && r.items == b.len()
+}
+
+test "nothing drawn is lost or doubled, whatever happens to the browser's room, to this page and on others" (seed: u64) {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let r = Dice { left: seed }
         let w = World.new(["a"])
@@ -175,33 +135,25 @@ test "nothing drawn is lost or doubled, whatever happens to the server, the stre
                     assert (step, w.open_board().len()) == (step, had + 1)
                     drawn += 1
                 }
-                3 => w.agent("a", "k$step", [put("i$step", ",\"x\":${r.of(500)},\"y\":0")?])
-                4 => if !w.live.is_empty() {
-                    w.live = ""
-                    let _ = w.p.tell(.Stream { event: "shut", text: "" })
-                }
-                5 => if r.of(3) == 0 {
-                    // Some of what it asked for still arrives.
-                    w.listen()
-                    let _ = w.p.tell(.Leave)
-                    for line in w.asks { if r.of(2) == 0 && line.contains("/ops ") { let _ = w.reply_to(line) } }
-                    w.asks = []
-                    w.open("a")
-                }
+                3 => w.other("a", "k$step", [put("i$step", ",\"x\":${r.of(500)},\"y\":0")?])
+                4 => w.full = r.of(2) == 0
+                5 => if r.of(3) == 0 && !w.full { w.open("a") }
                 6 => {
                     let _ = w.p.tell(.Seen { on: r.of(2) == 0 })
                 }
-                _ => w.serve(mut r, false)
+                7 => w.keep()
+                _ => w.serve()
             }
             pass(r.of(900).to_i64())
             w.p.frame()
         }
+        w.full = false
         let _ = w.p.tell(.Seen { on: true })
+        pass(6000)
+        w.p.frame()
         w.rest()
-        assert w.p.seats[0].desk.sync.pending.len() == 0 && !w.p.net.away
-        assert shown(w.open_board()) == shown(w.board("a"))
+        assert w.p.seats[0].desk.sync.pending.len() == 0 && w.is_even()
         assert w.board("a").slots.filter({ s => s.item.by == "me" }).len() == drawn
-        assert w.store.trays.len() == 0
     }
 }
 
@@ -209,108 +161,317 @@ test "with no canvas named the page opens the last, then the first there is, and
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a", "b"])
         w.open("")
-        // Nobody is asked again and again while the server is away.
-        assert w.asks.len() == 1
-        w.p.answer(1, 0, "")
-        w.listen()
-        assert w.asks.len() == 1
-        pass(3000)
-        w.p.frame()
+        assert w.way.lists && w.way.reads.len() == 0
         w.rest()
-        let first = w.p.seats[0].name.text.clone()
-        assert w.server.logs.contains(first) && w.p.seats[0].ready && w.heard("address $first false")
-        let _ = w.p.tell(.Do { what: if first == "a" { "open b" } else { "open a" } })
-        w.rest()
-        let second = w.p.seats[0].name.text.clone()
+        let first = w.name()
+        assert w.store.has(first) && w.p.seats[0].ready && w.heard("address $first false")
+        w.order(if first == "a" { "open b" } else { "open a" })
+        let second = w.name()
         assert second != first && w.heard("address $second true")
         w.open("")
-        assert w.p.seats[0].name.text == second
+        assert w.name() == second
         let _ = w.p.tell(.Went { name: first.clone() })
-        assert w.p.seats[0].name.text == first
+        assert w.name() == first
 
         let empty = World.new([])
         empty.open("nowhere")
-        let r = Dice { left: 0 }
-        empty.serve(mut r, true)
-        assert empty.heard("say There is no canvas called “nowhere”.")
-        empty.serve(mut r, true)
-        assert empty.asks.any({ s => s.ends_with("{\"title\":\"\"}") })
+        empty.rest()
+        assert empty.heard("say There is no canvas called “nowhere”.") && empty.store.has(empty.name()) && empty.name().len() == 8 && empty.p.seats[0].ready
     }
 }
 
-test "a canvas that is thrown away elsewhere is left, and what wasn't sent stays kept" {
+test "a canvas that is thrown away on another page is left for another, and what was typed there is kept with it" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a", "b"])
         w.open("a")
         w.rest()
-        w.draw(pixel.pt(500.0, 300.0))
-        let _ = w.server.logs.remove("a")
-        let _ = w.p.tell(.Stream { event: "gone", text: "" })
-        assert w.p.seats[0].name.text != "a"
+        w.write_text("half a thought")
+        w.trash("a")
         w.rest()
-        assert w.p.seats[0].name.text == "b" && w.heard("say “a” was moved to the trash.") && w.store.has("a")
+        assert w.name() == "b" && w.heard("say “Untitled” was moved to the trash.") && w.board("a").slots[0].item.text == "half a thought"
     }
 }
 
-test "while a stream is refused the log is asked for, and nothing is while the page is hidden" {
+test "throwing away the only canvas makes one new one, also when it was never kept" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for kept in [true, false] {
+            let w = World.new([])
+            w.full = !kept
+            w.open("")
+            w.rest()
+            let was = w.name()
+            w.full = false
+            w.p.grant(.Trash { name: was.clone() })
+            w.rest()
+            assert w.name() != was && w.p.seats.len() == 1 && w.store.rows.keys().filter({ k => w.store.has(k) }) == [w.name()]
+        }
+    }
+}
+
+test "what is done before a canvas is read stays on top of what is there, and can be undone" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for old in [false, true] {
+            let w = World.new(["a"])
+            w.other("a", "k", [put("x", ",\"x\":5000,\"y\":0")?])
+            w.open("a")
+            w.rest()
+            if old { Browser.board("a", 1, w.p.seats[0].board()) }
+            w.p.seats[0].desk.view = pixel.View { cam: pixel.pt(900.0, 700.0), k: 1.0 }
+            w.open("a")
+            let _ = w.p.tell(.Paste { words: "early", items: "", at: .None })
+            let at = w.open_board().slots[0].item.clone()
+            assert at.x > 900.0 && at.x < 2100.0 && at.y > 700.0 && at.y < 1500.0
+            w.rest()
+            assert w.board("a").slots.find({ s => s.item.text == "early" }) is .Some(s) && s.item.x == at.x && s.item.y == at.y && w.is_even()
+            w.order("act Undo")
+            assert w.is_even() && w.board("a").len() == 1
+        }
+    }
+}
+
+test "a page that goes hands over all there is in that moment: words, what couldn't be kept, and what waits for the shelf" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.other("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"apple\"")?])
+        w.open("a")
+        w.rest()
+        w.full = true
+        w.draw(pixel.pt(700.0, 500.0))
+        w.serve()
+        w.draw(pixel.pt(800.0, 500.0))
+        w.serve()
+        w.full = false
+        w.p.seats[0].desk.pick(["x"])
+        let _ = w.p.tell(.Do { what: "stow" })
+        w.write_text("last words")
+        w.listen()
+        assert w.way.changes.len() == 0
+        let _ = w.p.tell(.Leave)
+        w.keep()
+        assert w.board("a").len() == 4 && w.board("a").slots.any({ s => s.item.text == "last words" }) && w.board(SHELF).slots[0].item.text == "apple"
+        // The browser may show the same page again.
+        w.rest()
+        assert w.is_even() && w.p.bars.facts.shelf is .Some(b) && shown(b) == shown(w.board(SHELF))
+    }
+}
+
+test "a browser without room is told of once, everything goes on, and all of it is kept in its order once there is room" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
         w.open("a")
         w.rest()
-        w.live = ""
-        let _ = w.p.tell(.Stream { event: "shut", text: "" })
-        w.agent("a", "k", [put("i", "")?])
+        w.full = true
+        for k in 0..3u64 {
+            w.draw(pixel.pt(400.0 + (k * 100).to_f32(), 300.0))
+            w.serve()
+        }
+        w.rest()
+        assert starting(w.said, "say This browser has no room left").len() == 1 && w.p.bars.facts.link is .Away && w.open_board().len() == 3 && w.board("a").len() == 0
+        w.full = false
+        pass(6000)
         w.p.frame()
-        w.listen()
-        assert w.asks.len() == 1 && w.asks[0].contains("/log?after=0")
-        let r = Dice { left: 0 }
-        w.serve(mut r, true)
-        assert w.open_board().len() == 1
+        w.rest()
+        assert w.is_even() && w.board("a").len() == 3 && w.p.bars.facts.link is .Live
+        w.full = true
+        w.draw(pixel.pt(400.0, 500.0))
+        w.serve()
+        w.full = false
+        w.draw(pixel.pt(500.0, 500.0))
+        w.rest()
+        assert w.is_even() && w.board("a").len() == 5 && w.store.log.len() == 5
+    }
+}
+
+test "a canvas made in a browser without room stays open and can be used, and is kept once there is room" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.full = true
+        w.open("a")
+        w.rest()
+        w.order("make Owls")
+        let name = w.name()
+        assert name != "a" && !w.store.has(name)
         let _ = w.p.tell(.Seen { on: false })
-        pass(60_000)
-        w.p.frame()
-        w.listen()
-        assert w.asks.len() == 0 && w.live.is_empty()
         let _ = w.p.tell(.Seen { on: true })
-        w.listen()
-        assert w.live == "a"
+        w.rest()
+        w.draw(pixel.pt(500.0, 300.0))
+        w.rest()
+        assert w.name() == name && w.open_board().len() == 1 && !w.heard("say “Owls” was moved")
+        w.full = false
+        w.draw(pixel.pt(600.0, 300.0))
+        w.rest()
+        assert w.store.has(name) && w.is_even() && w.board(name).title == "Owls" && w.board(name).len() == 2
     }
 }
 
-test "a server that has less than it had gets what the page still has to send" {
+test "a browser that keeps nothing has a canvas to work on all the same, and the person is told" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new([])
+        w.keeps = false
+        w.full = true
+        w.open("a")
+        w.rest()
+        w.draw(pixel.pt(500.0, 300.0))
+        w.rest()
+        assert w.name() == "a" && w.open_board().len() == 1 && w.p.bars.facts.link is .Away
+        assert starting(w.said, "say ") == ["say This browser lets the page keep nothing. What you do here is lost when the page closes."]
+    }
+}
+
+test "words are kept while they are typed: after a second of rest, every five seconds, and at once when the page is hidden" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
         w.open("a")
         w.rest()
-        w.agent("a", "k1", [put("i", "")?])
-        w.agent("a", "k2", [put("j", "")?])
-        w.draw(pixel.pt(500.0, 300.0))
-        w.asks = []
-        let _ = Asked.take()
-        w.server.logs.insert("a", [(w.server.logs.get("a") ?? [])[0].clone()])
-        w.p.answer(w.p.net.made, 0, "")
-        w.greet()
+        w.write_text("a thought")
+        pass(900)
+        w.p.frame()
+        w.keep()
+        assert w.store.log.len() == 0
+        pass(200)
+        w.p.frame()
+        w.serve()
+        assert w.board("a").slots[0].item.text == "a thought"
+        for k in 0..100u64 {
+            let _ = w.p.tell(.Words { text: "a thought, and $k" })
+            pass(100)
+            w.p.frame()
+            w.serve()
+        }
+        assert w.store.log.len() == 3
+        let _ = w.p.tell(.Words { text: "a thought, and more" })
+        let _ = w.p.tell(.Seen { on: false })
+        w.keep()
+        assert w.board("a").slots[0].item.text == "a thought, and more"
+        let _ = w.p.tell(.Seen { on: true })
+        let _ = w.p.tell(.Key { down: true, key: "Escape", code: "Escape", mods: 0 })
         w.rest()
-        let ids = shown(w.open_board())
-        assert ids.len() == 2 && ids == shown(w.board("a"))
+        w.order("act Undo")
+        assert w.board("a").len() == 0 && !w.p.seats[0].desk.can(.Undo) && w.is_even()
     }
+}
+
+test "after two hundred entries the board is kept, and a page that opens then reads only what follows it" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        for k in 0..199u64 { w.store.add("a", "k$k", [put("i${k % 7}", ",\"x\":$k,\"y\":0")?]) }
+        w.other("a", "last", [board.Op.Title { to: "Many" }])
+        w.rest()
+        assert w.store.boards.lookup("a") is .Some(b) && b.0 == 200
+        w.other("a", "more", [put("more", "")?])
+        w.open("a")
+        assert w.way.reads == ["a"] && w.store.give("a") is .Some(k) && k.log.starts_with("201 ") && !k.log.contains("\n")
+        w.rest()
+        assert w.is_even() && w.open_board().title == "Many" && w.open_board().len() == 8
+        // Whoever has read it asks only for what is new.
+        w.other("a", "new", [put("new", "")?])
+        w.listen()
+        assert w.way.reads == ["a 201"]
+    }
+}
+
+test "a page that is seen again reads what it may have missed, and the row of a page that knew less is put right" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        w.store.add("a", "k", [put("x", "")?, board.Op.Title { to: "Bats" }])
+        w.store.rows.insert("a", Row { name: "a", title: "", changed: 1, items: 0 })
+        let _ = w.p.tell(.Seen { on: false })
+        let _ = w.p.tell(.Seen { on: true })
+        w.rest()
+        assert w.open_board().title == "Bats" && w.is_even() && w.store.log.len() == 1
+    }
+}
+
+test "what a newer page wrote and this one can't read ends what it takes in, and nothing of it is written over" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.store.add("a", "k1", [put("x", "")?])
+        w.store.log.push(Logged { n: 2, canvas: "a", key: "k2", text: "{\"ops\":[{\"op\":\"later\"}]}" })
+        w.store.add("a", "k3", [put("y", "")?])
+        for k in 0..250u64 { w.store.add("a", "m$k", [put("m", ",\"x\":$k")?]) }
+        let row = std.json.encode(w.store.rows.get("a")?)
+        w.open("a")
+        w.rest()
+        assert w.heard("say Something on this canvas can't be read") && w.open_board().len() == 1 && w.open_board().slots[0].item.id == "x"
+        assert std.json.encode(w.store.rows.get("a")?) == row && w.store.boards.len() == 0
+    }
+}
+
+test "a copy has all that the canvas shows, one that isn't at hand is read first, and a long title keeps its end" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let long = "é".repeat(100)
+        for (title, copied) in [("Bats", "Bats copy"), ("", ""), (long, "${"é".repeat(97)} copy")] {
+            for at_hand in [true, false] {
+                let w = World.new(["a", "b"])
+                w.other("a", "k", [board.Op.Title { to: title.clone() }, put("low", ",\"x\":10,\"z\":5")?, put("high", ",\"x\":20,\"z\":9")?, put("tie", ",\"kind\":\"arrow\",\"from\":\"low\",\"to\":\"high\",\"z\":2")?])
+                w.other("a", "gone", [put("z", "")?])
+                w.other("a", "del", [board.Op.Del { id: "z" }])
+                w.open(if at_hand { "a" } else { "b" })
+                w.rest()
+                w.p.grant(.Double { name: "a" })
+                w.rest()
+                let there = w.board(w.name())
+                assert w.name() != "a" && w.name() != "b" && w.is_even() && there.title == copied && shown(there) == shown(w.board("a"))
+                assert !w.p.seats[0].desk.can(.Undo) && w.board("a").title == title
+            }
+        }
+    }
+}
+
+test "a script gets the canvas as it is kept, and nothing until there is one" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.other("a", "k", [board.Op.Title { to: "Bats" }, put("x", ",\"text\":\"one\"")?])
+        w.open("a")
+        assert !w.p.tell(.Do { what: "read" }) && !w.heard("told ")
+        w.rest()
+        w.draw(pixel.pt(500.0, 300.0))
+        assert w.p.tell(.Do { what: "read" })
+        w.listen()
+        let c = board.Canvas.read(starting(w.said, "told ")[0]["told ".len()..])?
+        assert c.name == "a" && c.title == "Bats" && c.items.len() == 1 && c.items[0].text == "one"
+    }
+}
+
+test "a new canvas is linked to what was selected when it was asked for" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.other("a", "k", [put("x", ",\"x\":0,\"y\":0")?, put("y", ",\"x\":600,\"y\":0")?])
+        w.open("a")
+        w.rest()
+        w.p.seats[0].desk.pick(["x"])
+        w.p.grant(.Make { title: "New", link: true })
+        let new = w.name()
+        w.p.rouse()
+        w.rest()
+        let links = [(s.item.id.clone(), s.item.link.clone()) for s in w.board("a").slots]
+        assert links.contains(("x", "canvas:$new")) && links.contains(("y", "")) && w.board(new).title == "New" && w.is_even()
+    }
+}
+
+/// Open the shelf, and read what the button of each thing on it says.
+fn World.things_on_shelf(mut w: World) -> Vec<str> needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
+    let _ = w.p.tell(.Key { down: true, key: "L", code: "KeyL", mods: 1 })
+    w.rest()
+    [b.label.clone() for b in w.p.buttons if b.label.ends_with(" off the shelf")]
 }
 
 test "things go on the shelf, come off it with all that is in them, and are put back whole" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new(["a", SHELF])
-        w.agent("a", "k", [put("f", ",\"kind\":\"frame\",\"x\":0,\"y\":0,\"w\":300,\"h\":200")?, put("in", ",\"x\":50,\"y\":50,\"w\":50,\"h\":50")?, put("other", ",\"x\":600,\"y\":0")?, put("pic", ",\"kind\":\"image\",\"src\":\"0123456789abcdef0123456789abcdef.png\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
+        let w = World.new(["a"])
+        w.other("a", "k", [put("f", ",\"kind\":\"frame\",\"x\":0,\"y\":0,\"w\":300,\"h\":200")?, put("in", ",\"x\":50,\"y\":50,\"w\":50,\"h\":50")?, put("other", ",\"x\":600,\"y\":0")?, put("pic", ",\"kind\":\"image\",\"src\":\"0123456789abcdef0123456789abcdef.png\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
         w.open("a")
         w.rest()
         for id in ["f", "pic", "other"] {
             w.p.seats[0].desk.pick([id.clone()])
-            let _ = w.p.tell(.Do { what: "stow" })
-            w.rest()
+            w.order("stow")
         }
         let shelf = w.board(SHELF)
-        assert shelf.len() == 4 && w.p.bars.facts.shelf is .Some(_)
-        let _ = w.p.tell(.Key { down: true, key: "L", code: "KeyL", mods: 1 })
-        w.rest()
+        assert shelf.len() == 4 && w.things_on_shelf().len() == 3
         w.press("Take 2 things off the shelf")
         let left = w.board(SHELF)
         assert left.len() == 2 && !left.slots.any({ s => s.item.kind is .Frame || s.item.w == 50.0 }) && w.board("a").len() == 4
@@ -324,14 +485,47 @@ test "things go on the shelf, come off it with all that is in them, and are put 
         w.p.seats[0].desk.pick(["pic"])
         w.p.seats[0].desk.act(.Delete)
         w.rest()
-        assert w.p.bars.shelf && starting(w.said, "picture shelf ").len() == 1
+        assert w.p.bars.shelf && starting(w.said, "picture ") == ["picture 0123456789abcdef0123456789abcdef.png 128"]
+    }
+}
+
+test "what goes on the shelf before it is read goes beside what is there" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.other(SHELF, "s", [put("old", ",\"kind\":\"frame\",\"x\":0,\"y\":0,\"w\":900,\"h\":900")?])
+        w.other("a", "k", [put("x", ",\"x\":0,\"y\":0")?, put("y", ",\"x\":600,\"y\":0")?])
+        w.open("a")
+        w.serve()
+        for id in ["x", "y"] {
+            w.p.seats[0].desk.pick([id.clone()])
+            let _ = w.p.tell(.Do { what: "stow" })
+        }
+        w.rest()
+        assert w.board(SHELF).len() == 3 && w.things_on_shelf().len() == 3
+    }
+}
+
+test "a change on the shelf is drawn while the shelf is the open canvas, which can't be thrown away" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new([])
+        w.other(SHELF, "k", [put("x", ",\"fill\":\"solid\",\"hue\":\"red\",\"w\":300,\"h\":300")?])
+        w.open(SHELF)
+        w.rest()
+        let middle = w.p.glass.screen.px[40 * w.p.glass.screen.w + 60]
+        w.p.seats[0].desk.pick(["x"])
+        w.p.seats[0].desk.restyle(board.Patch.of(board.Item { hue: .Blue, ..board.Item.new("", .Rect) }, [.Hue]), true)
+        w.rest()
+        assert w.board(SHELF).copy_of("x") is .Some(i) && i.hue is .Blue
+        assert w.p.glass.screen.px[40 * w.p.glass.screen.w + 60] != middle
+        w.order("trash")
+        assert w.name() == SHELF && w.store.has(SHELF)
     }
 }
 
 test "the bars show the canvas that was opened, and the field follows what is typed into" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new(["a"])
-        w.agent("a", "k", [board.Op.Title { to: "Bats" }, put("c", ",\"kind\":\"card\",\"x\":0,\"y\":0,\"w\":200,\"text\":\"One\"")?])
+        let w = World.new([])
+        w.other("a", "k", [board.Op.Title { to: "Bats" }, put("c", ",\"kind\":\"card\",\"x\":0,\"y\":0,\"w\":200,\"text\":\"One\"")?])
         w.open("a")
         w.rest()
         assert w.heard("title Bats") && w.p.bars.stale == false
@@ -379,29 +573,28 @@ test "a new name that is still in its field is kept when another canvas opens an
             w.p.frame()
             assert w.p.bars.field() is .Some(f) && f.key == "rename" && f.text == "Owls"
             let _ = w.p.tell(last)
-            w.rest()
+            w.keep()
             assert w.board("a").title == "Owls" && w.board("b").title == ""
         }
     }
 }
 
-test "an address that can't be a canvas's name is said, and goes into no request" {
+test "an address that can't be a canvas's name is said, and nothing is read for it" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         for odd in ["plan/../plan", "plan?x=1", "plan/log", "Plan", "the plan", "${"p".repeat(65)}"] {
             let w = World.new(["plan"])
             w.open(odd)
             w.rest()
-            assert w.heard("say There is no canvas called “$odd”.") && w.p.seats[0].name.text == "plan" && w.p.seats[0].ready
+            assert w.heard("say There is no canvas called “$odd”.") && w.name() == "plan" && w.p.seats[0].ready
             for news in [News.Went { name: odd.clone() }, .Do { what: "open $odd" }] {
                 w.said = []
                 let _ = w.p.tell(news)
                 w.rest()
-                assert w.heard("say There is no canvas called “$odd”.") && w.p.seats[0].name.text == "plan" && w.heard("address plan false")
+                assert w.heard("say There is no canvas called “$odd”.") && w.name() == "plan" && w.heard("address plan false")
             }
             w.p.grant(.Follow { link: "canvas:$odd" })
-            w.rest()
-            assert w.p.seats[0].name.text == "plan" && Asked.texts().contains("last=plan")
-            assert !w.gone_for.any({ s => s.contains(odd) })
+            w.listen()
+            assert w.name() == "plan" && Asked.texts().contains("last=plan") && w.way.reads.len() == 0
         }
     }
 }
@@ -419,30 +612,10 @@ test "words that are too long say that their end was left out, and not that they
     }
 }
 
-test "throwing away the only canvas makes one new one" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        for news_first in [true, false] {
-            let w = World.new(["a"])
-            w.open("a")
-            w.rest()
-            w.p.grant(.Trash { name: "a" })
-            w.listen()
-            let trash = w.asks[0].clone()
-            w.asks = []
-            if !news_first { w.live = "" }
-            let (status, text) = w.reply_to(trash)
-            w.p.answer(id_of(trash), status, text)
-            if !news_first { let _ = w.p.tell(.Stream { event: "gone", text: "{}" }) }
-            w.rest()
-            assert w.server.logs.keys() == ["new-0"] && w.p.seats[0].name.text == "new-0"
-        }
-    }
-}
-
 test "plain text is pasted as text, also when it is what the last copied item says" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new(["a"])
-        w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"hello\"")?])
+        let w = World.new([])
+        w.other("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"hello\"")?])
         w.open("a")
         w.rest()
         w.p.seats[0].desk.pick(["x"])
@@ -454,170 +627,5 @@ test "plain text is pasted as text, also when it is what the last copied item sa
         let _ = w.p.tell(.Paste { words: "hello", items, at: .None })
         w.rest()
         assert w.board("a").slots.filter({ s => s.item.kind is .Text }).len() == 1 && w.board("a").slots.filter({ s => s.item.kind is .Rect }).len() == 2
-    }
-}
-
-test "a new canvas is linked to what was selected when it was asked for" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        for step_away in [false, true] {
-            let w = World.new(["a", "b"])
-            w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0")?, put("y", ",\"x\":600,\"y\":0")?])
-            w.open("a")
-            w.rest()
-            w.p.seats[0].desk.pick(["x"])
-            w.p.grant(.Make { title: "New", link: true })
-            w.p.seats[0].desk.pick(["y"])
-            if step_away { let _ = w.p.tell(.Do { what: "open b" }) }
-            let picked = w.p.seats[0].desk.picked.items()
-            w.serve(mut Dice { left: 0 }, true)
-            assert w.p.seats[0].name.text == "new-2" && w.p.seats[1].desk.picked.items() == picked
-            w.rest()
-            let links = [(s.item.id.clone(), s.item.link.clone()) for s in w.board("a").slots]
-            assert links.contains(("x", "canvas:new-2")) && links.contains(("y", "")) && w.board("b").len() == 0
-        }
-    }
-}
-
-test "a change that is made while a canvas is being read is fetched" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new(["a"])
-        w.agent("a", "k1", [put("x", "")?])
-        w.open("a")
-        let id = id_of(w.asks[0])
-        let (status, text) = w.reply_to(w.asks[0])
-        w.asks = []
-        w.live = ""
-        w.agent("a", "k2", [board.Op.Title { to: "After" }])
-        w.live = "a"
-        w.greet()
-        w.p.answer(id, status, text)
-        w.rest()
-        assert w.open_board().title == "After"
-    }
-}
-
-test "a canvas whose log is another one than the page knew is read anew, and gets what is unsent" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        for name in ["a", SHELF] {
-            for many in 1..=4u64 {
-                let w = World.new(["a", SHELF])
-                w.agent(name, "k1", [put("old", "")?])
-                w.agent(name, "k2", [put("older", "")?])
-                w.open("a")
-                w.rest()
-                if name == SHELF { let _ = w.p.tell(.Key { down: true, key: "L", code: "KeyL", mods: 1 }) }
-                w.rest()
-                let i = w.p.seats.find_index({ s => s.name.text == name }) ?? 0
-                assert w.p.seats[i].desk.shown.len() == 2
-                w.live = ""
-                w.server.logs.insert(name.clone(), [])
-                w.server.since = 100
-                for k in 0..many { w.agent(name, "new$k", [put("new$k", "")?]) }
-                w.p.seats[i].desk.paste("mine", w.p.seats[i].desk.free_spot())
-                if name == "a" {
-                    w.live = "a"
-                    w.greet()
-                }
-                pass(3000)
-                w.p.frame()
-                w.rest()
-                assert (many, w.board(name).len()) == (many, many + 1)
-                assert shown(w.p.seats[i].desk.shown) == shown(w.board(name))
-                if name == SHELF { assert w.p.bars.facts.shelf is .Some(b) && shown(b) == shown(w.board(name)) }
-            }
-        }
-    }
-}
-
-test "what the stream says while an older log is on its way isn't forgotten" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new(["a"])
-        w.open("a")
-        w.rest()
-        w.live = ""
-        let _ = w.p.tell(.Stream { event: "shut", text: "" })
-        pass(3000)
-        w.p.frame()
-        w.listen()
-        let line = std.mem.take(mut w.asks)[0].clone()
-        let (status, text) = w.reply_to(line)
-        w.agent("a", "k", [put("x", "")?])
-        w.live = "a"
-        w.greet()
-        w.p.answer(id_of(line), status, text)
-        w.rest()
-        assert w.open_board().len() == 1 && w.is_as_the_server_has_it()
-    }
-}
-
-/// Another canvas gets the name of the one there was, with so many entries.
-fn World.replace(mut w: World, name: str, entries: u64) needs { Browser, std.sys.Clock, std.sys.Random } fails { board.Bad } {
-    w.server.since = 1000
-    w.server.logs.insert(name.clone(), [])
-    for k in 0..entries { w.agent(name, "new$k", [put("new$k", "")?]) }
-}
-
-test "a canvas in place of the one there was is noticed, whatever the page sent to either meanwhile" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        for (entries, first) in [(1u64, false), (9, true), (1, true)] {
-            let w = World.new(["a"])
-            w.agent("a", "k", [put("x", "")?])
-            w.open("a")
-            w.rest()
-            let _ = w.p.tell(.Seen { on: false })
-            w.listen()
-            if !first { w.replace("a", entries)? }
-            let _ = w.p.tell(.Paste { words: "one", items: "", at: .None })
-            w.listen()
-            assert w.asks.len() == 1
-            let line = std.mem.take(mut w.asks)[0].clone()
-            let (status, text) = w.reply_to(line)
-            if first { w.replace("a", entries)? } else { w.p.answer(id_of(line), status, text) }
-            let _ = w.p.tell(.Seen { on: true })
-            w.serve_all(1)
-            pass(3000)
-            w.p.frame()
-            w.serve_all(1)
-            if first { w.p.answer(id_of(line), status, text) }
-            w.rest()
-            assert w.board("a").len() == entries + 1 && w.is_as_the_server_has_it()
-        }
-    }
-}
-
-test "a change on the shelf is drawn while the shelf is the open canvas" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new([SHELF])
-        w.agent(SHELF, "k", [put("x", ",\"fill\":\"solid\",\"hue\":\"red\",\"w\":300,\"h\":300")?])
-        w.open(SHELF)
-        w.rest()
-        let middle = w.p.glass.screen.px[40 * w.p.glass.screen.w + 60]
-        w.p.seats[0].desk.pick(["x"])
-        w.p.seats[0].desk.restyle(board.Patch.of(board.Item { hue: .Blue, ..board.Item.new("", .Rect) }, [.Hue]), true)
-        w.rest()
-        assert w.board(SHELF).copy_of("x") is .Some(i) && i.hue is .Blue
-        assert w.p.glass.screen.px[40 * w.p.glass.screen.w + 60] != middle
-    }
-}
-
-test "a canvas that can't be read is covered until the server is back, and takes nothing" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new(["a", "b"])
-        w.open("a")
-        w.rest()
-        let _ = w.p.tell(.Do { what: "open b" })
-        w.p.frame()
-        assert starting(w.take_said(), "cover ").len() == 0
-        w.draw_alone(1)
-        assert starting(w.take_said(), "cover ") == ["cover This canvas can't be shown until the server is back."]
-        w.draw(pixel.pt(500.0, 300.0))
-        let _ = w.p.tell(.Paste { words: "blind", items: "", at: .None })
-        assert w.open_board().len() == 0 && !w.store.has("b")
-        let _ = w.p.tell(.Went { name: "a" })
-        assert starting(w.take_said(), "cover ") == ["cover "] && w.p.seats[0].ready
-        let _ = w.p.tell(.Went { name: "b" })
-        w.rest()
-        let covers = starting(w.take_said(), "cover ")
-        assert covers.len() == 2 && covers[1] == "cover " && w.p.seats[0].ready && w.board("b").len() == 0
     }
 }

@@ -119,7 +119,7 @@ priv fn is_allowed(e: board.Entry, on: board.Board) -> bool {
 /// Build `base` again out of `truth`, given the ids that changed there since the last time. What each
 /// pending entry did is worked out anew, so that undoing it goes back to what the others have made of
 /// things. One that isn't allowed any more shows nothing: the log will pass over it too.
-priv fn Sync.rebase(mut s: Sync, move ids: Vec<str>) -> Vec<str> {
+fn Sync.rebase(mut s: Sync, move ids: Vec<str>) -> Vec<str> {
     ids.append_move(s.apart.items())
     ids = s.base.reset_to(s.truth, ids)
     s.apart.clear()
@@ -131,7 +131,7 @@ priv fn Sync.rebase(mut s: Sync, move ids: Vec<str>) -> Vec<str> {
 }
 
 /// Whether a log has what comes after entry `n`, in order.
-fn goes_on(n: u64, log: Vec<board.Entry>) -> bool {
+pub fn goes_on(n: u64, log: Vec<board.Entry>) -> bool {
     let last = n
     for e in log {
         if e.n <= last { return false }

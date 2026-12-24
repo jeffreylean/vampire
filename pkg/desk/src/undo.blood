@@ -22,7 +22,7 @@ fn Sync.remember(mut s: Sync, move t: Turn) {
     if s.undos.len() > TURNS { if s.undos.try_remove(0) is .Some(first) { s.forget([move first]) } }
 }
 
-priv fn Sync.forget(mut s: Sync, turns: Vec<Turn>) { for t in turns { for k in t.keys { let _ = s.deeds.remove(k) } } }
+fn Sync.forget(mut s: Sync, turns: Vec<Turn>) { for t in turns { for k in t.keys { let _ = s.deeds.remove(k) } } }
 
 priv fn Sync.stack(mut s: Sync, redo: bool, move t: Turn) { if redo { s.redos.push(move t) } else { s.undos.push(move t) } }
 

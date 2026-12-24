@@ -34,7 +34,7 @@ const SOME: str = "
 fn some_desk(fonts: Vec<pixel.Font>) -> desk.Desk needs { std.sys.Clock } fails { board.Bad } {
     let m = if fonts.len() > 0 { pixel.Measure.of(fonts) } else { pixel.Measure.even() }
     let on = board.Board.of(board.Canvas.read("{\"items\":[$SOME]}")?, move m)
-    let d = provide { std.sys.Random.Fixed } { new_desk(move on, 0) }
+    let d = provide { std.sys.Random.Fixed } { new_desk(move on) }
     let _ = d.feed(.Size { w: 640.0, h: 400.0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 })
     move d
 }
