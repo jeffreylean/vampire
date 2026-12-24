@@ -238,7 +238,7 @@ priv fn Page.elsewhere(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Rand
 
 priv fn Page.listed(mut p: Page, all: Vec<Row>) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.bars.facts.canvases = [bars.Canvas { name: r.name.clone(), title: r.title.clone(), changed: r.changed, items: r.items } for r in all]
-    if !p.seats[0].name.is_none() { return }
+    if !p.seats[0].name.is_none() || p.net.sent.any({ s => s.what is .Make { .. } }) { return }
     if p.bars.facts.canvases.get_view(0) is .Some(c) { p.go(c.name.clone(), false) } else { p.ask(Name.none(), .Make { link: false }, "", .Some("{\"title\":\"\"}")) }
 }
 

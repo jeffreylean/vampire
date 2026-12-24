@@ -42,11 +42,28 @@ fn World.agent(mut w: World, name: str, key: str, move ops: Vec<board.Op>) needs
 
 fn World.board(w: World, name: str) -> board.Board { board.replay(w.logs.get(name) ?? [], std.u64.MAX, pixel.Measure.even()) }
 
+fn World.make(mut w: World, move log: Vec<board.Entry>) -> str {
+    let name = "new-${w.logs.len()}"
+    w.logs.insert(name.clone(), move log)
+    "{\"name\":\"$name\",\"title\":\"\"}"
+}
+
+fn World.trash(mut w: World, name: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let _ = w.logs.remove(name)
+    if w.live == name { let _ = w.p.tell(.Stream { event: "gone", text: "{}" }) }
+}
+
 fn World.reply(mut w: World, move url: str, move body: str) -> (u32, str) needs { Browser, std.sys.Clock, std.sys.Random } {
     let parts = url.replace("/api/canvases", "").split("/")
+    if parts.len() < 2 && !body.is_empty() { return (200, w.make([])) }
     if parts.len() < 2 { return (200, "[${std.text.join(["{\"name\":\"$n\",\"title\":\"\",\"changed\":0,\"items\":0}" for n in w.logs.keys() if n != SHELF], ",")}]") }
     let name = parts[1]
     let .Some(log) = w.logs.lookup(name) else { return (404, "{\"error\":\"none\"}") }
+    if parts.len() > 2 && parts[2] == "copy" { return (200, w.make(log.clone())) }
+    if parts.len() > 2 && parts[2] == "trash" {
+        w.trash(name)
+        return (200, "{}")
+    }
     let out = std.bytes.Bytes.new()
     if parts.len() == 2 {
         w.board(name).write(name, log.len(), last_t(log), mut out)
@@ -389,6 +406,26 @@ test "an address that can't be a canvas's name is said, and goes into no request
             w.rest()
             assert w.p.seats[0].name.text == "plan" && Asked.store().contains("last=plan")
             assert !w.gone_for.any({ s => s.contains(odd) })
+        }
+    }
+}
+
+test "throwing away the only canvas makes one new one" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for news_first in [true, false] {
+            let w = World.new(["a"])
+            w.open("a")
+            w.rest()
+            w.p.grant(.Trash { name: "a" })
+            w.listen()
+            let trash = w.asks[0].clone()
+            w.asks = []
+            if !news_first { w.live = "" }
+            let (status, text) = w.reply_to(trash)
+            w.p.answer((std.num.parse_u64(trash.split(" ")[0]) ?? 0).to_u32(), status, text)
+            if !news_first { let _ = w.p.tell(.Stream { event: "gone", text: "{}" }) }
+            w.rest()
+            assert w.logs.keys() == ["new-0"] && w.p.seats[0].name.text == "new-0"
         }
     }
 }
