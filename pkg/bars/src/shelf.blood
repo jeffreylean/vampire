@@ -97,15 +97,15 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
         let k = (room.w / t.box.w.max(1.0)).min(room.h / t.box.h.max(1.0)).min(1.0)
         let (mid, on) = (board.center(at), board.center(t.box))
         p.plates([q.clone() for q in t.plates], pixel.pt(mid.x - on.x * k, mid.y - on.y * k), k, inset(at, 1.0))
-        if over || b.facts.touch {
-            let s: f32 = if b.facts.touch { 44.0 } else { 26.0 }
-            let corner = box(at.x + at.w - s, at.y, s, s)
-            let knob = box(at.x + at.w - 24.0, at.y + 4.0, 20.0, 20.0)
+        let shown = over || b.facts.touch || b.is_lit(.Shelf, .Take { id: t.id.clone() }) || b.is_lit(.Shelf, .Unstow { id: t.id.clone() })
+        let s: f32 = if !shown { 0.0 } else if b.facts.touch { 44.0 } else { 26.0 }
+        let knob = box(at.x + at.w - 24.0, at.y + 4.0, 20.0, 20.0)
+        if shown {
             p.fill(knob, 10.0, c.card)
             p.ring(knob, 10.0, 1.0, b.tone(0.2))
-            let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Take ${called_by(b.things.of, t)} off the shelf", box: corner }, .Bare)
-            p.icon(.Close, board.center(knob), 13.0, ink)
         }
+        let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Take ${called_by(b.things.of, t)} off the shelf", box: box(at.x + at.w - s, at.y, s, s) }, .Bare)
+        if shown { p.icon(.Close, board.center(knob), 13.0, ink) }
     }
     b.back(mut p, sheet, 12.0)
     b.roll(mut p, box(x + 1.0, from, w - 2.0, h - 1.0), full, by)

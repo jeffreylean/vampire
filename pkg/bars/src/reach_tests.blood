@@ -61,6 +61,7 @@ test "every button there is can have the keys, and is in view when it has them" 
                 if shelf { s.b.show_shelf(true) } else if v.w < 500.0 { assert s.press("Style") }
                 let _ = s.frame(16)
                 let all = [x.spot.clone() for x in s.b.buttons()]
+                assert !shelf || all.any({ x => x.does is .Unstow { .. } })
                 for x in all {
                     s.b.reach(.Some(x.clone()), mut s.d)
                     let _ = s.frame(16)
