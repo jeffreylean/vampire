@@ -142,12 +142,12 @@ priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { 
         let shown = b.tip is .Some(h) && h.up
         b.tip = if hinted && b.hover is .Some(h) { .Some(Hint { does: h.clone(), since: b.now, up: shown }) } else { .None }
         if line && b.is_list() {
-            let radial = b.showing_disc()
+            let is_beside_a_list = b.has_side() && !b.round_menu()
             let now = b.now
             b.in_front() { mut f =>
                 f.on = .None
                 f.soon = if sub is .Some(m) && f.sub != sub { .Some((m, now)) } else { .None }
-                if !radial && sub is .None { f.sub = .None }
+                if is_beside_a_list && sub is .None { f.sub = .None }
             }
         }
     }
@@ -349,7 +349,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         }
         .Beside { menu } => b.open_beside(menu)
         .Back => b.in_front() { mut f => f.sub = .None }
-        .Close => b.shut(mut d)
+        .Close => if b.is_open(.Link) { b.drop_front() } else { b.shut(mut d) }
         .Light => {
             b.shut(mut d)
             b.wishes.push(.Light { dark: !b.facts.dark })
@@ -425,7 +425,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         .Some { picked } => b.some = picked
         .Night { dark } => b.night = dark
         .Save => {
-            b.wishes.push(.Save { as: b.file, picked: b.some, dark: b.night })
+            b.wishes.push(.Save { as: b.file, picked: b.of_picked(d), dark: b.night })
             b.shut(mut d)
         }
         .SaveAs { file, picked } => {
@@ -434,7 +434,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         }
         .CopyPicture => {
             let sheet = b.is_open(.Export)
-            b.wishes.push(if sheet { .CopyPicture { picked: b.some, dark: b.night } } else { .CopyPicture { picked: d.picked.len() > 0, dark: b.facts.dark } })
+            b.wishes.push(if sheet { .CopyPicture { picked: b.of_picked(d), dark: b.night } } else { .CopyPicture { picked: d.picked.len() > 0, dark: b.facts.dark } })
             b.shut(mut d)
         }
     }

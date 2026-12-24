@@ -53,7 +53,8 @@ fn icon_of(a: desk.Act) -> Icon {
         .ZoomFit => .Fit
         .ZoomPicked => .Zoomed
         .Grid => .Frame
-        .GridSnap | .Snap => .Tick
+        .Snap => .Magnet
+        .GridSnap => .Crossing
         .Search => .Find
         .Shelf => .Shelf
         .Help => .Keys

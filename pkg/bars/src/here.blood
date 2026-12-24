@@ -104,7 +104,7 @@ priv fn Bars.settle(b: Bars, mut d: desk.Desk) {
     let .Some(f) = b.here.front else { return }
     let words = f.words.trim()
     if f.field is .Some(.Rename) { if !words.is_empty() && words != d.shown.title { d.rename(words) } } else if f.what is .Link && desk.read_link(words) is .Link { to, .. } {
-        if d.only_picked() is .Some(i) && i.link == "$to" { return }
+        if d.only_picked() is .Some(i) && (i.link == "$to" || i.link == words) { return }
         d.set_link(words, words)
     }
 }

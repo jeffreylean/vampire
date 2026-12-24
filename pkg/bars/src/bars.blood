@@ -313,7 +313,7 @@ pub fn Bars.buttons(b: Bars) -> Vec<Button> {
         for t in p.taps {
             let at = p.seen(t)
             if t.rolls && p.roll is .Some(r) { at.y = at.y.min(r.box.y + r.box.h) }
-            if at.w > 0.0 && at.h > 0.0 && b.pane_at(board.center(at)) is .Some(k) && k != i { continue }
+            if at.w > 0.0 && at.h > 0.0 && b.pane_at(board.center(at)) is .Some(k) && k != i && !(b.panes[k].name is .Note) { continue }
             let spot = Spot { pane: p.name, does: t.does.clone() }
             out.push(Button { label: t.label.clone(), box: at, on: t.on, off: t.off, lit: lit is .Some(s) && s == spot, depth: if p.name is .Pop | .Sub { .Front } else if front { .Behind } else { .Bar }, level: t.level.clone(), spot: move spot })
         }

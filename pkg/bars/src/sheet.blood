@@ -166,9 +166,10 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let pad = 8.0
     let inner = w - pad * 2.0
     let had: str = if d.only_picked() is .Some(i) { i.link.clone() } else { "" }
-    b.say(mut p, if d.picked.len() == 0 { "Put a link here" } else if had.is_empty() { "Link this to" } else { "Change the link" }, at.x + pad + 8.0, at.y + 22.0, 19.0, BOOK, b.letter())
-    b.blank(mut p, .Link, box(at.x + pad, at.y + 40.0, inner, TAP))
-    let y = at.y + 40.0 + TAP + 6.0
+    b.say(mut p, if d.picked.len() == 0 { "Put a link here" } else if had.is_empty() { "Link this to" } else { "Change the link" }, at.x + pad + 8.0, at.y + 26.0, 19.0, BOOK, b.letter())
+    b.icon_tap(mut p, .Close, Tap { does: .Close, label: "Close", box: box(at.x + w - TAP - 4.0, at.y + 4.0, TAP, TAP) }, .Bar)
+    b.blank(mut p, .Link, box(at.x + pad, at.y + 50.0, inner, TAP))
+    let y = at.y + 50.0 + TAP + 6.0
     let from = y
     let read = desk.read_link(f.words)
     let list: Vec<(Do, Icon, str, str)> = []
@@ -212,6 +213,8 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
 
 const FILES: [(File, str); 3] = [(.Png, "PNG"), (.Svg, "SVG"), (.Pdf, "PDF")]
 
+fn Bars.of_picked(b: Bars, d: desk.Desk) -> bool { b.some && d.picked.len() > 0 }
+
 priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     let p = Pane.new(.Pop)
     let (w, pad) = (268.0f32, 12.0f32)
@@ -219,10 +222,10 @@ priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     let top = (b.page.y - 299.0).min(80.0).max(EDGE)
     let y = top + pad
     let inner = w - pad * 2.0
-    let some = d.picked.len() > 0
+    let some = b.of_picked(d)
     let parts: Vec<(str, Vec<(Do, str, bool, bool)>)> = [
         ("Save as", [(.As { file: f.0 }, f.1.clone(), b.file == f.0, false) for f in FILES])
-        ("Of", [(.Some { picked: false }, "Everything", !b.some, false), (.Some { picked: true }, "Selection", b.some && some, !some)])
+        ("Of", [(.Some { picked: false }, "Everything", !some, false), (.Some { picked: true }, "Selection", some, d.picked.len() == 0)])
         ("In", [(.Night { dark: false }, "Day colours", !b.night, false), (.Night { dark: true }, "Night colours", b.night, false)])
     ]
     for part in parts {

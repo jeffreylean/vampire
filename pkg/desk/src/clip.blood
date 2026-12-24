@@ -173,6 +173,7 @@ pub fn Desk.set_link(mut d: Desk, link: str, title: str) {
         d.put_one(move i)
         return
     }
+    if !d.any_free() { return d.asks.push(.Refused { why: "what you selected is locked" }) }
     let i = board.Item.new("", .Rect)
     i.link = move to
     d.commit(d.style_ops(board.Patch.of(move i, [.Link])))

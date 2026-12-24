@@ -18,6 +18,43 @@ test "every tool has a button that takes it in hand, and is on while it is there
     }
 }
 
+test "only what is on has a tick" { assert !desk.ACTS.any({ r => icon_of(r.act) is .Tick }) }
+
+test "a long hint takes as many lines as it needs to stay on the page" {
+    provide { std.sys.Clock.Test } {
+        for page in PAGES {
+            let s = sit(PAIR, page.0, page.1)?
+            s.b.facts.link = .Away
+            let _ = s.frame(16)
+            let _ = s.point(s.at("The server can’t be reached. Your work is kept here and sent later"))
+            let _ = s.frame(1000)
+            let _ = s.frame(16)
+            let tip = s.b.panes[s.b.panes.len() - 1]
+            assert tip.name is .Tip && tip.box.x >= 0.0 && tip.box.x + tip.box.w <= page.0 && (tip.box.h > 28.0) == (page.0 < 420.0)
+        }
+    }
+}
+
+test "a menu that opened in place of the wheel stays while the pointer goes over its lines" {
+    provide { std.sys.Clock.Test } {
+        for page in PAGES {
+            for (menu, line) in [("Arrange", "Bring to front"), ("Flip", "Flip across"), ("Link", "Add a link…"), ("Export", "Save as SVG")] {
+                let s = sit(PAIR, page.0, page.1)?
+                s.d.pick(["a"])
+                s.b.ask(.Menu { at: pixel.pt(page.0 * 0.5, page.1 * 0.5) }, mut s.d)
+                let _ = s.frame(16)
+                let sub = [x.clone() for x in s.b.buttons() if x.label == menu && x.depth is .Front]
+                s.click(board.center(sub[0].box), 0)
+                let lines = [x.clone() for x in s.b.buttons() if x.label == line && x.depth is .Front]
+                assert "$menu ${page.0} ${page.1} ${lines.len()}" == "$menu ${page.0} ${page.1} 1"
+                let _ = s.point(board.center(lines[0].box))
+                let _ = s.frame(200)
+                assert "$menu ${page.0} ${page.1} ${[x.clone() for x in s.b.buttons() if x.label == line && x.depth is .Front].len()}" == "$menu ${page.0} ${page.1} 1"
+            }
+        }
+    }
+}
+
 test "undo, zoom and keep" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?

@@ -214,16 +214,18 @@ priv fn Bars.hint(b: Bars) -> Option<Pane> {
     let p = Pane.new(.Tip)
     let c = b.palette
     let (dark, light) = if c.dark { (c.text, c.ground) } else { (c.text, c.card) }
-    let name = b.wide(t.label, 12.5, 0)
     let keys = if t.keys.is_empty() { 0.0 } else { b.wide(t.keys, 12.0, 0) + 10.0 }
-    let (w, hi): (f32, f32) = (name + keys + 20.0, 28.0)
+    let rows = b.measure.rows(0, 12.5, b.page.x - 32.0 - keys, t.label)
+    let name: f32 = 0.0
+    for r in rows { name = name.max(r.w) }
+    let (w, hi): (f32, f32) = (name + keys + 20.0, 12.0 + rows.len().to_f32() * 16.0)
     let mid = board.center(t.box).x
     let above = from.box.y > b.page.y * 0.5 || t.box.y + t.box.h + hi + 14.0 > b.page.y
     let y = if above { t.box.y - hi - 10.0 } else { t.box.y + t.box.h + 10.0 }
     let x = (mid - w * 0.5).min(b.page.x - 6.0 - w).max(6.0).round()
     p.fill(box(x, y, w, hi), 7.0, dark)
     b.fang(mut p, mid.max(x + 10.0).min(x + w - 10.0), if above { y + hi } else { y }, !above, dark, .None)
-    b.say(mut p, t.label, x + 10.0, y + hi * 0.5, 12.5, 0, light)
+    for i in 0..rows.len() { b.say(mut p, t.label[rows[i].from..rows[i].to], x + 10.0, y + 14.0 + i.to_f32() * 16.0, 12.5, 0, light) }
     if keys > 0.0 { b.say(mut p, t.keys, x + 20.0 + name, y + hi * 0.5, 12.0, 0, look.blend(dark, light, 0.62)) }
     p.box = box(x, y, w, hi)
     .Some(move p)

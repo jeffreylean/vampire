@@ -151,7 +151,7 @@ fn act_for(key: str, code: str, mods: Mods) -> Option<Act> {
 pub fn Desk.can(d: Desk, a: Act) -> bool {
     if d.is_dragging() { return a is .Leave | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .Snap | .GridSnap }
     match a {
-        .Use { .. } | .Keep | .Paste | .SelectAll | .Link | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .GridSnap | .Snap | .Search | .Shelf | .Help => true
+        .Use { .. } | .Keep | .Paste | .SelectAll | .ZoomIn | .ZoomOut | .ZoomFull | .ZoomFit | .Grid | .GridSnap | .Snap | .Search | .Shelf | .Help => true
         .Undo => d.sync.undos.len() > 0
         .Redo => d.sync.redos.len() > 0
         .Copy | .Lock | .CopyStyle | .ZoomPicked => d.picked.len() > 0
@@ -164,6 +164,7 @@ pub fn Desk.can(d: Desk, a: Act) -> bool {
             for id in d.picked.items_view() { if d.shown.find(id) is .Some(s) && !d.group_of(d.shown.slots[s].item).is_empty() { return true } }
             false
         }
+        .Link => d.picked.len() == 0 || d.any_free()
         .OpenLink => d.only_picked() is .Some(i) && !i.link.is_empty()
         .Align { .. } => d.any_free() && d.parts().len() > 1
         .Spread { .. } => d.any_free() && d.parts().len() > 2
@@ -248,7 +249,7 @@ pub fn Desk.act(mut d: Desk, a: Act) {
 }
 
 /// Whether something that isn't locked is selected.
-priv fn Desk.any_free(d: Desk) -> bool {
+fn Desk.any_free(d: Desk) -> bool {
     for id in d.picked.items_view() { if d.shown.find(id) is .Some(_) && !d.locked(id) { return true } }
     false
 }

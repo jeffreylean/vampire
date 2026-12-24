@@ -84,6 +84,42 @@ test "the link sheet says where an address leads, or why it can't, and Enter doe
     }
 }
 
+test "the link sheet is left without linking by its Close, and leaves a link alone that nobody touched" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(r#"{"id":"a","kind":"rect","x":400,"y":300,"link":"https://example.com/a b"}"#, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        assert !s.key("k", CMD) && s.b.field() is .Some(f) && f.text == "https://example.com/a b"
+        s.click(pixel.pt(900.0, 700.0), 0)
+        assert s.front() is .None && s.undos() == 0
+        s.d.pick(["a"])
+        assert !s.key("k", CMD) && s.type("example.com") && s.press("Close") && s.front() is .None && s.undos() == 0
+    }
+}
+
+test "a link for something locked isn't offered, and is refused aloud if it was locked meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        assert !s.key("k", CMD) && s.type("example.com")
+        s.d.act(.Lock)
+        assert s.key("Enter", NONE) && s.item("a").link.is_empty()
+        let _ = s.frame(16)
+        assert s.button("Close the message") is .Some(_) && !s.key("k", CMD) && s.front() is .None
+    }
+}
+
+test "what a message lies over stays within reach of the keys" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 320.0, 320.0)?
+        s.d.pick(["a"])
+        assert !s.key("k", CMD)
+        let labels = [x.label.clone() for x in s.b.buttons() if x.depth is .Front]
+        s.b.ask(.Refused { why: "the canvas is full" }, mut s.d)
+        let _ = s.frame(16)
+        assert labels.len() > 3 && [x.label.clone() for x in s.b.buttons() if x.depth is .Front] == labels
+    }
+}
+
 const SHELF: str = r#"{"id":"n","kind":"note","x":0,"y":0,"w":100,"h":100,"text":"To do"},{"id":"g1","kind":"card","x":300,"y":0,"w":120,"text":"One","group":"g"},{"id":"g2","kind":"card","x":500,"y":0,"w":120,"text":"Two","group":"g"},{"id":"gw","kind":"arrow","from":"g1","to":"g2","group":"g"},{"id":"f","kind":"frame","x":0,"y":300,"w":300,"h":200,"text":"Week"},{"id":"in","kind":"rect","x":50,"y":350,"w":50,"h":50}"#
 
 test "things from the shelf, by pressing and by dragging" {
@@ -228,6 +264,11 @@ test "saving a file and copying a picture" {
         s.d.pick(["a"])
         let _ = s.frame(16)
         assert s.press("Export") && s.is_on("Selection") && s.is_on("Day colours") && s.press("Copy as a picture") && s.wishes.contains(.CopyPicture { picked: true, dark: false })
+        assert s.press("Export")
+        s.d.pick([])
+        let _ = s.frame(16)
+        assert s.is_on("Everything") && !s.is_on("Selection") && s.press("Save SVG") && s.wishes[s.wishes.len() - 1] == Wish.Save { as: .Svg, picked: false, dark: false }
+        s.d.pick(["a"])
         s.click(s.over("a"), 2)
         let line = [x.clone() for x in s.b.buttons() if x.label == "Export"]
         s.click(board.center(line[line.len() - 1].box), 0)
