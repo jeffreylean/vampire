@@ -47,6 +47,36 @@ test "a canvas is the same after a restart, and goes on from there" {
     }
 }
 
+fn text_of(mut s: Store, name: str, n: Option<u64>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    s.write(name, n, mut out)?
+    std.text.from_utf8_lossy(out)
+}
+
+test "a canvas can be had as it was after each of its entries, also after a restart, but not after one it never had" {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
+        let tmp = std.r#test.TempDir.with_prefix("vampire")?
+        defer tmp.close()?
+        let s = Store.new(tmp.path())?
+        set_clock(3)
+        let _ = s.make("C")?
+        let was: Vec<str> = [text_of(mut s, "c", .None)?]
+        for ops in [r#"{"op":"put","item":{"id":"a","kind":"card","text":"é"}}"#, r#"{"op":"put","item":{"id":"b"}},{"op":"title","to":"D"}"#, r#"{"op":"set","id":"a","to":{"x":5}}"#, r#"{"op":"del","id":"a"}"#] {
+            set_clock(10 * was.len())
+            let _ = s.add("c", board.Entry.read("{\"by\":\"me\",\"ops\":[$ops]}")?)?
+            was.push(text_of(mut s, "c", .None)?)
+        }
+        for restarted in [false, true] {
+            if restarted { s = Store.new(tmp.path())? }
+            for i in 0..was.len() { assert text_of(mut s, "c", .Some(i + 1))? == was[i] }
+            assert text_of(mut s, "c", .Some(0))? == r#"{"name":"c","title":"","n":0,"t":0,"items":[]}"#
+            let refused = try { text_of(mut s, "c", .Some(6))? } catch { Refusal { status, why } => "$status $why", _ => ? }
+            assert refused == "400 \"at\" is 6; the last entry is 5"
+        }
+        assert was[2].contains("\"n\":3,\"t\":20") && text_of(mut s, "c", .None)? == was[4]
+    }
+}
+
 test "a request sent twice is taken once, also after a restart" {
     provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?

@@ -225,6 +225,7 @@ What a browser marks as asked by another site (`Sec-Fetch-Site`) is refused too,
 | `POST /api/canvases/:name/trash` | moves its folder to `trash/`: `{}` |
 | `POST /api/canvases/:name/copy` | makes a copy: `{"name", "title"}` |
 | `GET /api/canvases/:name` | `{"name", "title", "n", "t", "items": [...]}`, with the `n` and `t` of the last entry |
+| `GET /api/canvases/:name?at=n` | the same as it was after entry `n`, with the `n` and `t` of that entry; 400 `{"error"}` if there has been no such entry |
 | `GET /api/canvases/:name/log?after=n` | the entries after `n`, a JSON array |
 | `POST /api/canvases/:name/ops` `{"by", "turn", "key", "ops"}` | `{"n", "t"}`, or 400 `{"error"}` naming the op and field |
 | `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n", "t"}`, the last entry the canvas has; then an `entry` event for each entry; `gone` when it goes to the trash |

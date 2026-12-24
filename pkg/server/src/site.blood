@@ -127,13 +127,12 @@ priv fn answer(room: std.sync.Shared<std.sync.Mutex<Room>>, web: str, meta: http
             LIST => encoded(r.store.list()?)
             MAKE => encoded(r.store.make(title_in(req.body_bytes())?)?)
             READ => {
-                let i = r.store.at(name)?
                 let out = std.bytes.Bytes.new()
-                r.store.open[i].board.write(name, r.store.open[i].n(), r.store.open[i].t, mut out)
+                r.store.write(name, number_in(req.query(), "at")?, mut out)?
                 json(200, out.into_vec())
             }
             LOG => {
-                let n = after_in(req.query())?
+                let n = number_in(req.query(), "after")? ?? 0
                 let i = r.store.at(name)?
                 json(200, r.store.open[i].after(n)?)
             }
@@ -207,12 +206,13 @@ priv fn title_in(body: [u8]) -> str fails { Refusal } {
     move title
 }
 
-priv fn after_in(query: [u8]) -> u64 fails { Refusal } {
-    if query.len() == 0 { return 0 }
+/// The number in a query like `after=12`, if there is one.
+priv fn number_in(query: [u8], name: str) -> Option<u64> fails { Refusal } {
+    if query.len() == 0 { return .None }
     let text = std.text.from_utf8_lossy(query)
-    let wrong = Refusal { status: 400, why: "the query is \"$text\"; it can be after= and a whole number from 0" }
-    if !text.starts_with("after=") { fail wrong }
-    std.num.parse_u64(text[6..]) catch { std.Malformed { .. } | std.Overflow { .. } => fail wrong }
+    let wrong = Refusal { status: 400, why: "the query is \"$text\"; it can be $name= and a whole number from 0" }
+    if !text.starts_with("$name=") { fail wrong }
+    .Some(std.num.parse_u64(text[name.len() + 1..]) catch { std.Malformed { .. } | std.Overflow { .. } => fail wrong })
 }
 
 /// One of the page's own files. `path` may be anything: only plain names, one below the other, get

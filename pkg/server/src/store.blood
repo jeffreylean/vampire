@@ -91,6 +91,23 @@ fn Store.add(mut s: Store, name: str, move e: board.Entry) -> (Taken, Option<str
     }
 }
 
+/// Write a canvas as it is, or as it was after its `n`th entry.
+fn Store.write(mut s: Store, name: str, n: Option<u64>, mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
+    let i = s.at(name)?
+    let last = s.open[i].n()
+    let at = n ?? last
+    if at > last { fail Refusal { status: 400, why: "\"at\" is $at; the last entry is $last" } }
+    if at == last {
+        s.open[i].board.write(name, at, s.open[i].t, mut out)
+        return
+    }
+    let then = s.open[i].as_of(at) catch {
+        board.Bad { why } => fail Refusal { status: 500, why: "the log was changed while it was read: $why" }
+        _ => ?
+    }
+    then.board.write(name, at, then.t, mut out)
+}
+
 /// Every canvas, the one changed last first. Only logs changed since the last time are read.
 fn Store.list(mut s: Store) -> Vec<Row> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let out: Vec<Row> = []
