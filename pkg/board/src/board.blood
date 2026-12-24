@@ -224,8 +224,8 @@ priv fn named(ops: Vec<Op>) -> Set<str> {
     move out
 }
 
-/// What some ops did, kept for undoing them.
-pub struct Deed { changed: Vec<str>, was: Vec<Was>, title: (str, str) }
+/// What some ops did, kept for undoing them. It has each item once.
+pub struct Deed { changed: Vec<str>, priv was: Vec<Was>, title: (str, str) }
 
 /// An item before some ops and after them; `.None` where it wasn't there. `gap` says where it lay
 /// if they moved it to another layer or took it away.

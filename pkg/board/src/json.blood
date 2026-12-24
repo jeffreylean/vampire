@@ -190,6 +190,7 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
     check_length("title", title.0, TITLE_MAX)?
     check_length("title", title.1, TITLE_MAX)?
     let (changed, was): (Vec<str>, Vec<Was>) = ([], [])
+    let named: Set<str> = Set.new()
     let list = list_in(n, "was")?
     let it = list.elems()
     while it.next(list) is .Some(w) {
@@ -203,11 +204,13 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
             .Set { to } => {
                 let i = before.clone() ?? fail Bad { why: "\"before\" is missing" }
                 let _ = i.patch(to)
-                (i.id.clone(), .Some(i))
+                (to.item.id.clone(), .Some(i))
             }
             .Del { id } => (id.clone(), .None)
             .Title { to: _ } => fail Bad { why: "\"then\" is a title" }
         }
+        if before is .Some(i) && i.id != id { fail Bad { why: "\"then\" is about item \"$id\", \"before\" about \"${i.id}\"" } }
+        if !named.insert(id.clone()) { fail Bad { why: "\"was\" has item \"$id\" twice" } }
         let gap: Option<Gap> = .None
         if w.get("between") is .Some(_) {
             let g = two_texts(w, "between")?
