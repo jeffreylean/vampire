@@ -135,7 +135,7 @@ pub fn Desk.paste(mut d: Desk, text: str, at: pixel.Pt) {
     let words = text.trim().replace("\r\n", "\n")
     i.text = cut_at(words, board.TEXT_MAX.to_u64())
     if i.text.len() < words.len() { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
-    if words.contains("://") && is_word(words) && read_link(words) is .Link { to, .. } { i.link = "$to" }
+    if words.contains("://") && board.is_word(words) && read_link(words) is .Link { to, .. } { i.link = "$to" }
     if i.fit(d.shown.measure).w > 640.0 { i.w = 640.0 }
     d.put_one(move i, at)
 }

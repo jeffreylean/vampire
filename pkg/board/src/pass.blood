@@ -98,7 +98,7 @@ priv fn Form.can(f: Form, most: u64) -> str {
     let what = match f {
         .Any => "a text"
         .Path => "names of a-z A-Z 0-9 _ - . with / between them"
-        .Link => "\"\", an address that starts with https://, http:// or mailto:, or canvas:<name>"
+        .Link => "\"\", an address without spaces that starts with https://, http:// or mailto:, or canvas:<name>"
         .File => "a file's name of a-z A-Z 0-9 _ - . that doesn't start with a dot"
     }
     "$what, at most $most bytes"
@@ -108,7 +108,7 @@ priv fn Form.fits(f: Form, s: str) -> bool {
     match f {
         .Any => true
         .Path => is_path(s)
-        .Link => s.starts_with("https://") || s.starts_with("http://") || s.starts_with("mailto:") || s.starts_with("canvas:") && is_name(s[7..])
+        .Link => s.starts_with("canvas:") && is_name(s[7..]) || ["https://", "http://", "mailto:"].any({ scheme => s.starts_with(scheme) && is_word(s[scheme.len()..]) })
         .File => is_name(s) && !s.starts_with(".")
     }
 }
@@ -308,6 +308,12 @@ fn names_text(names: [str]) -> str {
         out.push(n)
     }
     move out
+}
+
+/// Whether this has something in it, and no white space or control character.
+pub fn is_word(s: view str) -> bool {
+    for c in s.chars() { if c < 32 || c == 127 || std.text.is_whitespace(std.text.Char(c)) { return false } }
+    !s.is_empty()
 }
 
 priv fn is_name(s: view str) -> bool {

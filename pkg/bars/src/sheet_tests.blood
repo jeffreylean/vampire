@@ -104,9 +104,9 @@ test "the link sheet says where an address leads, or why it can't, and Enter doe
 
 test "the link sheet is left without linking by its Close, and leaves a link alone that nobody touched" {
     provide { std.sys.Clock.Test } {
-        let s = sit(r#"{"id":"a","kind":"rect","x":400,"y":300,"link":"https://example.com/a b"}"#, 1280.0, 1000.0)?
+        let s = sit(r#"{"id":"a","kind":"rect","x":400,"y":300,"link":"https:///example.com/a"}"#, 1280.0, 1000.0)?
         s.d.pick(["a"])
-        assert !s.key("k", CMD) && s.b.field() is .Some(f) && f.text == "https://example.com/a b"
+        assert !s.key("k", CMD) && s.b.field() is .Some(f) && f.text == "https:///example.com/a"
         s.click(pixel.pt(900.0, 700.0), 0)
         assert s.front() is .None && s.undos() == 0
         s.d.pick(["a"])

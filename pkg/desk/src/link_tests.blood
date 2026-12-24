@@ -11,7 +11,7 @@ fn shown_of(t: Typed) -> str {
 test "what is typed as a link is read as people mean it" {
     for q in [
         ("https://example.com/a?b=c#d", "https://example.com/a?b=c#d"), ("HTTPS://EXAMPLE.COM", "https://EXAMPLE.COM"), ("http://intranet", "http://intranet")
-        ("https://example.com/a b", "https://example.com/a%20b"), ("http:example.com", "http://example.com"), ("http://[::1]:3000/x", "http://[::1]:3000/x")
+        ("https://example.com/a b", "https://example.com/a%20b"), ("http:example.com", "http://example.com"), ("https://a.b/c\u{a0}d\u{7f}", "https://a.b/c%c2%a0d%7f"), ("http://[::1]:3000/x", "http://[::1]:3000/x")
         (" example.com ", "https://example.com"), ("www.example.com/page?x=1#y", "https://www.example.com/page?x=1#y"), ("example.com:8443/x", "https://example.com:8443/x"), ("//example.com", "https://example.com"), ("bücher.de", "https://bücher.de")
         ("localhost", "http://localhost"), ("localhost:3000/x", "http://localhost:3000/x"), ("app.localhost:3000", "http://app.localhost:3000"), ("192.168.1.7:8080/x", "http://192.168.1.7:8080/x")
         ("me@example.com", "mailto:me@example.com"), ("mailto:me@example.com?subject=a b", "mailto:me@example.com?subject=a%20b"), ("MAILTO:me@example.com", "mailto:me@example.com")
@@ -40,8 +40,7 @@ fn anything_typed(mut t: std.Tape) -> str {
 }
 
 fn is_sound(to: str, leads: Leads) -> bool {
-    for c in to.chars() { if c <= 32 || c == 127 { return false } }
-    to.len() <= 2000 && match leads {
+    board.is_word(to) && to.len() <= 2000 && match leads {
         .Web => {
             let from: u64 = if to.starts_with("https://") { 8 } else { 7 }
             let first = if from < to.len() { to.byte(from) } else { '/' }

@@ -26,7 +26,7 @@ pub fn read_link(typed: str) -> Typed {
         "https" | "http" => {
             let from = 0u64
             while from < rest.len() && (rest.byte(from) == '/' || rest.byte(from) == '\\') { from += 1 }
-            if is_word(upto(rest[from..], "/?#")) { link("$scheme://${escaped(rest[from..])}", .Web) } else { .Refused { why: "$scheme:// needs the name of a site after it" } }
+            if board.is_word(upto(rest[from..], "/?#")) { link("$scheme://${escaped(rest[from..])}", .Web) } else { .Refused { why: "$scheme:// needs the name of a site after it" } }
         }
         "mailto" => if is_mail(upto(rest, "?")) { link("mailto:${escaped(rest)}", .Mail) } else { .Refused { why: "mailto: needs a mail address after it" } }
         "canvas" => if board.is_id(rest) { link("canvas:$rest", .Canvas) } else { .Words }
@@ -43,7 +43,7 @@ priv fn link(move to: str, leads: Leads) -> Typed {
 }
 
 priv fn bare(s: str) -> Typed {
-    if !is_word(s) { return .Words }
+    if !board.is_word(s) { return .Words }
     if is_mail(s) { return link("mailto:$s", .Mail) }
     let site = if s.starts_with("//") { s[2..] } else { s[0..] }
     if scheme_for(upto(site, "/?#")) is .Some(scheme) { link("$scheme://$site", .Web) } else { .Words }
@@ -75,7 +75,7 @@ priv fn is_number(s: view str, most: u64) -> bool {
 
 priv fn is_mail(s: view str) -> bool {
     let name = upto(s, "@")
-    if name.len() == s.len() || !is_word(name) || upto(name, "/:?#,;").len() < name.len() { return false }
+    if name.len() == s.len() || !board.is_word(name) || upto(name, "/:?#,;").len() < name.len() { return false }
     let host = s[name.len() + 1..]
     !host.contains(":") && scheme_for(host) is .Some(_)
 }
@@ -94,13 +94,17 @@ priv fn upto(s: view str, ends: str) -> view str from { s } {
     s
 }
 
-priv fn is_word(s: view str) -> bool {
-    for c in s.chars() { if c < 32 || c == 127 || std.text.is_whitespace(std.text.Char(c)) { return false } }
-    !s.is_empty()
-}
-
 priv fn escaped(s: view str) -> str {
     let out = ""
-    for c in s.chars() { if c > 32 && c != 127 { out.push_char(std.text.Char(c)) } else { out.push("%${std.enc.hex_str([c.to_u8()])}") } }
+    for c in s.chars() {
+        let one = ""
+        one.push_char(std.text.Char(c))
+        if board.is_word(one) {
+            out.push(one)
+            continue
+        }
+        let bytes: [u8] = one
+        for b in bytes { out.push("%${std.enc.hex_str([b])}") }
+    }
     move out
 }
