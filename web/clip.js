@@ -1,7 +1,7 @@
 // What goes in and out of the page besides the server's texts: the clipboard, files, the camera, and
 // letters drawn with the system's fonts.
 import { call, tell } from './wasm.js'
-import { typing } from './field.js'
+import { safe, typing } from './field.js'
 import { draw, place, trouble } from './pictures.js'
 
 // The clipboard. An event's own holds for as long as the event does; the other is asked for.
@@ -16,7 +16,6 @@ for (const name of ['copy', 'cut']) {
   })
 }
 
-const safe = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt()};`)
 const html_of = (text, page) => `<div data-vampire="${safe(page)}">${safe(text).replaceAll('\n', '<br>')}</div>`
 
 const put = async kinds => navigator.clipboard.write([new ClipboardItem(kinds)])

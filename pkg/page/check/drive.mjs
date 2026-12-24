@@ -1118,16 +1118,25 @@ async function speed(s) {
   await t.key("v")
   await post(s, name, put({ id: "log", kind: "card", x: 500, y: 300, h: undefined, text: "Log" }))
   await until("the card to be open", async () => { await t.double(600, 324); return t.eval(() => document.activeElement.id === "card") })
-  const log = Array.from({ length: 400 }, (_, i) => i % 7 ? `line ${i} of a log` : "").join("\n")
-  const held = await t.eval(log => {
-    const clipboardData = new DataTransfer(), from = performance.now()
+  const log = Array.from({ length: 6000 }, (_, i) => i % 7 ? `line ${i} of a log` : "").join("\n")
+  const [held, back] = await t.eval(log => {
+    const card = document.activeElement, clipboardData = new DataTransfer()
     clipboardData.setData("text/plain", log)
-    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
-    return performance.now() - from
+    const paste = () => {
+      const from = performance.now()
+      getSelection().collapse(card.firstChild.firstChild, 2)
+      card.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+      return performance.now() - from
+    }
+    paste()
+    for (let i = 0; i < 2; i++) document.execCommand("undo")
+    const back = card.textContent
+    return [paste(), back]
   }, log)
+  assert.equal(back, "Log", "a paste can be undone while typing")
   await t.key("Escape")
-  await until("all that was pasted", async () => (await s.items(name)).find(i => i.id === "log").text === "Log" + log)
-  console.log(`  400 lines pasted in a card: ${held.toFixed(0)} ms`)
+  await until("all that was pasted", async () => (await s.items(name)).find(i => i.id === "log").text === `Lo${log}g`)
+  console.log(`  6,000 lines pasted in a card: ${held.toFixed(0)} ms`)
   await post(s, name, { op: "del", id: "log" })
   await time("panning", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, i % 20 < 10 ? 9 : -9, 7) })
   await time("zooming, a whole new frame", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, 0, i % 20 < 10 ? 12 : -12, META) })
@@ -1138,7 +1147,7 @@ async function speed(s) {
   assert.deepEqual(t.errors, [])
   for (const what of ["dragging an item", "drawing a stroke", "panning"]) assert(rows[what] < 6, `${what} takes ${rows[what]} ms`)
   assert(rows["zooming, a whole new frame"] < 20)
-  assert(held < 400, `pasting takes ${held} ms`)
+  assert(held < 1000, `pasting takes ${held} ms`)
 }
 
 const began = Date.now()

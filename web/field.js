@@ -29,6 +29,7 @@ function base(size, bold) {
 document.fonts.load('400 16px Inter')
 document.fonts.load('600 16px Inter')
 
+export const safe = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt()};`)
 const lines = () => [...card.children].map(l => l.textContent)
 
 function fill(text) {
@@ -133,7 +134,25 @@ card.addEventListener('beforeinput', e => {
 card.addEventListener('paste', e => {
   e.preventDefault()
   pasting = true
-  document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'))
+  put_in(e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'))
   pasting = false
   settle()
 })
+
+const FEW = 100, BREAK = '<br class="Apple-interchange-newline">'
+// The browser's time for a text grows with the square of its lines, but for elements it doesn't. So of many
+// lines it gets only the ends as text, up to a line with words on either side, and then the rest as elements
+// after the first of these. BREAK has it begin a new line for them. Both can be undone.
+function put_in(text) {
+  const all = text.split('\n'), from = all.findIndex((l, i) => i && l) + 1, to = all.findLastIndex((l, i) => i < all.length - 1 && l)
+  if (!from || to - from < FEW) return document.execCommand('insertText', false, text)
+  document.execCommand('insertText', false, [...all.slice(0, from), ...all.slice(to)].join('\n'))
+  const caret = getSelection(), { focusNode, focusOffset } = caret, rest = all.slice(from, to), had = lines()
+  const last = [...card.children].findIndex(l => l.contains(focusNode)), at = last - all.length + to
+  const want = [...had.slice(0, at + 1), ...rest, ...had.slice(at + 1)].join('\n')
+  caret.selectAllChildren(card.children[at])
+  caret.collapseToEnd()
+  document.execCommand('insertHTML', false, BREAK + rest.map(l => `<div>${safe(l) || '<br>'}</div>`).join(''))
+  if (lines().join('\n') !== want) fill(want)
+  put_caret(last + rest.length, focusOffset)
+}
