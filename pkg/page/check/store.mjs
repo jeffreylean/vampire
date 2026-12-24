@@ -138,8 +138,8 @@ const parts = {
   // A page writes until the moment it goes. All it wrote is there once and in order for the next.
   async leaves(url) {
     const ways = { reload: t => t.send("Page.reload"), close: t => t.close(), away: t => t.send("Page.navigate", { url: "about:blank" }) }
-    const one = async (way, k) => {
-      const t = await open(url), name = `${way}${k}`, all = Array.from({ length: 6 }, (_, i) => `${name}-${i}`)
+    const one = async (way, k, open_too) => {
+      const t = await open(url), name = `${way}${k}${open_too ? "open" : ""}`, all = Array.from({ length: 6 }, (_, i) => `${name}-${i}`)
       await t.eval((name, all, size) => {
         const put = (...keys) => store.append({ ...entry(name), entries: keys.map(key => ({ key, text: `{"key":"${key}"}`.padEnd(size) })) })
         // These are under way when the last ones are asked for.
@@ -152,12 +152,16 @@ const parts = {
         put(all[0], all[1])
       }, name, all, [0, 2000, 400000][k % 3])
       await ways[way](t)
-      await wait(300)
-      const u = await open(url), { log } = await u.read(name)
-      assert.deepEqual(log.split("\n").map(l => l.trim().replace(/^\d+ {"key":"(.*)"}$/, "$1")), all, `${way} ${k}`)
-      for (const x of [t, u]) await x.close().catch(() => {})
+      const there = async u => (await u.read(name)).log.split("\n").map(l => l.trim().replace(/^\d+ {"key":"(.*)"}$/, "$1"))
+      if (open_too) await until(`${name} in the tab that stayed`, async () => (await there(open_too)).length === all.length)
+      else await wait(300)
+      const u = open_too ?? await open(url)
+      assert.deepEqual(await there(u), all, name)
+      for (const x of [t, u]) if (x !== open_too) await x.close().catch(() => {})
     }
     for (let k = 0; k < 9; k++) await Promise.all(Object.keys(ways).map(way => one(way, k)))
+    // A tab that is open meanwhile has it all without a new one.
+    await Promise.all(Object.keys(ways).map(async way => { const stays = await open(url); for (let k = 0; k < 6; k++) await one(way, k, stays) }))
     const t = await open(url)
     assert.deepEqual(await t.eval(() => Object.keys(localStorage)), [])
   },

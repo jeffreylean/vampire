@@ -112,21 +112,27 @@ export const append = ({ canvas, title, changed, items, again, entries }) => ask
 export const board = (canvas, n, text) => ask({ canvas, board: { n, text } })
 export const trash = (canvas, on) => ask({ canvas, trash: on })
 
-// A page that goes can't wait for what isn't through yet, and the browser may drop it. So the next page
-// that opens keeps it. What did get there is passed over by its key.
+// A page that goes can't wait for what isn't through yet, and the browser may drop it. So the others that
+// are open keep it, or the next one that opens. What did get there is passed over by its key.
 const LEFT = 'left/'
 export function leave() {
   const all = [...now, ...asked].filter(c => !c.board)
   try { if (all.length) localStorage.setItem(LEFT + crypto.randomUUID(), JSON.stringify(all)) } catch {}
 }
 async function take_up() {
+  const canvases = []
   for (const name of Object.keys(localStorage).filter(name => name.startsWith(LEFT))) {
     const all = JSON.parse(localStorage.getItem(name) ?? '[]')
     await write(all)
     localStorage.removeItem(name)
-    for (const canvas of stirred(all)) tabs.postMessage(canvas)
+    canvases.push(...stirred(all))
   }
+  canvases.forEach(canvas => tabs.postMessage(canvas))
+  return canvases
 }
+addEventListener('storage', e => {
+  if (e.newValue && e.key.startsWith(LEFT)) take_up().then(all => all.forEach(canvas => tell({ Stirred: { canvas } }))).catch(() => {})
+})
 
 /** Tell the page of all canvases, once what was asked for before is through. */
 export async function list() {

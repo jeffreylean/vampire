@@ -668,7 +668,7 @@ const parts = {
     for (const x of [t, u]) await until("both", async () => (await x.read()).items.map(i => i.id).join() === "a,b,c")
 
     const rows = async (t, x) => { for (let i = 0; i < 4; i++) { await t.key("r"); await t.drag(x + i * 70, 20, x + 50 + i * 70, 70) } }
-    await Promise.all([rows(t, 0), rows(u, 320), ...Array.from({ length: 8 }, (_, i) => s.post(name, put({ id: `z${i}`, x: i * 70, y: 400, w: 50, h: 50 })))])
+    await Promise.all([rows(t, 60), rows(u, 380), ...Array.from({ length: 8 }, (_, i) => s.post(name, put({ id: `z${i}`, x: i * 70, y: 400, w: 50, h: 50 })))])
     await has(s, name, all => all.length === 19)
     const same = async () => { const [a, b] = await Promise.all([t, u].map(t => t.read())); return JSON.stringify(a) === JSON.stringify(b) && a }
     await until("both to show the same", same)
@@ -735,7 +735,7 @@ const parts = {
     await room(2e6)
     const { t, name } = await canvas(s), file = await red(t, 200, 100), u = await s.tab(name)
     const strokes = async (x, n) => { for (let i = 0; i < n; i++) { await t.key("r"); await t.drag(x + i * 90, 60, x + 60 + i * 90, 110) } }
-    await strokes(0, 2)
+    await strokes(60, 2)
     await has(s, name, all => all.length === 2)
     await none()
     await strokes(200, 3)
@@ -751,7 +751,7 @@ const parts = {
     await until("the picture in the other tab", async () => await u.pixel(300, 300) === "e03050")
     const log = await s.log(name), at = log.flatMap(e => e.ops).map(o => o.item?.x)
     assert.equal(new Set(log.map(e => e.key)).size, log.length)
-    assert.deepEqual(at.slice(1).map(x => Math.round(x)), [0, 90, 200, 290, 380, 200, 500], "in the order it was done")
+    assert.deepEqual(at.slice(1).map(x => Math.round(x)), [60, 150, 200, 290, 380, 200, 500], "in the order it was done")
 
     // What couldn't be kept before the page was closed is there once there is room.
     await none()

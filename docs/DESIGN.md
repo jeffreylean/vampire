@@ -282,9 +282,8 @@ every append comes back as `Unkept`. The page works as always, and tells the per
 A browser may drop what a page asks for in the moment it goes. So when `pagehide` comes, the page is told
 `Leave` and hands over all it has in that call: words that are being typed, what couldn't be kept before, and
 what waits for the shelf. JavaScript then writes every append that isn't through yet into `localStorage`, which
-is done at once, under `left/<uuid>`. Each page that opens puts what it finds there in the database before it
-reads anything. What got there after all is passed over by its key. A page that was open all the while has it
-once it is seen again, or hears of something else on that canvas.
+is done at once, under `left/<uuid>`. Other pages that are open hear of that and put it in the database, and so
+does each page that opens, before it reads anything. What got there after all is passed over by its key.
 
 ## The page's copy
 
