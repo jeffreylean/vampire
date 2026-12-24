@@ -81,28 +81,32 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
     let x = b.page.x - EDGE - w
     let pad = 12.0
     let inner = w - pad * 2.0
-    let side = b.side()
+    let side = TAP
     let head = side + 8.0
-    let keep = if d.picked.len() > 0 { b.line() + 12.0 } else { 0.0 }
+    let keep = if d.picked.len() > 0 { TAP + 12.0 } else { 0.0 }
     let across = pixel.most(((inner + 8.0) / 112.0).to_u64(), 2)
     let tile = (inner - 8.0 * (across - 1).to_f32()) / across.to_f32()
     let high = (tile * 0.72).round()
     let all = b.things.all.len()
     let full = if all == 0 { 150.0 } else { ((all + across - 1) / across).to_f32() * (high + 8.0) + 4.0 }
-    let most = (if low { ((foot - top) * 0.6).max(220.0).min(foot - top) } else { foot - top }) - head - keep
-    let h = full.min(most)
-    let y = if low { foot - h - head - keep } else { top }
-    let sheet = box(x, y, w, h + head + keep)
-    b.say(mut p, "Shelf", x + pad + 2.0, y + 4.0 + side * 0.5, 14.0, 1, c.text)
+    let most = if low { ((foot - top) * 0.6).max(220.0).min(foot - top) } else { foot - top }
+    let h = (full + head + keep).min(most)
+    let compact = h < head + keep + high + 1.0
+    let fixed = if compact { 0.0 } else { head + keep }
+    let scroll = full + head + keep - fixed
+    let by = rolled(b.rolls[1], scroll, h - fixed)
+    b.rolls[1] = by
+    let sheet = box(x, if low { foot - h } else { top }, w, h)
+    let y = if compact { sheet.y - by } else { sheet.y }
+    p.rolls(compact)
+    b.heading(mut p, "Shelf", x + pad, y + 4.0 + side * 0.5, inner - side)
     b.icon_tap(mut p, .Close, Tap { does: .Shelf, label: "Close the shelf", box: box(x + w - side - 4.0, y + 4.0, side, side) }, .Bar)
     if keep > 0.0 {
-        let t = box(x + pad, y + head, inner, b.line())
+        let t = box(x + pad, y + head, inner, TAP)
         let ink = b.tap(mut p, Tap { does: .Stow, label: "Keep the selection here", box: t }, .Quiet)
         b.say_mid(mut p, "Keep the selection here", t, 13.0, 1, ink)
     }
-    let from = y + head + keep
-    let by = rolled(b.rolls[1], full, h)
-    b.rolls[1] = by
+    let from = sheet.y + head + keep - by
     p.rolls(true)
     if all == 0 {
         p.icon(.Logo, pixel.pt(x + w * 0.5, from + 34.0), 34.0, b.tone(0.28))
@@ -112,15 +116,17 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
     }
     for i in 0..all {
         let t = b.things.all[i]
-        let at = box(x + pad + (tile + 8.0) * (i % across).to_f32(), from - by + (high + 8.0) * (i / across).to_f32(), tile, high)
+        let at = box(x + pad + (tile + 8.0) * (i % across).to_f32(), from + (high + 8.0) * (i / across).to_f32(), tile, high)
         let room = inset(at, 8.0)
         let k = (room.w / t.box.w.max(1.0)).min(room.h / t.box.h.max(1.0)).min(1.0)
         let (mid, on) = (board.center(at), board.center(t.box))
         let middle = pixel.pt(mid.x - on.x * k, mid.y - on.y * k)
         if t.off {
-            let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Put ${t.name} back on the shelf", box: at }, .Quiet)
+            let _ = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Put ${t.name} back on the shelf", box: at }, .Quiet)
             p.plates(faded(t.plates, 0.2), middle, k, inset(at, 1.0))
-            b.say_mid(mut p, "Put back", at, 13.0, 1, ink)
+            p.ring(at, 22.0, 1.0, b.engraving())
+            p.icon(.Undo, pixel.pt(mid.x, mid.y - 11.0), ICON, b.ruby())
+            b.say_mid(mut p, "Put back", box(at.x, at.y + 12.0, at.w, at.h), 16.0, BOOK, b.ruby())
             continue
         }
         let does: Do = .Take { id: t.id.clone() }
@@ -130,17 +136,17 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
         p.ring(at, 8.0, 1.0, if over { b.tone(0.4) } else { b.tone(0.12) })
         p.plates([q.clone() for q in t.plates], middle, k, inset(at, 1.0))
         let shown = over || b.facts.touch || b.is_lit(.Shelf, .Take { id: t.id.clone() }) || b.is_lit(.Shelf, .Unstow { id: t.id.clone() })
-        let s: f32 = if !shown { 0.0 } else if b.facts.touch { 44.0 } else { 26.0 }
-        let knob = box(at.x + at.w - 24.0, at.y + 4.0, 20.0, 20.0)
+        let s = if shown { TAP } else { 0.0 }
+        let knob = box(at.x + at.w - 32.0, at.y + 12.0, 20.0, 20.0)
         if shown {
             p.fill(knob, 10.0, c.card)
-            p.ring(knob, 10.0, 1.0, b.tone(0.2))
+            p.ring(knob, 10.0, 1.0, b.engraving())
         }
         let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Take ${t.name} off the shelf", box: box(at.x + at.w - s, at.y, s, s) }, .Bare)
         if shown { p.icon(.Close, board.center(knob), 13.0, ink) }
     }
     b.back(mut p, sheet, 12.0)
-    b.roll(mut p, box(x + 1.0, from, w - 2.0, h - 1.0), full, by)
+    b.roll(mut p, box(x + 1.0, sheet.y + fixed, w - 2.0, h - fixed - 1.0), scroll, by)
     move p
 }
 

@@ -1,0 +1,174 @@
+namespace bars
+
+const DIAMETER: f32 = 320.0
+priv const RADIUS: f32 = 160.0
+const GOLD: u32 = 0xc6a18c
+const FAINT: u32 = 0xb4a7b1
+
+priv const COMMANDS: [(f32, f32); 13] = [
+    (0.0, -120.0), (55.0, -106.0), (101.0, -68.0), (120.0, -20.0), (114.0, 27.0), (92.0, 75.0), (32.0, 115.0)
+    (-32.0, 115.0), (-92.0, 75.0), (-114.0, 27.0), (-120.0, -20.0), (-101.0, -68.0), (-55.0, -106.0)
+]
+
+priv const QUARTER: [(f32, f32); 4] = [(0.0, -124.0), (46.0, -114.0), (90.0, -90.0), (114.0, -46.0)]
+
+fn wheel_places(mid: pixel.Pt, tools: bool, page: pixel.Pt) -> Vec<pixel.Box>
+    requires mid.x >= RADIUS && mid.y >= RADIUS && mid.x <= page.x - RADIUS && mid.y <= page.y - RADIUS
+    ensures { taps => tools && taps.len() == 17 || !tools && taps.len() == 22 } {
+    let out: Vec<pixel.Box> = []
+    if tools {
+        for i in 0..4u64 {
+            for (x, y) in QUARTER {
+                let at = match i { 0 => pixel.pt(x, y), 1 => pixel.pt(-y, x), 2 => pixel.pt(-x, -y), _ => pixel.pt(y, -x) }
+                place(mut out, dial(board.plus(mid, at, 1.0), 22.0), page)
+            }
+        }
+    } else {
+        for (x, y) in COMMANDS { place(mut out, dial(pixel.pt(mid.x + x, mid.y + y), 22.0), page) }
+        for y in [-46.0f32, 0.0, 46.0] {
+            for x in [-46.0f32, 0.0, 46.0] {
+                if x != 0.0 || y != 0.0 { place(mut out, dial(pixel.pt(mid.x + x, mid.y + y), 22.0), page) }
+            }
+        }
+    }
+    place(mut out, dial(mid, if tools { 53.0 } else { 22.0 }), page)
+    move out
+}
+
+fn Bars.wheel_center(b: Bars, d: desk.Desk, tools: bool, f: Front) -> pixel.Pt {
+    let at = f.at ?? pixel.pt(b.page.x * 0.5, b.page.y * 0.5)
+    let mid = pixel.pt(at.x, at.y)
+    if !tools && d.shown.bounds_of(d.picked.items()) is .Some(k) {
+        let a = d.on_page(pixel.pt(k.x, k.y))
+        let z = d.on_page(pixel.pt(k.x + k.w, k.y + k.h))
+        let room = DIAMETER + EDGE
+        if a.y >= room { mid.y = a.y - RADIUS - EDGE }
+        else if z.y + room <= b.page.y { mid.y = z.y + RADIUS + EDGE }
+        else if z.x + room <= b.page.x { mid.x = z.x + RADIUS + EDGE }
+        else if a.x >= room { mid.x = a.x - RADIUS - EDGE }
+    }
+    pixel.pt(mid.x.round().max(RADIUS).min(b.page.x - RADIUS), mid.y.round().max(RADIUS).min(b.page.y - RADIUS))
+}
+
+fn Bars.disc(b: Bars, mut p: Pane, mid: pixel.Pt) {
+    p.box = dial(mid, RADIUS)
+    p.fill(p.box, RADIUS, INK)
+    for r in [160.0f32, 155.0, 84.0] { p.ring(dial(mid, r), r, 1.0, if r == RADIUS { GOLD } else { 0x796268 }) }
+    for r in [150.0f32, 77.0] {
+        p.mark(.Stroke { path: pixel.rounded(round(dial(mid, r), r)), width: 1.0, dash: .Dotted, color: GOLD, alpha: 1.0 })
+    }
+}
+
+fn Bars.hub(b: Bars, mut p: Pane, mid: pixel.Pt, title: str, compact: bool) {
+    let r: f32 = if compact { 22.0 } else { 53.0 }
+    let at = dial(mid, r)
+    p.rolls(false)
+    let hot = b.is_over(p.name, .Close) || b.is_lit(p.name, .Close)
+    p.taps.push(Tap { does: .Close, label: "Close", box: at })
+    p.ring(dial(mid, r + 5.0), r + 5.0, if hot { 2.0 } else { 1.0 }, if hot { CREAM } else { GOLD })
+    p.crescent(mid, r, BLOOD)
+    if compact { p.icon(.Close, mid, 20.0, CREAM) } else {
+        p.icon(.Close, pixel.pt(mid.x, mid.y - 14.0), 20.0, CREAM)
+        b.say_mid(mut p, b.cut(title, 19.0, BOOK, 96.0), box(mid.x - r, mid.y, r * 2.0, 26.0), 19.0, BOOK, CREAM)
+    }
+}
+
+fn Bars.spoke(b: Bars, mut p: Pane, move t: Tap, icon: Icon, label: str) {
+    let at = t.box
+    let mid = board.center(at)
+    let hot = !t.off && (b.is_over(p.name, t.does) || b.is_lit(p.name, t.does) || t.does is .Beside { menu } && b.sub() is .Some(m) && m == menu)
+    let ink = if t.off { FAINT } else if icon is .Bin { 0xff9d93 } else { CREAM }
+    p.rolls(false)
+    if hot { p.ring(at, 22.0, 1.5, GOLD) }
+    if t.on { p.crescent(mid, 20.0, BLOOD) }
+    if label.is_empty() {
+        p.icon(icon, mid, 22.0, ink)
+        t.tip = true
+    } else {
+        p.icon(icon, pixel.pt(mid.x, mid.y - 9.0), 19.0, ink)
+        let size = (43.0 / b.wide(label, 1.0, 0)).min(11.0)
+        b.say_mid(mut p, label, box(at.x, mid.y + 3.0, at.w, 16.0), size, 0, ink)
+    }
+    if t.off { p.fill(box(mid.x - 4.0, mid.y + 18.0, 8.0, 1.0), 0.0, FAINT) }
+    p.taps.push(move t)
+}
+
+fn Bars.round_menu(b: Bars) -> bool {
+    b.page.x >= DIAMETER && b.page.y >= DIAMETER && (b.is_open(.List(.Thing)) || b.is_open(.List(.Wheel)))
+}
+
+fn Bars.showing_disc(b: Bars) -> bool { b.round_menu() && (b.sub() is .None || b.has_side()) }
+
+fn Bars.radial(b: Bars, d: desk.Desk, f: Front) -> Pane {
+    let p = Pane.new(.Pop)
+    let tools = b.is_open(.List(.Wheel))
+    let mid = b.wheel_center(d, tools, f)
+    let at = wheel_places(mid, tools, b.page)
+    b.disc(mut p, mid)
+    let locked = d.is_on(.Lock)
+    let bare = d.picked.len() == 0
+    let title = if tools { "Tools" } else if bare { "Canvas" } else if d.only_picked() is .Some(i) { kind_name(i.kind) } else { "${d.picked.len()} items" }
+    b.hub(mut p, mid, title, !tools && (bare || locked))
+    if tools {
+        for i in 0..TOOLS.len() { b.action_spoke(mut p, d, .Use(TOOLS[i]), at[i], "") }
+        b.action_spoke(mut p, d, .Keep, at[15], "")
+    } else {
+        if bare {
+            b.action_spoke(mut p, d, .SelectAll, at[13], "")
+            b.action_spoke(mut p, d, .ZoomFit, at[14], "")
+            b.action_spoke(mut p, d, .Shelf, at[15], "")
+            b.spoke(mut p, Tap { does: .Snapshot, label: "Take a picture", box: at[16] }, .Camera, "")
+            b.spoke(mut p, Tap { does: .Upload, label: "Choose pictures…", box: at[17] }, .Picture, "")
+            b.action_spoke(mut p, d, .Search, at[18], "")
+            b.spoke(mut p, Tap { does: .Beside(.View), label: "View", box: at[19] }, .Eye, "")
+            if d.shown.slots.any({ s => s.item.lock }) { b.spoke(mut p, Tap { does: .UnlockAll, label: "Unlock everything", box: at[20] }, .Unlock, "") }
+        } else if locked {
+            b.action_spoke(mut p, d, .Lock, at[14], "Unlock")
+            if d.can(.OpenLink) { b.action_spoke(mut p, d, .OpenLink, at[19], "Open") }
+        }
+        for (i, a, label) in [(0u64, desk.Act.Cut, "Cut"), (1, .Copy, "Copy"), (2, .Duplicate, "Duplicate"), (3, .Delete, "Delete"), (4, .Paste, "Paste"), (5, .Edit, "Edit"), (6, .ZoomPicked, "Zoom")] {
+            b.action_spoke(mut p, d, a, at[i], label)
+        }
+        for (i, menu, icon, label) in [(7u64, Menu.Arrange, Icon.Layers, "Arrange"), (8, .Flip, .FlipAcross, "Flip"), (9, .Style, .Style, "Style"), (10, .Link, .Link, "Link"), (11, .Export, .Export, "Export")] {
+            let off = !(menu is .Export) && (bare || locked)
+            if bare && menu is .Link { b.action_spoke(mut p, d, .Link, at[i], label) } else {
+                b.spoke(mut p, Tap { does: .Beside { menu }, label: label.clone(), box: at[i], off }, icon, label)
+            }
+        }
+        b.spoke(mut p, Tap { does: .Stow, label: "Keep on the shelf", box: at[12], off: bare }, .Shelf, "Shelf")
+    }
+    move p
+}
+
+priv fn Bars.action_spoke(b: Bars, mut p: Pane, d: desk.Desk, a: desk.Act, at: pixel.Box, label: str) {
+    let Choice { does, name, keys, icon, on, off } = act(d, a)
+    b.spoke(mut p, Tap { does: move does, label: move name, keys: move keys, box: at, on, off }, icon, label)
+}
+
+fn kind_name(k: board.Kind) -> str {
+    match k {
+        .Card => "Card", .Rect => "Rectangle", .Ellipse => "Ellipse", .Diamond => "Diamond", .Text => "Text", .Note => "Note"
+        .Ink => "Ink", .Image => "Picture", .Arrow => "Arrow", .Frame => "Frame"
+    }
+}
+
+fn Bars.flick(mut b: Bars, from: pixel.Pt, at: pixel.Pt) {
+    let .Some(i) = b.panes.find_index({ p => p.name is .Pop }) else { return }
+    let p = b.panes[i]
+    let mid = board.center(p.box)
+    let delta = board.from_to(from, at)
+    let best: f32 = -2.0
+    let to: Option<Do> = .None
+    if board.far(delta) >= 12.0 && (board.far(board.from_to(from, mid)) < 1.0 || board.far(board.from_to(at, mid)) > 48.0) {
+        for t in p.taps {
+            if t.does is .Close || t.off { continue }
+            let score = if board.holds(t.box, at) { 2.0 } else { board.dot(board.unit(delta), board.unit(board.from_to(mid, board.center(t.box)))) }
+            if score > best {
+                best = score
+                to = .Some(t.does.clone())
+            }
+        }
+    }
+    let on: Option<Spot> = if to is .Some(does) { .Some(Spot { pane: .Pop, does: does.clone() }) } else { .None }
+    if b.lit() != on { b.in_front() { mut f => f.on = on.clone() } }
+}

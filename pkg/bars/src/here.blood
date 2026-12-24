@@ -1,11 +1,12 @@
 /// What the bars remember of the canvas that is open, and what is in front of it.
 namespace bars
 
-struct Here { canvas: str, front: Option<Front>, keys: Keys, hunt: Option<Hunt>, held: Option<Held>, turn: Option<Turn> }
+struct Here { canvas: str, front: Option<Front>, keys: Keys, hunt: Option<Hunt>, held: Option<Held>, turn: Option<Turn>, pointer: Option<pixel.Pt> = .None, folded_style: bool = false }
 
 struct Front {
     what: Open
     at: Option<pixel.Pt>
+    wheel_key: bool = false
     sub: Option<Menu>
     soon: Option<(Menu, f64)>
     field: Option<Blank>

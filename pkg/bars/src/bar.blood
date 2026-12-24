@@ -5,22 +5,30 @@ fn Bars.lay_out(mut b: Bars, d: desk.Desk) {
     let views = b.views()
     let title = b.title(d, views.box.x - GAP)
     let hands = b.hands(d)
-    let from = if b.narrow() { EDGE } else { hands.box.x + hands.box.w + GAP }
-    let tools = b.tools(d, from)
-    let under = views.box.y + views.box.h + GAP
-    let foot = if b.narrow() { tools.box.y - GAP } else { hands.box.y - GAP }
-    let panel: Option<Pane> = if b.narrow() { .None } else { b.panel(d, under, foot) }
+    let tools = b.tools(d)
+    let under = views.box.y + views.box.h + (if b.narrow() { GAP } else { 26.0 })
+    if !b.has_style(d) { b.here.folded_style = false }
+    let foot = tools.box.y - GAP
+    let panel: Option<Pane> = if b.narrow() || b.here.folded_style { .None } else { b.panel(d, under, foot) }
     let aside = if panel is .Some(p) { p.box.x + p.box.w + GAP } else { EDGE }
     let found = b.finder(title.box.x + title.box.w + GAP, views.box.x - GAP, under, aside)
     let below = if found is .Some(p) && p.box.y >= under { p.box.y + p.box.h + GAP } else { under }
     if b.narrow() && b.low { panel = b.panel(d, below, foot) }
     if panel is .None { b.low = false }
     let picks = b.picks(d)
+    if b.here.folded_style && !b.narrow() {
+        let p = Pane.new(.Pick)
+        p.box = box(EDGE, under, TAP, TAP)
+        p.fill(p.box, TAP * 0.5, b.palette.ground)
+        b.icon_tap(mut p, .Style, Tap { does: .Low, label: "Style", box: p.box }, .Bar)
+        out.push(move p)
+    }
     out.push(move title)
     out.push(move views)
     out.push(move tools)
     if !(b.narrow() && (b.low || b.shelf)) {
         out.push(move hands)
+        out.push(b.zoom(d, if picks is .Some(p) { p.box.x - PAD } else { b.page.x - EDGE }))
         if picks is .Some(p) { out.push(move p) }
     }
     if panel is .Some(p) { out.push(move p) }
@@ -37,8 +45,8 @@ fn Bars.lay_out(mut b: Bars, d: desk.Desk) {
 
 priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
     let p = Pane.new(.Title)
-    let side = b.side()
-    let mid = EDGE + PAD + side * 0.5
+    let side = TAP
+    let mid: f32 = if b.narrow() { 32.0 } else { 37.0 }
     let (word, wide): (str, f32) = match b.standing() {
         .Live => ("", 0.0)
         .Sending => ("Saving…", 0.0)
@@ -46,16 +54,24 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
     }
     let state = if word.is_empty() { 0.0 } else { wide + b.wide(word, 12.5, 0) + 14.0 }
     let short = right - EDGE - state < 210.0
-    if short { state = if word.is_empty() { 0.0 } else { side - 4.0 } }
+    if short && !word.is_empty() { state = side }
     let name = if d.shown.title.trim().is_empty() { "Untitled" } else { d.shown.title.clone() }
-    let around = PAD * 2.0 + 8.0 + 20.0 + 8.0 + 5.0 + 14.0 + 8.0
-    let text = b.cut(name, 14.0, 1, (right - EDGE - around - state).min(280.0).max(24.0))
-    let x = EDGE + PAD
-    let press = box(x, EDGE + PAD, around - PAD * 2.0 + b.wide(text, 14.0, 1), side)
-    let ink = b.tap(mut p, Tap { does: .Show { open: .Canvases }, label: "Canvases", box: press, tip: !b.is_open(.Canvases) }, .Bar)
-    p.icon(.Logo, pixel.pt(x + 18.0, mid), 20.0, ink)
-    b.say(mut p, text, x + 36.0, mid, 14.0, 1, ink)
-    p.icon(.Down, pixel.pt(press.x + press.w - 14.0, mid), 14.0, b.palette.muted)
+    let size: f32 = if b.narrow() { 17.0 } else { 20.0 }
+    let x: f32 = if b.narrow() { 7.0 } else { 20.0 }
+    let r: f32 = if b.narrow() { 20.0 } else { 25.0 }
+    let logo = pixel.pt(x + r, mid)
+    let start = logo.x + r + 10.0
+    let room = (right - start - 24.0 - state).min(380.0)
+    let text = if room < size { "" } else { b.cut(name, size, BOOK, room) }
+    let press = box(x, mid - r.max(22.0), start - x + b.wide(text, size, BOOK) + 24.0, r.max(22.0) * 2.0)
+    let back = if b.narrow() { box(0.0, 0.0, b.page.x, b.sides().0) } else { box(x, press.y, press.w + state, press.h) }
+    p.fill(back, if b.narrow() { 0.0 } else { r }, b.palette.ground)
+    let _ = b.tap(mut p, Tap { does: .Show { open: .Canvases }, label: "Canvases", box: press, tip: !(b.is_open(.Canvases)) }, .Bar)
+    p.ring(dial(logo, r), r, 1.0, b.engraving())
+    p.crescent(logo, r - 4.0, b.letter())
+    p.icon(.Logo, logo, r, b.palette.ground)
+    b.say(mut p, text, start, mid, size, BOOK, b.letter())
+    p.icon(.Down, pixel.pt(press.x + press.w - 9.0, mid), 16.0, b.letter())
     let end = press.x + press.w
     if !word.is_empty() {
         let c = b.palette.muted
@@ -67,7 +83,7 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
         p.taps.push(Tap { does: .Stand, label: if b.standing() is .Away { "The server can’t be reached. Your work is kept here and sent later" } else { "Saving" }, box: box(end, press.y, state, side), tip: b.standing() is .Away })
         end += state
     }
-    b.back(mut p, box(EDGE, EDGE, end + PAD - EDGE, side + PAD * 2.0), 12.0)
+    p.box = box(x, press.y, end - x, press.h)
     move p
 }
 
@@ -75,118 +91,78 @@ fn Bars.other_light(b: Bars) -> (Icon, str) { if b.facts.dark { (.Sun, "Switch t
 
 priv fn Bars.views(b: Bars) -> Pane {
     let p = Pane.new(.Views)
-    let side = b.side()
+    let step: f32 = if b.narrow() { TAP } else { 50.0 }
+    let x = b.page.x - (if b.narrow() { 8.0 } else { 20.0 }) - step * 4.0
+    let y: f32 = if b.narrow() { 10.0 } else { 15.0 }
+    p.box = box(x, y, step * 4.0, TAP)
     let all: Vec<(Icon, Do, str, bool)> = [(.Find, .Act { act: .Search }, "Find", b.is_hunting()), (.Shelf, .Shelf, "Shelf", b.shelf)]
-    if b.narrow() { all.push((.More, .Show { open: .List(.More) }, "More", b.is_open(.List(.More)))) } else {
+    if b.narrow() {
+        b.moon(mut p, box(x + step * 2.0, y, TAP, TAP))
+        all.push((.More, .Show { open: .List(.More) }, "More", b.is_open(.List(.More))))
+    } else {
         all.push((.Export, .Show { open: .Export }, "Export", b.is_open(.Export)))
-        all.push((b.other_light().0, .Light, b.other_light().1, false))
         all.push((.Keys, .Show { open: .Keys }, "Keys", b.is_open(.Keys)))
     }
-    let w = side * all.len().to_f32() + PAD * 2.0
-    let x = b.page.x - EDGE - w
     for i in 0..all.len() {
         let (icon, does, label, on) = all[i].clone()
         let keys = match does { .Act { .. } => keys_of(.Search), .Shelf => keys_of(.Shelf), .Show { open } => if open is .Keys { "?" } else { "" }, _ => "" }
-        b.icon_tap(mut p, icon, Tap { does: move does, label, keys, box: box(x + PAD + side * i.to_f32(), EDGE + PAD, side, side), on }, .Choice)
+        let at = box(x + step * (if icon is .More { 3 } else { i }).to_f32(), y, TAP, TAP)
+        p.rolls(false)
+        if !b.narrow() {
+            p.fill(at, 22.0, b.palette.ground)
+            p.ring(at, 22.0, 1.0, b.engraving())
+        }
+        b.icon_tap(mut p, icon, Tap { does: move does, label, keys, box: at, on }, .Choice)
     }
-    b.back(mut p, box(x, EDGE, w, side + PAD * 2.0), 12.0)
-    move p
-}
-
-fn Bars.foot(b: Bars) -> f32 { b.page.y - EDGE - b.side() - PAD * 2.0 }
-
-priv fn Bars.hands(b: Bars, d: desk.Desk) -> Pane {
-    let p = Pane.new(.Hands)
-    let side = b.side()
-    let y = b.foot() - (if b.narrow() { side + PAD * 2.0 + GAP } else { 0.0 })
-    let number = 58.0
-    let hair = 9.0
-    let all = side * 5.0 + number + hair + PAD * 2.0 <= b.page.x - EDGE * 2.0 - GAP - side * 2.0 - PAD * 2.0 || !b.narrow()
-    let x = EDGE + PAD
-    b.icon_tap(mut p, .Undo, Tap { does: .Act { act: .Undo }, label: "Undo", keys: keys_of(.Undo), box: square(x, y, side), off: d.sync.undos.len() == 0 }, .Bar)
-    b.icon_tap(mut p, .Redo, Tap { does: .Act { act: .Redo }, label: "Redo", keys: keys_of(.Redo), box: square(x + side, y, side), off: d.sync.redos.len() == 0 }, .Bar)
-    x += side * 2.0
-    b.rule(mut p, box(x + 4.0, y + PAD + 8.0, 1.0, side - 16.0))
-    x += hair
-    if all {
-        b.icon_tap(mut p, .Minus, Tap { does: .Act { act: .ZoomOut }, label: "Zoom out", keys: keys_of(.ZoomOut), box: square(x, y, side) }, .Bar)
-        x += side
-    }
-    let at = box(x, y + PAD, number, side)
-    let ink = b.tap(mut p, Tap { does: .Act { act: .ZoomFull }, label: "Zoom to 100 %", keys: keys_of(.ZoomFull), box: at, tip: true }, .Bar)
-    b.say_mid(mut p, "${(d.view.k * 100.0).round().to_u32()} %", at, 12.5, 0, ink)
-    x += number
-    if all {
-        b.icon_tap(mut p, .Plus, Tap { does: .Act { act: .ZoomIn }, label: "Zoom in", keys: keys_of(.ZoomIn), box: square(x, y, side) }, .Bar)
-        x += side
-    }
-    b.icon_tap(mut p, .Fit, Tap { does: .Act { act: .ZoomFit }, label: "Show everything", keys: keys_of(.ZoomFit), box: square(x, y, side) }, .Bar)
-    b.back(mut p, box(EDGE, y, x + side + PAD - EDGE, side + PAD * 2.0), 12.0)
     move p
 }
 
 fn square(x: f32, y: f32, side: f32) -> pixel.Box { box(x, y + PAD, side, side) }
 
-const TOOLS: [desk.Tool; 15] = [.Select, .Hand, .Rect, .Ellipse, .Diamond, .Card, .Arrow, .Pen, .Text, .Note, .Eraser, .Highlighter, .Lasso, .Laser, .Frame]
-priv const DEAR: [desk.Tool; 15] = [.Select, .Card, .Arrow, .Pen, .Text, .Note, .Hand, .Rect, .Eraser, .Ellipse, .Diamond, .Highlighter, .Frame, .Lasso, .Laser]
+priv fn Bars.controls_y(b: Bars) -> f32 { if b.narrow() { b.foot() - 46.0 } else { b.page.y - 62.0 } }
 
-fn Bars.kept(b: Bars, d: desk.Desk, room: f32) -> (Vec<desk.Tool>, bool) {
-    let side = b.side()
-    let some = room - PAD * 2.0
-    if side * 17.0 + 18.0 <= some { return ([t for t in TOOLS], true) }
-    let n = pixel.least(pixel.most((some / side).to_u64(), 3) - 1, 15)
-    let out = [DEAR[i] for i in 0..n]
-    if !out.contains(d.tool) { out[n - 1] = d.tool }
-    ([t for t in TOOLS if out.contains(t)], false)
-}
-
-priv fn Bars.tools(b: Bars, d: desk.Desk, from: f32) -> Pane {
-    let p = Pane.new(.Tools)
-    let side = b.side()
-    let (kept, all) = b.kept(d, b.tool_room(from))
-    let step = if b.narrow() { (b.page.x - EDGE * 2.0 - PAD * 2.0) / (kept.len() + 1).to_f32() } else { side }
-    let w = step * (if all { 17 } else { kept.len() + 1 }).to_f32() + (if all { 18.0 } else { 0.0 }) + PAD * 2.0
-    let y = b.foot()
-    let left = ((b.page.x - w) * 0.5).max(from).round()
-    let x = left + PAD
-    for t in kept {
-        let (a, on): (desk.Act, bool) = (.Use { tool: t }, d.tool == t)
-        let at = box(x, y + PAD, step, side)
-        let ways = desk.ACTS[a.row()].keys.split(" ")
-        b.icon_tap(mut p, icon_of(a), Tap { does: .Act { act: a }, label: name_of(a), keys: desk.ACTS[a.row()].keys.replace(" ", " or "), box: at, on }, .Bar)
-        if !b.facts.touch {
-            b.say(mut p, ways[ways.len() - 1], at.x + at.w - 9.0, at.y + at.h - 7.5, 9.0, 0, if on { look.blend(b.palette.accent, b.on_accent(), 0.75) } else { look.blend(b.palette.card, b.palette.muted, 0.85) })
-        }
-        x += step
+priv fn Bars.hands(b: Bars, d: desk.Desk) -> Pane {
+    let p = Pane.new(.Hands)
+    p.box = box(EDGE, b.controls_y(), 92.0, TAP)
+    for a in [desk.Act.Undo, .Redo] {
+        let at = box(EDGE + (if a is .Undo { 0.0 } else { 48.0 }), p.box.y, TAP, TAP)
+        p.rolls(false)
+        p.fill(at, 22.0, b.palette.ground)
+        p.ring(at, 22.0, 1.0, b.engraving())
+        b.icon_tap(mut p, icon_of(a), Tap { does: .Act { act: a }, label: name_of(a), keys: keys_of(a), box: at, off: !d.can(a) }, .Bar)
     }
-    if all {
-        b.rule(mut p, box(x + 4.0, y + PAD + 8.0, 1.0, side - 16.0))
-        x += 9.0
-        b.icon_tap(mut p, .Picture, Tap { does: .Show { open: .List(.Picture) }, label: "Picture", box: square(x, y, side), on: b.is_open(.List(.Picture)) }, .Choice)
-        x += side
-        b.rule(mut p, box(x + 4.0, y + PAD + 8.0, 1.0, side - 16.0))
-        x += 9.0
-        b.icon_tap(mut p, if d.keep { .Lock } else { .Unlock }, Tap { does: .Act { act: .Keep }, label: name_of(.Keep), keys: keys_of(.Keep), box: square(x, y, side), on: d.keep }, .Choice)
-    } else {
-        b.icon_tap(mut p, .More, Tap { does: .Show { open: .List(.Tools) }, label: "More tools", box: box(x, y + PAD, step, side), on: b.is_open(.List(.Tools)) || d.keep }, .Choice)
-    }
-    b.back(mut p, box(left, y, w, side + PAD * 2.0), 12.0)
     move p
 }
 
-priv fn Bars.tool_room(b: Bars, from: f32) -> f32 { b.page.x - EDGE - from }
-
-fn Bars.folded(b: Bars, d: desk.Desk) -> Vec<desk.Tool> {
-    let from = if b.narrow() { EDGE } else { b.hands(d).box.w + EDGE + GAP }
-    let (kept, _) = b.kept(d, b.tool_room(from))
-    [t for t in TOOLS if !kept.contains(t)]
+priv fn Bars.zoom(b: Bars, d: desk.Desk, right: f32) -> Pane {
+    let p = Pane.new(.Zoom)
+    let all = right >= 296.0
+    let w: f32 = if all { 184.0 } else { 96.0 }
+    let x = right - w
+    let y = b.controls_y()
+    p.box = box(x, y, w, TAP)
+    p.fill(p.box, 22.0, b.palette.ground)
+    if all {
+        b.icon_tap(mut p, .Minus, Tap { does: .Act { act: .ZoomOut }, label: "Zoom out", keys: keys_of(.ZoomOut), box: box(x, y, TAP, TAP) }, .Bar)
+        x += TAP
+    }
+    let at = box(x, y, 52.0, TAP)
+    let ink = b.tap(mut p, Tap { does: .Act { act: .ZoomFull }, label: "Zoom to 100 %", keys: keys_of(.ZoomFull), box: at, tip: true }, .Bar)
+    b.say_mid(mut p, "${percent(d)}%", at, 17.0, BOOK, ink)
+    x += at.w
+    if all {
+        b.icon_tap(mut p, .Plus, Tap { does: .Act { act: .ZoomIn }, label: "Zoom in", keys: keys_of(.ZoomIn), box: box(x, y, TAP, TAP) }, .Bar)
+        x += TAP
+    }
+    b.icon_tap(mut p, .Fit, Tap { does: .Act { act: .ZoomFit }, label: "Show everything", keys: keys_of(.ZoomFit), box: box(x, y, TAP, TAP) }, .Bar)
+    move p
 }
 
 priv fn Bars.picks(b: Bars, d: desk.Desk) -> Option<Pane> {
     if !b.narrow() || !b.has_style(d) { return .None }
     let p = Pane.new(.Pick)
-    let side = b.side()
-    let y = b.foot() - side - PAD * 2.0 - GAP
+    let side = TAP
+    let y = b.controls_y() - PAD
     let n: f32 = if d.picked.len() > 0 { 2.0 } else { 1.0 }
     let w = side * n + PAD * 2.0
     let x = b.page.x - EDGE - w
@@ -201,7 +177,7 @@ priv const KINDS: [(board.Kind, Icon, str); 6] = [(.Card, .Card, "Put a card"), 
 priv fn Bars.offers(b: Bars, d: desk.Desk) -> Option<Pane> {
     let at = b.seen.offer?
     let p = Pane.new(.Offer)
-    let side = b.side()
+    let side = TAP
     let (w, h) = (side * 6.0 + PAD * 2.0, side + PAD * 2.0)
     let (top, _, bottom, _) = b.sides()
     if at.x < 0.0 || at.y < 0.0 || at.x > b.page.x || at.y > b.page.y { return .None }
@@ -257,7 +233,7 @@ priv fn Bars.message(b: Bars) -> Option<Pane> {
     let n = b.note?
     let p = Pane.new(.Note)
     let w = (b.page.x - EDGE * 2.0).min(420.0)
-    let rows = b.measure.rows(0, 13.5, w - 44.0 - b.side(), n.text)
+    let rows = b.measure.rows(0, 13.5, w - 44.0 - TAP, n.text)
     let shown = pixel.least(rows.len(), 4)
     let h = shown.to_f32() * 19.0 + 26.0
     let (_, _, bottom, _) = b.sides()
@@ -265,9 +241,9 @@ priv fn Bars.message(b: Bars) -> Option<Pane> {
     p.icon(.Undo, pixel.pt(at.x + 22.0, at.y + 13.0 + 9.5), 18.0, b.palette.dye(.Orange).word)
     for i in 0..shown {
         let line: str = n.text[rows[i].from..rows[i].to].clone()
-        b.say(mut p, if i + 1 == shown && rows.len() > shown { b.cut("$line …", 13.5, 0, w - 44.0 - b.side()) } else { line.clone() }, at.x + 42.0, at.y + 13.0 + 9.5 + i.to_f32() * 19.0, 13.5, 0, b.palette.text)
+        b.say(mut p, if i + 1 == shown && rows.len() > shown { b.cut("$line …", 13.5, 0, w - 44.0 - TAP) } else { line.clone() }, at.x + 42.0, at.y + 13.0 + 9.5 + i.to_f32() * 19.0, 13.5, 0, b.palette.text)
     }
-    let side = b.side()
+    let side = TAP
     b.icon_tap(mut p, .Close, Tap { does: .Hush, label: "Close the message", box: box(at.x + w - side - 4.0, at.y + 4.0, side, side) }, .Bar)
     b.back(mut p, at, 12.0)
     .Some(move p)

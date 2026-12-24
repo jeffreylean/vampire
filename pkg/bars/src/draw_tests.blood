@@ -152,7 +152,8 @@ test "a small change has little drawn again" {
         let _ = s.hand(.Move { id: 1, at: s.at("Red"), press: 0.0, mods: NONE })
         let _ = s.frame(16)
         let _ = s.hand(.Move { id: 1, at: s.at("Green"), press: 0.0, mods: NONE })
-        assert s.frame(16) is .Some(q) && q.w < 120.0 && q.h < 60.0
+        let swatches = board.both(s.b.anchor(.Style { field: .Hue, at: 2 }), s.b.anchor(.Style { field: .Hue, at: 5 }))
+        assert s.frame(16) is .Some(q) && q.w <= swatches.w && q.h <= swatches.h
         s.d.view.k = 0.5
         assert s.frame(16) is .Some(z) && z.w < 60.0 && z.h < 60.0
     }
@@ -196,3 +197,20 @@ pub fn bench_tick_nothing_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(
 pub fn bench_tick_everything_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .None) }
 
 pub fn bench_tick_everything_changed_with_the_keys(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .Some(.Keys)) }
+
+pub fn bench_lay_out_and_draw_arc(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.Clock.Test } {
+        let s = try { sit(PAIR, 1360.0, 820.0)? } catch { board.Bad { why: _ } => return 0 }
+        let t = pixel.Type.new()
+        let screen = pixel.Surface.new(2720, 1640)
+        let pics = pixel.Pictures.new()
+        let sum: u64 = 0
+        while b.step() {
+            s.b.stale = true
+            let _ = s.b.tick(s.d)
+            s.b.draw(mut screen, 2.0, mut t, pics)
+            sum += screen.px[1504 * 2720 + 1360].to_u64()
+        }
+        sum
+    }
+}

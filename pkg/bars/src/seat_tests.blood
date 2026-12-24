@@ -94,9 +94,9 @@ fn Seat.item(s: Seat, id: str) -> board.Item { s.d.shown.copy_of(id) ?? board.It
 
 fn Seat.undos(s: Seat) -> u64 { s.d.sync.undos.len() }
 
-const SHEETS: [(Open, Option<Menu>); 14] = [
+const SHEETS: [(Open, Option<Menu>); 15] = [
     (.Canvases, .None), (.Export, .None), (.Keys, .None), (.Link, .None), (.List(.Thing), .None), (.List(.Thing), .Some(.Arrange)), (.List(.Thing), .Some(.Flip)), (.List(.Thing), .Some(.Style))
-    (.List(.Thing), .Some(.Link)), (.List(.Thing), .Some(.Export)), (.List(.Thing), .Some(.View)), (.List(.More), .None), (.List(.Tools), .None), (.List(.Picture), .None)
+    (.List(.Thing), .Some(.Link)), (.List(.Thing), .Some(.Export)), (.List(.Thing), .Some(.View)), (.List(.More), .None), (.List(.Tools), .None), (.List(.Picture), .None), (.List(.Wheel), .None)
 ]
 
 fn Seat.open(mut s: Seat, what: (Open, Option<Menu>)) needs { std.sys.Clock, std.sys.Clock.TestControl } {

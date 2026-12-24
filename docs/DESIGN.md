@@ -298,15 +298,18 @@ have them.
 when something they show has changed, compares the marks with those of the last time, and answers the box
 around what is different. An item being dragged isn't such a change until it is let go: `Desk.edits` counts
 the changes to a board, so nothing has to be compared to know. A page under 640 wide has the style as a
-low sheet, and the tools that don't fit in a menu.
+low sheet, and the tools that don't fit in a menu. The arc and the two wheels use the same boxes for
+drawing, pointing and the buttons the browser exposes. The command wheel keeps unavailable commands
+in place. When the light changes, only the shadow on the moon keeps moving. With reduced motion it
+goes straight to its new position.
 
 **Who has the keys** is one value in the bars. While a sheet or a menu is in front, it has them all; then
 one button of a bar, the search, or the canvas. What closes gives them back to the button that opened it,
 and what is remembered of a canvas goes when another is opened. What is typed in a field is kept however
 the field is left, except with Escape: the page calls `Bars.shut` before it leaves a canvas.
 
-**A finger's targets** are larger than a mouse's. The bars see from each press which it is, and change size
-only when nothing is held down, so nothing moves under a finger.
+**The first tap** uses the same targets as the mouse. The arc and wheels leave at least 44 pixels each
+way for a finger. The bars wait until the last pointer is up before changing how they show fields and hints.
 
 **A frame** has two surfaces. `ground` has the items, kept between frames and drawn only where they
 changed. `screen` is what is shown: for each part of it that changed, the ground is laid down, then what
@@ -316,8 +319,9 @@ browser. The camera is moved by whole pixels of the screen, so a pan can slide t
 **Typing.** One real text field lies over the words being typed, on the canvas or in a bar, so every
 language, the clipboard and spelling work as in any page. It has the page's fonts and turns with its item.
 
-**Letters Inter lacks** are drawn by the browser when `Type.lacking` asks, and one large one of each goes
-to the server for its own pictures.
+**Letters.** The bars use a third face for titles. Both measurement and drawing fall back to bold Inter
+for letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks, and one large one
+of each goes to the server for its own pictures.
 
 **The address** is `/#<name>`, so a canvas can be bookmarked and Back works. The camera of each canvas, the
 light, and requests not yet answered are kept in the browser.

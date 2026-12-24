@@ -35,8 +35,9 @@ priv fn Bars.blank(b: Bars, mut p: Pane, k: Blank, at: pixel.Box) {
     let on = b.typing() is .Some(o) && o == k
     let c = b.palette
     let _ = b.tap(mut p, Tap { does: .Type { blank: k }, label: k.names().1.clone(), box: at }, .Bare)
-    p.fill(at, 8.0, b.tone(if c.dark { 0.08 } else { 0.05 }))
-    if on { p.ring(at, 8.0, 1.5, if b.here.front is .Some(f) && f.on is .Some(_) { b.tone(0.2) } else { c.accent }) }
+    p.fill(at, 22.0, c.ground)
+    p.ring(at, 22.0, 1.0, b.engraving())
+    if on && b.lit() is .None { p.ring(at, 22.0, 1.5, b.ruby()) }
     if !(k is .Rename) { p.icon(.Find, pixel.pt(at.x + 17.0, at.y + at.h * 0.5), 16.0, c.muted) }
     if on { return }
     let words = b.typed_so_far(k)
@@ -44,8 +45,6 @@ priv fn Bars.blank(b: Bars, mut p: Pane, k: Blank, at: pixel.Box) {
     let size: f32 = if b.facts.touch { 16.0 } else { 14.0 }
     b.say(mut p, b.cut(if words.is_empty() { k.names().1.clone() } else { words.clone() }, size, 0, inner.w), inner.x, at.y + at.h * 0.5, size, 0, if words.is_empty() { c.muted } else { c.text })
 }
-
-priv fn Bars.field_high(b: Bars) -> f32 { if b.facts.touch { 44.0 } else { 36.0 } }
 
 fn ago(now: u64, then: u64) -> str {
     let s = if now > then { (now - then) / 1000 } else { 0 }
@@ -77,25 +76,27 @@ priv fn Bars.new_name(b: Bars, w: f32) -> (str, str) {
 priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let p = Pane.new(.Pop)
     let c = b.palette
-    let w = (b.page.x - EDGE * 2.0).min(if b.narrow() { 420.0 } else { 344.0 })
-    let (x, top) = (EDGE, EDGE + b.side() + PAD * 2.0 + GAP)
-    let pad = 8.0
+    let w = (b.page.x - EDGE * 2.0).min(if b.narrow() { 420.0 } else { 360.0 })
+    let (x, top) = (EDGE, if b.page.y < 400.0 { EDGE } else { 85.0f32 })
+    let pad: f32 = if w < 340.0 { 9.0 } else { 16.0 }
+    b.heading(mut p, "Canvases", x + pad, top + 32.0, w - 72.0)
+    b.icon_tap(mut p, .Close, Tap { does: .Close, label: "Close", box: box(x + w - 52.0, top + 10.0, TAP, TAP) }, .Bar)
     let inner = w - pad * 2.0
-    b.blank(mut p, .Canvas, box(x + pad, top + pad, inner, b.field_high()))
-    let y = top + pad + b.field_high() + 6.0
+    b.blank(mut p, .Canvas, box(x + pad, top + 66.0, inner, TAP))
+    let y = top + 66.0 + TAP + 6.0
     let (new, title) = b.new_name(inner - 50.0)
-    let line = b.line() + 4.0
+    let line = TAP + 4.0
     let t = box(x + pad, y, inner, line)
     let all = b.matching()
     let first = if b.typed_so_far(.Canvas).trim().is_empty() || f.on is .Some(_) { all.len() + 1 } else { 0 }
     if first == all.len() { p.fill(t, 8.0, b.tone(0.07)) }
-    let ink = b.tap(mut p, Tap { does: .New { title }, label: new.clone(), box: t }, .Line)
-    p.icon(.Plus, pixel.pt(t.x + 17.0, y + line * 0.5), b.icon_size(), ink)
-    b.say(mut p, new, t.x + 36.0, y + line * 0.5, 13.5, 0, ink)
+    let _ = b.tap(mut p, Tap { does: .New { title }, label: new.clone(), box: t }, .Line)
+    p.icon(.Plus, pixel.pt(t.x + 17.0, y + line * 0.5), ICON, b.ruby())
+    b.say(mut p, new, t.x + 36.0, y + line * 0.5, 13.5, 1, b.ruby())
     y += line + 5.0
-    b.rule(mut p, box(x + pad + 4.0, y, inner - 8.0, 1.0))
+    b.divider(mut p, x + pad, y, inner)
     y += 1.0
-    let (row, more) = (if b.facts.touch { 56.0f32 } else { 48.0 }, b.line() + 8.0)
+    let (row, more) = (56.0f32, TAP + 8.0)
     let full: f32 = pad * 2.0 - 4.0 + if all.len() == 0 { 52.0 } else { 0.0 }
     for a in all { full += row + if a.name == f.row { more } else { 0.0 } }
     let h = full.min(b.page.y - EDGE - y)
@@ -104,29 +105,31 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let from = y
     y += 4.0 - by
     if all.len() == 0 { b.say(mut p, if b.facts.canvases.len() == 0 { "Reading the list…" } else { "No canvas is called that." }, x + pad + 10.0, y + 26.0, 13.5, 0, c.muted) }
+    let current = d.shown.title.clone()
     for i in 0..all.len() {
         let a = all[i]
         let open = a.name == b.facts.name
-        let dots = b.line()
+        let dots = TAP
         let t = box(x + pad, y, inner - dots - 2.0, row)
-        let name = if open && !d.shown.title.trim().is_empty() { d.shown.title.clone() } else { title_of(a) }
+        let name = if open && !current.trim().is_empty() { std.mem.take(mut current) } else { title_of(a) }
         if open && f.field is .Some(.Rename) {
-            b.blank(mut p, .Rename, box(t.x + 28.0, y + (row - b.field_high()) * 0.5, inner - 28.0, b.field_high()))
-            p.fill(box(t.x + 13.0, y + row * 0.5 - 4.0, 8.0, 8.0), 4.0, c.accent)
+            b.blank(mut p, .Rename, box(t.x + 28.0, y + (row - TAP) * 0.5, inner - 28.0, TAP))
+            p.icon(.Logo, pixel.pt(t.x + 17.0, y + row * 0.5), 20.0, b.ruby())
             y += row
             continue
         }
         if first == i { p.fill(t, 8.0, b.tone(0.07)) }
         let ink = b.tap(mut p, Tap { does: .Visit { name: a.name.clone() }, label: name.clone(), box: t, on: open }, .Line)
-        if open { p.fill(box(t.x + 13.0, y + row * 0.5 - 4.0, 8.0, 8.0), 4.0, c.accent) } else { p.icon(.Canvas, pixel.pt(t.x + 17.0, y + row * 0.5), b.icon_size(), c.muted) }
+        if open { p.icon(.Logo, pixel.pt(t.x + 17.0, y + row * 0.5), 20.0, b.ruby()) } else { p.icon(.Canvas, pixel.pt(t.x + 17.0, y + row * 0.5), ICON, c.muted) }
         b.say(mut p, b.cut(name, 13.5, if open { 1 } else { 0 }, t.w - 44.0), t.x + 36.0, y + row * 0.5 - 8.0, 13.5, if open { 1 } else { 0 }, ink)
         let when = ago(b.minute * 60_000, a.changed)
         b.say(mut p, "${if open { "Open" } else { "Changed $when" }}  ·  ${things(if open { d.shown.len() } else { a.items })}", t.x + 36.0, y + row * 0.5 + 9.0, 11.5, 0, c.muted)
+        if i > 0 { b.rule(mut p, box(x + pad, y, inner, 1.0)) }
         let on = f.row == a.name
         b.icon_tap(mut p, .More, Tap { does: .Row { name: a.name.clone() }, label: "What to do with $name", box: box(t.x + t.w + 2.0, y + (row - dots) * 0.5, dots, dots), on }, .Choice)
         y += row
         if !on { continue }
-        let (bx, bh) = (t.x + 34.0, b.line())
+        let (bx, bh) = (t.x + 4.0, TAP)
         if f.going {
             b.say(mut p, "Move it to the trash?", bx + 2.0, y + bh * 0.5, 13.0, 0, c.text)
             let cw = b.worded(mut p, .Trash { name: a.name.clone() }, "Move", x + pad + inner, y, bh, .Main, true)
@@ -146,14 +149,14 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
 }
 
 priv fn Bars.worded(b: Bars, mut p: Pane, does: Do, word: str, x: f32, y: f32, h: f32, face: Face, back: bool) -> f32 {
-    let w = b.wide(word, 13.0, 1) + 24.0
+    let w = (b.wide(word, 13.0, 1) + 20.0).max(TAP)
     let at = box(if back { x - w } else { x }, y, w, h)
     let ink = b.tap(mut p, Tap { does: does.clone(), label: word.clone(), box: at }, face)
     b.say_mid(mut p, word, at, 13.0, 1, ink)
     w
 }
 
-priv fn Bars.middle(b: Bars, w: f32) -> pixel.Pt { pixel.pt(((b.page.x - w) * 0.5).round(), (EDGE + b.side() + PAD * 2.0 + GAP).max((b.page.y * 0.12).round())) }
+priv fn Bars.middle(b: Bars, w: f32) -> pixel.Pt { pixel.pt(((b.page.x - w) * 0.5).round(), (EDGE + TAP + PAD * 2.0 + GAP).max((b.page.y * 0.12).round())) }
 
 priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let p = Pane.new(.Pop)
@@ -163,9 +166,9 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let pad = 8.0
     let inner = w - pad * 2.0
     let had: str = if d.only_picked() is .Some(i) { i.link.clone() } else { "" }
-    b.say(mut p, if d.picked.len() == 0 { "Put a link here" } else if had.is_empty() { "Link this to" } else { "Change the link" }, at.x + pad + 8.0, at.y + 22.0, 14.0, 1, c.text)
-    b.blank(mut p, .Link, box(at.x + pad, at.y + 40.0, inner, b.field_high()))
-    let y = at.y + 40.0 + b.field_high() + 6.0
+    b.say(mut p, if d.picked.len() == 0 { "Put a link here" } else if had.is_empty() { "Link this to" } else { "Change the link" }, at.x + pad + 8.0, at.y + 22.0, 19.0, BOOK, b.letter())
+    b.blank(mut p, .Link, box(at.x + pad, at.y + 40.0, inner, TAP))
+    let y = at.y + 40.0 + TAP + 6.0
     let from = y
     let read = desk.read_link(f.words)
     let list: Vec<(Do, Icon, str, str)> = []
@@ -181,7 +184,7 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
         list.push((.LinkNew { title }, .Plus, new, ""))
     }
     if !had.is_empty() { list.push((.LinkTo { to: "", title: "" }, .Unlink, "Remove the link", "")) }
-    let line = b.line() + 4.0
+    let line = TAP + 4.0
     let full = list.len().to_f32() * line + pad
     let h = full.min(b.page.y - EDGE - y).min(line * 7.5)
     let by = rolled(b.rolls[2], full, h)
@@ -193,10 +196,11 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
         let t = box(at.x + pad, y, inner, line)
         if first == i { p.fill(t, 8.0, b.tone(0.07)) }
         let off = does is .Stand
+        if off { p.ring(t, line * 0.5, 1.0, b.ruby()) }
         let ink = b.tap(mut p, Tap { does: move does, label: name.clone(), box: t, off }, .Line)
-        p.icon(icon, pixel.pt(t.x + 17.0, y + line * 0.5), b.icon_size(), if icon is .Tick { c.accent } else { ink })
+        p.icon(icon, pixel.pt(t.x + 17.0, y + line * 0.5), ICON, if off || icon is .Tick { b.ruby() } else { ink })
         let aside = b.wide(more, 11.5, 0) + 10.0
-        b.say(mut p, b.cut(name, 13.5, 0, t.w - 40.0 - aside), t.x + 36.0, y + line * 0.5, 13.5, 0, ink)
+        b.say(mut p, b.cut(name, 13.5, 0, t.w - 40.0 - aside), t.x + 36.0, y + line * 0.5, 13.5, 0, if off { b.ruby() } else { ink })
         b.say(mut p, more, t.x + t.w - aside, y + line * 0.5, 11.5, 0, c.muted)
         y += line
     }
@@ -212,7 +216,7 @@ priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     let p = Pane.new(.Pop)
     let (w, pad) = (268.0f32, 12.0f32)
     let x = b.page.x - EDGE - w
-    let top = EDGE + b.side() + PAD * 2.0 + GAP
+    let top = (b.page.y - 299.0).min(80.0).max(EDGE)
     let y = top + pad
     let inner = w - pad * 2.0
     let some = d.picked.len() > 0
@@ -224,18 +228,18 @@ priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     for part in parts {
         b.head(mut p, part.0, x + pad + 2.0, y + 6.0)
         y += 17.0
-        let h = b.line()
+        let h = TAP
         let n = part.1.len().to_f32()
         for i in 0..part.1.len() {
             let (does, word, on, off) = part.1[i].clone()
             let t = box(x + pad + inner / n * i.to_f32(), y, inner / n, h)
-            let ink = b.tap(mut p, Tap { does: move does, label: word.clone(), box: inset(t, b.skin()), on, off }, .Choice)
+            let ink = b.tap(mut p, Tap { does: move does, label: word.clone(), box: t, on, off }, .Choice)
             b.say_mid(mut p, word, t, 13.0, if on { 1 } else { 0 }, ink)
         }
         y += h + 10.0
     }
     y += 2.0
-    let h = b.line() + 4.0
+    let h = TAP + 4.0
     let half = (inner - 8.0) * 0.5
     let nothing = d.shown.len() == 0
     let save = box(x + pad + half + 8.0, y, half, h)
@@ -257,12 +261,12 @@ priv fn Bars.keys(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let at = b.middle(w)
     let pad = 12.0
     let what = desk.folded(f.words.trim())
-    let line = if b.facts.touch { 44.0f32 } else { 28.0 }
-    b.say(mut p, "Keys", at.x + pad + 4.0, at.y + 27.0, 15.0, 1, c.text)
-    let side = b.side()
+    let line = TAP
+    b.say(mut p, "Keys", at.x + pad + 4.0, at.y + 27.0, 20.0, BOOK, b.letter())
+    let side = TAP
     b.icon_tap(mut p, .Close, Tap { does: .Close, label: "Close", box: box(at.x + w - side - 8.0, at.y + 27.0 - side * 0.5, side, side) }, .Bar)
     let field = (w - 80.0 - side - 20.0).min(260.0)
-    b.blank(mut p, .Keys, box(at.x + w - side - 16.0 - field, at.y + 27.0 - b.field_high() * 0.5, field, b.field_high()))
+    b.blank(mut p, .Keys, box(at.x + w - side - 16.0 - field, at.y + 27.0 - TAP * 0.5, field, TAP))
     let from = at.y + 54.0
     let shares: Vec<Vec<desk.Part>> = if columns == 3 { [[.Tools, .View], [.Edit], [.Arrange]] } else if columns == 2 { [[.Tools, .Edit], [.Arrange, .View]] } else { [[.Tools, .Edit, .Arrange, .View]] }
     let wide = (w - pad * 2.0 - 18.0 * (columns - 1).to_f32()) / columns.to_f32()
@@ -309,7 +313,7 @@ priv fn Bars.keys(b: Bars, d: desk.Desk, f: Front) -> Pane {
 fn Bars.finder(b: Bars, left: f32, right: f32, under: f32, aside: f32) -> Option<Pane> {
     let h = b.here.hunt?
     let p = Pane.new(.Find)
-    let side = b.side()
+    let side = TAP
     let between = right - left >= 330.0
     let w: f32 = if between { (right - left).min(400.0) } else { (b.page.x - EDGE - aside).min(400.0) }
     let y = if between { EDGE } else { under }

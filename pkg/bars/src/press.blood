@@ -48,7 +48,10 @@ fn Bars.narrow(b: Bars) -> bool { b.page.x < 640.0 }
 fn Bars.pane_at(b: Bars, p: pixel.Pt) -> Option<u64> {
     for k in 0..b.panes.len() {
         let i = b.panes.len() - 1 - k
-        if !(b.panes[i].name is .Tip | .Ghost) && board.holds(b.panes[i].box, p) { return .Some(i) }
+        let pane = b.panes[i]
+        if pane.name is .Tip | .Ghost || !board.holds(pane.box, p) { continue }
+        if pane.name is .Pop && b.showing_disc() && board.far(board.from_to(board.center(pane.box), p)) > DIAMETER * 0.5 { continue }
+        return .Some(i)
     }
     .None
 }
@@ -96,6 +99,10 @@ fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d
         grab = .Tap { does: t.does.clone(), box: b.panes[on].seen(t) }
         if t.off { grab = .Nothing } else if t.does is .Slide { field } { grab = .Slide { field, box: t.box } } else if t.does is .Take { id: thing } && !touch { grab = .Thing { id: thing.clone() } }
     }
+    if grab is .Tap { does: .Show { open: .List(.Wheel) }, .. } {
+        b.show(.List(.Wheel), mut d)
+        b.in_front() { mut f => f.at = .Some(at) }
+    }
     b.over = .Some(b.panes[on].name)
     b.hover = if tap is .Some(t) { .Some(t.does.clone()) } else { .None }
     b.here.held = .Some(Held { id, from: at, at, moved: false, touch, grab: grab.clone() })
@@ -127,7 +134,7 @@ priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { 
     if b.tap_at(at) is .Some(t) {
         b.hover = .Some(t.does.clone())
         hinted = t.tip && !t.off
-        if t.does is .Beside { menu } { sub = .Some(menu) }
+        if !t.off && t.does is .Beside { menu } { sub = .Some(menu) }
         line = b.over is .Some(.Pop)
     }
     if b.hover != was.1 || b.hover is .Some(_) && b.over != was.0 {
@@ -135,11 +142,12 @@ priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { 
         let shown = b.tip is .Some(h) && h.up
         b.tip = if hinted && b.hover is .Some(h) { .Some(Hint { does: h.clone(), since: b.now, up: shown }) } else { .None }
         if line && b.is_list() {
+            let radial = b.showing_disc()
             let now = b.now
             b.in_front() { mut f =>
                 f.on = .None
                 f.soon = if sub is .Some(m) && f.sub != sub { .Some((m, now)) } else { .None }
-                if sub is .None { f.sub = .None }
+                if !radial && sub is .None { f.sub = .None }
             }
         }
     }
@@ -169,6 +177,7 @@ priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
     match h.grab {
         .Slide { field, box: k } => b.slide(field, k, at.x, false, mut d)
         .Roll { pane } => if h.moved { b.scroll(pane, -step) }
+        .Tap { does: .Show { open: .List(.Wheel) }, .. } => if h.moved && b.showing_disc() { b.flick(h.from, at) }
         .Tap { does, box: k } => {
             let now: Option<Do> = if b.is_still_on(does, k, at) { .Some(does.clone()) } else { .None }
             if now != b.hover {
@@ -199,6 +208,9 @@ fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
     let .Some(h) = b.here.held.take() else { return true }
     b.stale = true
     match h.grab {
+        .Tap { does: .Show { open: .List(.Wheel) }, .. } => if h.moved {
+            if b.lit() is .Some(s) { b.push(s, mut d) } else { b.drop_front() }
+        }
         .Tap { does, box: k } => if b.is_still_on(does, k, at) { b.press(does, mut d) }
         .Slide { field, box: k } => b.slide(field, k, at.x, true, mut d)
         .Thing { id: thing } => {
@@ -212,7 +224,10 @@ fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
 }
 
 fn Bars.let_go(mut b: Bars, mut d: desk.Desk) {
-    if b.here.held.take() is .Some(h) && h.grab is .Slide { .. } { d.drop_restyle() }
+    if b.here.held.take() is .Some(h) {
+        if h.grab is .Slide { .. } { d.drop_restyle() }
+        if h.grab is .Tap { does: .Show { open: .List(.Wheel) }, .. } { b.drop_front() }
+    }
     b.hover = .None
     b.stale = true
 }
@@ -347,9 +362,13 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         .Style { field, at } => b.restyle(field, at, mut d)
         .Slide { .. } | .Stand => {}
         .Hush => b.note = .None
-        .Low => if b.low { b.close_low() } else {
+        .Low => if !b.narrow() {
+            b.here.folded_style = !b.here.folded_style
+            if b.here.folded_style { b.hand_back(.Panel, Spot { pane: .Pick, does: .Low }) } else { b.hand_back(.Pick, Spot { pane: .Panel, does: .Low }) }
+        } else if b.low { b.close_low() } else {
             b.low = true
             b.show_shelf(false)
+            b.show_above_style(mut d)
         }
         .UnlockAll => {
             b.shut(mut d)

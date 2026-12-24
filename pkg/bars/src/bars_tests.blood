@@ -1,16 +1,19 @@
 namespace bars
 
-const PAGES: [(f32, f32); 9] = [(360.0, 640.0), (390.0, 844.0), (639.0, 700.0), (640.0, 480.0), (768.0, 1024.0), (844.0, 390.0), (1024.0, 768.0), (1280.0, 800.0), (2560.0, 1440.0)]
+const PAGES: [(f32, f32); 12] = [(320.0, 320.0), (640.0, 320.0), (820.0, 320.0), (360.0, 640.0), (390.0, 844.0), (639.0, 700.0), (640.0, 480.0), (768.0, 1024.0), (844.0, 390.0), (1024.0, 768.0), (1280.0, 800.0), (2560.0, 1440.0)]
 
 test "every tool has a button that takes it in hand, and is on while it is there" {
     provide { std.sys.Clock.Test } {
-        for w in [360.0f32, 700.0, 1280.0] {
+        for w in [320.0f32, 360.0, 700.0, 1280.0] {
+            let tried: u64 = 0
             for r in desk.ACTS {
                 let .Use { tool } = r.act else { continue }
                 let s = sit(PAIR, w, 800.0)?
                 if s.button(r.name) is .None { assert s.press("More tools") }
                 assert s.press(r.name) && s.d.tool == tool && s.is_on(r.name) && s.front() is .None
+                tried += 1
             }
+            assert tried == TOOLS.len()
         }
     }
 }

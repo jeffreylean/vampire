@@ -1,0 +1,117 @@
+namespace bars
+
+test "both wheels fit at the edges with room for every finger" {
+    for w in 320..=2560u64 {
+        let page = pixel.pt(w.to_f32(), 320.0 + (w % 502).to_f32())
+        for tools in [true, false] {
+            let at = pixel.pt(page.x - 160.0, page.y - 160.0)
+            assert separate(wheel_places(at, tools, page), page)
+        }
+    }
+    for ink in [FAINT, CREAM, 0xff9d93] { assert look.contrast(ink, INK) >= 4.5 }
+    assert look.contrast(GOLD, INK) >= 3.0
+}
+
+test "the tool wheel takes a click or a stroke from the star or backtick" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1360.0, 820.0)?
+        assert s.press("Tool wheel") && s.b.is_open(.List(.Wheel))
+        let pen = s.b.anchor(.Act { act: .Use(.Pen) })
+        assert s.press("Close") && s.front() is .None
+        let star = s.at("Tool wheel")
+        assert s.down(star, 0)
+        let wheel = s.b.panes[s.b.panes.len() - 1]
+        let at = board.center(wheel.taps[8].box)
+        assert at != board.center(pen) && s.drag(star, at) && s.up(at)
+        assert s.d.tool is .Pen && s.front() is .None
+        let here = pixel.pt(610.0, 410.0)
+        let _ = s.point(here)
+        assert s.key("`", NONE)
+        let _ = s.point(pixel.pt(here.x, here.y - 68.0))
+        assert s.tell(.KeyUp { key: "`", mods: NONE })
+        assert s.d.tool is .Select && s.front() is .None
+        assert s.key("`", NONE) && s.tell(.KeyUp { key: "`", mods: NONE }) && s.press("Close")
+    }
+}
+
+test "the menu key and shift F10 keep disabled commands in their places" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1360.0, 820.0)?
+        let here = pixel.pt(660.0, 410.0)
+        let _ = s.point(here)
+        assert s.key("ContextMenu", NONE)
+        let p = s.b.panes[s.b.panes.len() - 1]
+        let cut = p.taps[p.taps.find_index({ t => t.label == "Cut" }) ?? 0]
+        let offset = board.from_to(board.center(p.box), board.center(cut.box))
+        assert cut.off && !s.press("Cut") && s.press("Close")
+        s.d.pick(["a"])
+        assert s.key("F10", desk.Mods { shift: true, ..NONE })
+        let q = s.b.panes[s.b.panes.len() - 1]
+        let again = q.taps[q.taps.find_index({ t => t.label == "Cut" }) ?? 0]
+        assert !again.off && !board.holds(q.box, s.over("a"))
+        assert offset == board.from_to(board.center(q.box), board.center(again.box))
+    }
+}
+
+test "crossing another command on the way to a list leaves the list open" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1360.0, 820.0)?
+        s.d.pick(["a"])
+        assert s.key("ContextMenu", NONE) && s.press("Flip")
+        let _ = s.point(s.at("Cut"))
+        assert s.b.sub() is .Some(.Flip) && s.press("Flip across")
+    }
+}
+
+test "the arc and each petal have a name and do the same by hand, key and screen reader" {
+    provide { std.sys.Clock.Test } {
+        let views: Vec<Option<(Open, Option<Menu>)>> = [.None, .Some((.List(.Wheel), .None)), .Some((.List(.Thing), .None))]
+        for what in views {
+            let v = View { w: 1360.0, h: 820.0, touch: false, what }
+            let pane: Name = if what is .None { .Tools } else { .Pop }
+            let taps = [x.clone() for x in (v.seat()?).b.buttons() if x.spot.pane == pane]
+            assert taps.len() >= 14
+            for x in taps {
+                assert !x.label.is_empty() && x.box.w >= TAP && x.box.h >= TAP
+                if x.off { continue }
+                let at = board.center(x.box)
+                let s = v.seat()?
+                s.tap(.Mouse, at)
+                let t = v.seat()?
+                assert t.tell(.Down { id: 1, by: .Touch, button: 0, at, press: 0.5, mods: NONE })
+                assert t.b.find(x.spot) is .Some((i, j)) && t.b.panes[i].taps[j].box == x.box
+                assert t.up(at) && t.outcome() == s.outcome()
+                for key in ["Enter", " ", ""] {
+                    let k = v.seat()?
+                    k.b.reach(.Some(x.spot.clone()), mut k.d)
+                    let _ = k.frame(16)
+                    assert k.lit() is .Some(l) && l.spot == x.spot && k.is_seen(l)
+                    if key.is_empty() {
+                        k.b.push(x.spot, mut k.d)
+                        let _ = k.frame(16)
+                    } else { assert k.key(key, NONE) }
+                    assert k.outcome() == s.outcome()
+                }
+            }
+        }
+    }
+}
+
+test "Escape steps back from a list and a wheel and a lost key never leaves a stroke armed" {
+    provide { std.sys.Clock.Test } {
+        for w in [390.0f32, 1360.0] {
+            let s = sit(PAIR, w, 820.0)?
+            s.d.pick(["a"])
+            let _ = s.frame(16)
+            s.reach("Pen")
+            assert s.key("`", NONE) && s.tell(.KeyUp { key: "`", mods: NONE })
+            assert s.lit() is .Some(x) && x.spot.pane is .Pop && s.key("Escape", NONE) && s.lit_name() == "Pen"
+            assert s.key("ContextMenu", NONE)
+            for _ in 0..24u64 { if s.lit_name() != "Flip" { assert s.key("Tab", NONE) } }
+            assert s.lit_name() == "Flip" && s.key("Enter", NONE) && s.b.sub() is .Some(.Flip)
+            assert s.key("Escape", NONE) && s.lit_name() == "Flip"
+            assert s.key("Escape", NONE) && s.lit_name() == "Pen"
+            assert s.key("`", NONE) && !s.tell(.Blur) && s.front() is .None && s.lit_name() == "Pen"
+        }
+    }
+}

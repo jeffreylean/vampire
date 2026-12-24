@@ -13,7 +13,8 @@ pub struct Facts {
     shelf: Option<board.Board> = .None
     link: Link = .Live
     dark: bool = false
-    /// The last press was a finger's, so targets are larger. The bars see to this one themselves.
+    reduced_motion: bool = false
+    /// The last press was a finger’s. The bars set this after all pointers are up.
     touch: bool = false
 }
 
@@ -102,6 +103,7 @@ pub struct Bars {
     wishes: Vec<Wish>
     page: pixel.Pt
     now: f64
+    eclipse: Option<f64> = .None
     minute: u64
     palette: look.Palette
     measure: pixel.Measure
@@ -126,6 +128,7 @@ pub struct Bars {
     tip: Option<Hint>
     rolls: [f32; 4]
     panel_high: f32
+    other_samples: Samples
     samples: Samples
     things: Things
     listed: Vec<Canvas>
@@ -154,7 +157,7 @@ pub fn Bars.new() -> Bars {
         seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", minute: 0 }
         here: Here.new(""), shelf: false, low: false
         file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], finger: false, over: .None, hover: .None, tip: .None
-        rolls: [0.0; 4], panel_high: 0.0, samples: Samples.none(), things: Things.none(), listed: []
+        rolls: [0.0; 4], panel_high: 0.0, other_samples: Samples.none(), samples: Samples.none(), things: Things.none(), listed: []
     }
 }
 
@@ -165,7 +168,14 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
     b.arrive()
     match e {
         .Down { id, by, button, at, .. } => b.down(id, by is .Touch, button, at, mut d)
-        .Move { id, at, .. } => b.motion(id, at, mut d)
+        .Move { id, at, .. } => {
+            b.here.pointer = .Some(at)
+            if b.here.front is .Some(f) && f.wheel_key && f.at is .Some(from) {
+                b.flick(from, at)
+                return true
+            }
+            b.motion(id, at, mut d)
+        }
         .Up { id, at, .. } => b.up(id, at, mut d)
         .Cancel { id } => {
             if !b.lift(id) { return false }
@@ -180,6 +190,7 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
         .Key { key, code, mods } => b.key(key, code, mods, mut d)
         .Words { text } => b.typed(text, mut d)
         .Blur => {
+            if b.here.front is .Some(f) && f.wheel_key { b.drop_front() }
             b.hush()
             b.end_turn(true, mut d)
             false
@@ -191,6 +202,11 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
         }
         .KeyUp { key, .. } => {
             b.end_turn(true, mut d)
+            if key == "`" && b.here.front is .Some(f) && f.wheel_key {
+                b.in_front() { mut f => f.wheel_key = false }
+                if b.lit() is .Some(s) { b.push(s, mut d) } else { b.light_first(mut d) }
+                return true
+            }
             key == " " && !d.space && b.lit() is .Some(_)
         }
         .Tick => false
@@ -228,6 +244,11 @@ pub fn Bars.tick(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys
     b.now = desk.now_ms()
     b.arrive()
     b.wait()
+    if b.facts.dark != b.seen.dark && b.panes.len() > 0 { b.eclipse = .Some(b.now) }
+    if b.eclipse is .Some(start) {
+        if b.facts.reduced_motion || b.now - start >= CROSSING { b.eclipse = .None }
+        b.stale = true
+    }
     if b.lists() { b.minute = (std.sys.Clock.wall().ns / MINUTE).to_u64() }
     if !b.stale && b.is_same(d) { return .None }
     b.stale = false
@@ -245,7 +266,7 @@ pub fn Bars.tick(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys
 
 /// Whether anything here moves by itself, so that `tick` is needed at the next frame too.
 pub fn Bars.is_busy(b: Bars) -> bool {
-    b.stale || b.here.front is .Some(f) && f.soon is .Some(_) || b.note is .Some(_) || b.tip is .Some(h) && !h.up || b.late is .Some(since) && b.now - since < LATE + 50.0
+    b.stale || b.eclipse is .Some(_) || b.here.front is .Some(f) && f.soon is .Some(_) || b.note is .Some(_) || b.tip is .Some(h) && !h.up || b.late is .Some(since) && b.now - since < LATE + 50.0
 }
 
 /// Draw everything, inside the surface's clip, at `dpr` pixels to a CSS pixel. `tick` doesn't know when a picture arrives:
@@ -258,8 +279,7 @@ pub fn Bars.draw(mut b: Bars, mut s: pixel.Surface, dpr: f32, mut t: pixel.Type,
 
 /// How much of each side of the page the bars that are always there cover: top, right, bottom, left.
 pub fn Bars.sides(b: Bars) -> (f32, f32, f32, f32) {
-    let bar = EDGE + b.side() + PAD * 2.0
-    (bar, 0.0, if b.narrow() { bar + GAP + b.side() + PAD * 2.0 } else { bar }, 0.0)
+    if b.narrow() { (54.0, 0.0, 120.0, 0.0) } else { (62.0, 0.0, 104.0, 0.0) }
 }
 
 /// The pointer to show while it is over the bars; none while it isn't.
@@ -327,7 +347,7 @@ fn Bars.is_late(b: Bars) -> bool { b.late is .Some(since) && b.now - since >= LA
 
 fn Bars.standing(b: Bars) -> Link { if b.facts.link is .Away { .Away } else if b.is_late() { .Sending } else { .Live } }
 
-priv fn percent(d: desk.Desk) -> u32 { (d.view.k * 100.0).round().to_u32() }
+fn percent(d: desk.Desk) -> u32 { (d.view.k * 100.0).round().to_u32() }
 
 priv const MINUTE: i64 = 60_000_000_000
 
