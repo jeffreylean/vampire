@@ -126,7 +126,7 @@ fn Bars.tone(b: Bars, t: f32) -> u32 { look.blend(b.palette.card, b.palette.text
 fn Bars.tap(b: Bars, mut p: Pane, move t: Tap, face: Face) -> u32 {
     let c = b.palette
     let (over, down) = (b.is_over(p.name, t.does) && !t.off, b.is_down(p.name, t.does) && !t.off)
-    let focused = p.name is .Pop | .Sub && b.focus is .Some(f) && f == t.does
+    let focused = p.name is .Pop | .Sub && b.is_lit(p.name, t.does)
     let r: f32 = if t.box.h < 30.0 { 6.0 } else { 8.0 }
     let under: Option<u32> = match face {
         .Bar => if t.on { .Some(if over || down { look.blend(c.accent, c.text, 0.12) } else { c.accent }) } else if down { .Some(b.tone(0.14)) } else if over { .Some(b.tone(0.07)) } else { .None }

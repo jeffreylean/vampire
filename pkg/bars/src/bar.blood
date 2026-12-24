@@ -52,7 +52,7 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
     let text = b.cut(name, 14.0, 1, (right - EDGE - around - state).min(280.0).max(24.0))
     let x = EDGE + PAD
     let press = box(x, EDGE + PAD, around - PAD * 2.0 + b.wide(text, 14.0, 1), side)
-    let ink = b.tap(mut p, Tap { does: .Show { open: .Canvases }, label: "Canvases", box: press, tip: !(b.open is .Canvases) }, .Bar)
+    let ink = b.tap(mut p, Tap { does: .Show { open: .Canvases }, label: "Canvases", box: press, tip: !b.is_open(.Canvases) }, .Bar)
     p.icon(.Logo, pixel.pt(x + 18.0, mid), 20.0, ink)
     b.say(mut p, text, x + 36.0, mid, 14.0, 1, ink)
     p.icon(.Down, pixel.pt(press.x + press.w - 14.0, mid), 14.0, b.palette.muted)
@@ -76,11 +76,11 @@ fn Bars.other_light(b: Bars) -> (Icon, str) { if b.facts.dark { (.Sun, "Switch t
 priv fn Bars.views(b: Bars) -> Pane {
     let p = Pane.new(.Views)
     let side = b.side()
-    let all: Vec<(Icon, Do, str, bool)> = [(.Find, .Act { act: .Search }, "Find", b.hunt is .Some(_)), (.Shelf, .Shelf, "Shelf", b.shelf)]
-    if b.narrow() { all.push((.More, .Show { open: .List(.More) }, "More", b.open is .List(.More))) } else {
-        all.push((.Export, .Show { open: .Export }, "Export", b.open is .Export))
+    let all: Vec<(Icon, Do, str, bool)> = [(.Find, .Act { act: .Search }, "Find", b.is_hunting()), (.Shelf, .Shelf, "Shelf", b.shelf)]
+    if b.narrow() { all.push((.More, .Show { open: .List(.More) }, "More", b.is_open(.List(.More)))) } else {
+        all.push((.Export, .Show { open: .Export }, "Export", b.is_open(.Export)))
         all.push((b.other_light().0, .Light, b.other_light().1, false))
-        all.push((.Keys, .Show { open: .Keys }, "Keys", b.open is .Keys))
+        all.push((.Keys, .Show { open: .Keys }, "Keys", b.is_open(.Keys)))
     }
     let w = side * all.len().to_f32() + PAD * 2.0
     let x = b.page.x - EDGE - w
@@ -162,13 +162,13 @@ priv fn Bars.tools(b: Bars, d: desk.Desk, from: f32) -> Pane {
     if all {
         b.rule(mut p, box(x + 4.0, y + PAD + 8.0, 1.0, side - 16.0))
         x += 9.0
-        b.icon_tap(mut p, .Picture, Tap { does: .Show { open: .List(.Picture) }, label: "Picture", box: square(x, y, side), on: b.open is .List(.Picture) }, .Choice)
+        b.icon_tap(mut p, .Picture, Tap { does: .Show { open: .List(.Picture) }, label: "Picture", box: square(x, y, side), on: b.is_open(.List(.Picture)) }, .Choice)
         x += side
         b.rule(mut p, box(x + 4.0, y + PAD + 8.0, 1.0, side - 16.0))
         x += 9.0
         b.icon_tap(mut p, if d.keep { .Lock } else { .Unlock }, Tap { does: .Act { act: .Keep }, label: name_of(.Keep), keys: keys_of(.Keep), box: square(x, y, side), on: d.keep }, .Choice)
     } else {
-        b.icon_tap(mut p, .More, Tap { does: .Show { open: .List(.Tools) }, label: "More tools", box: box(x, y + PAD, step, side), on: b.open is .List(.Tools) || d.keep }, .Choice)
+        b.icon_tap(mut p, .More, Tap { does: .Show { open: .List(.Tools) }, label: "More tools", box: box(x, y + PAD, step, side), on: b.is_open(.List(.Tools)) || d.keep }, .Choice)
     }
     b.back(mut p, box(left, y, w, side + PAD * 2.0), 12.0)
     move p
@@ -191,7 +191,7 @@ priv fn Bars.picks(b: Bars, d: desk.Desk) -> Option<Pane> {
     let w = side * n + PAD * 2.0
     let x = b.page.x - EDGE - w
     b.icon_tap(mut p, .Style, Tap { does: .Low, label: "Style", box: square(x + PAD, y, side) }, .Bar)
-    if n > 1.0 { b.icon_tap(mut p, .More, Tap { does: .Show { open: .List(.Thing) }, label: "Selection", box: square(x + PAD + side, y, side), on: b.open is .List(.Thing) }, .Choice) }
+    if n > 1.0 { b.icon_tap(mut p, .More, Tap { does: .Show { open: .List(.Thing) }, label: "Selection", box: square(x + PAD + side, y, side), on: b.is_open(.List(.Thing)) }, .Choice) }
     b.back(mut p, box(x, y, w, side + PAD * 2.0), 12.0)
     .Some(move p)
 }

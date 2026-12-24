@@ -66,6 +66,12 @@ fn Bars.is_over(b: Bars, pane: Name, does: Do) -> bool { b.over is .Some(n) && n
 
 fn Bars.is_down(b: Bars, pane: Name, does: Do) -> bool { b.is_over(pane, does) && b.held is .Some(h) && h.grab is .Tap { does: d } && d == does }
 
+fn Bars.is_lit(b: Bars, _pane: Name, does: Do) -> bool { b.focus is .Some(f) && f == does }
+
+fn Bars.is_open(b: Bars, what: Open) -> bool { b.open == what }
+
+fn Bars.is_hunting(b: Bars) -> bool { b.hunt is .Some(_) }
+
 fn Bars.hush(mut b: Bars) {
     if b.tip.take() is .Some(h) && h.up { b.stale = true }
 }
