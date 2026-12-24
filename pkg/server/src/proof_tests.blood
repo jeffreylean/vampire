@@ -58,10 +58,10 @@ test "a server that leaves out a flush, or the cut of a log before it writes, is
         ("the full flush when a log is opened", .Full { path: "/canvases" }, fresh.clone(), [shelf()], "whole")
         ("a new log", .Full { path: "/$HALF_MADE/shelf/" }, fresh.clone(), [shelf()], "whole")
         ("the name of a new canvas", .Ordered { path: "/canvases" }, fresh.clone(), [.Make], "whole")
-        ("the trash", .Full { path: "/trash" }, fresh.clone(), [.Make], "whole")
+        ("the trash", .Full { path: "/trash" }, move fresh, [.Make], "whole")
         ("a picture", .Full { path: "/canvases/c/assets/" }, with_canvas.clone(), [.Keep { name: "c" }], "pictures")
         ("the folder of a picture", .Full { path: "/canvases/c/assets" }, with_canvas.clone(), [.Keep { name: "c" }], "answered")
-        ("a copied picture", .Ordered { path: "/$HALF_MADE/c-copy/assets/" }, with_picture.clone(), [.Double { name: "c" }], "pictures")
+        ("a copied picture", .Ordered { path: "/$HALF_MADE/c-copy/assets/" }, move with_picture, [.Double { name: "c" }], "pictures")
         ("no cut", .Cut, with_shelf.clone(), [add("a"), add("b")], "memory")
     ]
     verify.assert_all_break([verify.breaks(c.0, Plan { asks: c.3.clone(), given: done(c.2), canvases: 2, flaw: c.1.clone() }.explored(c.0), op: .Some(c.4.clone())) for c in cases])

@@ -314,7 +314,6 @@ fn Plan.laws_broken(p: Plan, w: World) -> Vec<(str, str)> {
     let cell = std.sync.Shared.new_mutex<Rig>(Rig { fs: w.disk.clone() })
     let found: Vec<(str, str)> = provide { RigDisk(cell), std.sys.SimFs, std.sys.Stdio.Null } {
         try { p.inspect(w)? } catch {
-            Refusal { why, .. } => [("reads", move why)]
             board.Bad { why } => [("reads", move why)]
             std.sys.IoError { kind, path } => [("reads", "$path: $kind")]
         }
@@ -328,7 +327,7 @@ fn Plan.laws_broken(p: Plan, w: World) -> Vec<(str, str)> {
 struct Found { name: str, in_trash: bool, lines: Vec<board.Entry>, pics: Vec<str>, row: Row }
 
 /// Read all that is on disk as the server does, and compare it with what people know.
-fn Plan.inspect(p: Plan, w: World) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, board.Bad, std.sys.IoError } {
+fn Plan.inspect(p: Plan, w: World) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Stdio } fails { board.Bad, std.sys.IoError } {
     let out: Vec<(str, str)> = []
     let s = p.store()
     let listed = [s.list()?, s.list()?]
