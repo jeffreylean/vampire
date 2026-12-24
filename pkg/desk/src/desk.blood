@@ -255,6 +255,12 @@ pub fn Desk.refused(mut d: Desk, key: str, why: str) {
 /// No answer came. The request comes out of `next` again after a while.
 pub fn Desk.failed(mut d: Desk) needs { std.sys.Clock } { d.sync.failed() }
 
+/// When the request that got no answer comes out of `next` again.
+pub fn Desk.due(d: Desk) -> Option<f64> { if d.sync.post is .Wait { until, .. } { .Some(until) } else { .None } }
+
+/// The server is there again: what waits can go now.
+pub fn Desk.hurry(mut d: Desk) { if d.sync.post is .Wait { .. } { d.sync.post = .Rest } }
+
 /// An entry came in, this desk's own among them. They may come in any order and more than once.
 pub fn Desk.heard(mut d: Desk, e: board.Entry) { d.follow(d.sync.heard(e.clone())) }
 

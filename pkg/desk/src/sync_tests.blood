@@ -19,13 +19,17 @@ test "requests go out one at a time, and again after a while when no answer come
         let one = h.d.next()
         assert one is .Some(e) && e.entry().by == "me" && e.entry().key == h.d.sync.pending[0].entry().key && h.d.next() is .None
         h.d.failed()
-        assert h.d.next() is .None
+        assert h.d.next() is .None && h.d.due() is .Some(_)
         wait(501)
-        assert h.d.next() == one
+        assert h.d.next() == one && h.d.due() is .None
         h.d.failed()
         wait(501)
         assert h.d.next() is .None
         wait(500)
+        assert h.d.next() == one
+        h.d.failed()
+        assert h.d.next() is .None
+        h.d.hurry()
         assert h.d.next() == one
         let key = h.d.sync.pending[0].entry().key.clone()
         h.d.taken(key, 1, 5)
