@@ -15,7 +15,7 @@ struct Pane {
 struct Coat { at: pixel.Pt, k: f32, rolls: bool, clip: Option<pixel.Box>, plates: Vec<pixel.Plate> }
 
 @derive(Eq)
-struct Tap { does: Do, label: str, keys: str = "", box: pixel.Box, on: bool = false, off: bool = false, tip: bool = false, rolls: bool = false }
+struct Tap { does: Do, label: str, keys: str = "", box: pixel.Box, on: bool = false, off: bool = false, tip: bool = false, rolls: bool = false, level: Option<Level> = .None }
 
 @derive(Copy, Eq)
 struct Roll { box: pixel.Box, full: f32 }

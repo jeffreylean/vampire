@@ -77,6 +77,10 @@ pub struct Field {
 @derive(Eq, Show)
 pub struct Button { label: str, box: pixel.Box, on: bool, off: bool }
 
+/// Where a slider stands, in steps from 0 to `most`.
+@derive(Eq, Show)
+pub struct Level { at: u64, most: u64, says: str }
+
 pub struct Bars {
     facts: Facts
     wishes: Vec<Wish>
