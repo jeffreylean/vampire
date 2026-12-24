@@ -1,0 +1,352 @@
+namespace desk
+
+struct Dice { at: u64 }
+
+@overflow(wrap)
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.at = d.at * 6364136223846793005 + 1442695040888963407
+    (d.at >> 33) % n
+}
+
+fn Dice.pt(mut d: Dice) -> pixel.Pt { pixel.pt(d.roll(900).to_f32() - 100.0, d.roll(700).to_f32() - 100.0) }
+
+fn Dice.mods(mut d: Dice) -> Mods { Mods { shift: d.roll(5) == 0, alt: d.roll(7) == 0, cmd: d.roll(7) == 0 } }
+
+enum Mail {
+    News { n: u64 }
+    Log { from: u64, to: u64 }
+    Took { key: str, n: u64 }
+    No { key: str }
+    Silence
+}
+
+struct World {
+    dice: Dice
+    desks: Vec<Hands>
+    mail: Vec<Vec<Mail>>
+    asked: Vec<(u64, board.Entry)>
+    truth: board.Board
+    log: Vec<board.Entry>
+    never: Vec<board.Entry>
+    undos_on_their_way: Vec<(u64, board.Entry)>
+    past_undoing: Set<str>
+    opened: u64
+    bad: bool
+    wrong: str
+}
+
+fn World.log_it(mut w: World, e: board.Entry) fails { board.Bad } {
+    let text = std.bytes.Bytes.new()
+    e.write(mut text)
+    if text.len() > board.ENTRY_BYTES { fail board.Bad { why: "too much at once" } }
+    let c = board.Entry.read(text)?.check(w.truth)?
+    let ops = board.stamp(c.entry().ops.clone(), e.by)
+    let _ = w.truth.apply(ops)
+    let n = w.log.len() + 1
+    w.log.push(board.Entry { n, t: n, ops: move ops, ..c.entry().to_owned() })
+}
+
+const GONE: u64 = 2
+
+fn World.reopen(mut w: World, i: u64) {
+    w.opened += 1
+    let old = w.desks[i].d.clone()
+    let kept = old.unsent()
+    let n = left_off_at(kept) ?? w.log.len()
+    let d = try { open_page(w.board_after(n)?, n, old.sync.by, w.opened)? } catch { board.Bad { why } => {
+        w.wrong = "desk $i can't open: $why"
+        return
+    } }
+    d.resume(kept) catch { board.Bad { why } => { w.wrong = "desk $i can't go on: $why" } }
+    if d.take_asks().len() > 0 { w.wrong = "desk $i lost something when it was opened again" }
+    let why = w.goes_on_as(old, d)
+    if !why.is_empty() { w.wrong = "desk $i $why than if it had never been closed" }
+    for e in w.log { w.note_past_undoing(i, d, e) }
+    for c in old.sync.pending { w.note_past_undoing(i, d, c.entry()) }
+    w.desks[i].d = move d
+    w.mail[i].clear()
+    for a in mut w.asked { if a.0 == i { a.0 = GONE } }
+}
+
+fn Sync.steps(mut s: Sync, redo: bool) -> bool {
+    let had = s.pending.len()
+    let _ = s.undo(redo) catch { board.Bad { why: _ } => return false }
+    s.pending.len() > had
+}
+
+fn World.board_after(w: World, n: u64) -> board.Board fails { board.Bad } {
+    let b = board_with(START)?
+    for e in w.log.slice(0, n) { let _ = b.apply(e.ops) }
+    move b
+}
+
+fn World.goes_on_as(w: World, old: Desk, new: Desk) -> str {
+    let (a, b) = (old.sync.clone(), new.sync.clone())
+    let _ = a.caught_up(w.log.clone())
+    let _ = b.caught_up(w.log.clone())
+    if a.base != b.base { return "shows something else" }
+    if a.still_to_send() != b.still_to_send() { return "sends something else" }
+    for redo in [false, true, false] {
+        while b.steps(redo) {
+            let _ = a.steps(redo)
+            if a.base != b.base { return "undoes or redoes something else" }
+        }
+        let (more, had) = (a.clone(), a.pending.len())
+        if more.steps(redo) && more.undoes.lookup(more.pending[had].entry().key) is .Some(key) && old.sync.place_of(key) is .Some(_) { return "undoes or redoes less" }
+    }
+    ""
+}
+
+fn World.note_past_undoing(mut w: World, i: u64, d: Desk, e: board.Entry) { if e.by == d.sync.by && !d.sync.undos.any({ t => t.keys.any({ k => k == e.key }) }) { let _ = w.past_undoing.insert(e.key.clone()) } }
+
+fn World.note_undo_on_its_way(mut w: World, i: u64) {
+    let e = w.desks[i].d.sync.pending[0].entry().to_owned()
+    if e.key == w.desks[i].d.sync.asked && w.desks[i].d.sync.undoes.contains(e.key) { w.undos_on_their_way.push((i, move e)) }
+}
+
+fn World.post(mut w: World, who: u64, move m: Mail) { if who != GONE { w.mail[who].push(move m) } }
+
+const START: str = r#"{"id":"a","x":0,"y":0,"w":120,"h":80,"text":"One","fill":"solid"},{"id":"b","kind":"ellipse","x":300,"y":20,"w":140,"h":90,"z":1},{"id":"c","kind":"card","x":80,"y":250,"text":"Card\nand more","z":2},{"id":"n","kind":"note","x":400,"y":300,"w":120,"h":120,"text":"Note","z":3,"turn":0.4},{"id":"t","kind":"text","x":250,"y":180,"text":"Some words","z":4},{"id":"f","kind":"frame","x":560,"y":60,"w":220,"h":260,"text":"Frame","z":-1},{"id":"g","x":600,"y":120,"w":60,"h":60,"group":"q","z":5},{"id":"h","kind":"diamond","x":690,"y":120,"w":60,"h":60,"group":"q","z":6},{"id":"i","kind":"ink","x":20,"y":420,"pts":[0,0,0.5,60,40,0.5,120,0,0.5],"z":7},{"id":"w","kind":"arrow","from":{"id":"a"},"to":{"id":"b"},"z":8},{"id":"v","kind":"arrow","from":{"id":"b"},"to":{"id":"n"},"route":"elbow","z":9}"#
+
+fn world(seed: u64) -> World fails { board.Bad } {
+    let w = World { dice: Dice { at: seed }, desks: [], mail: [[], []], asked: [], truth: board_with(START)?, log: [], never: [], undos_on_their_way: [], past_undoing: Set.new(), opened: 2, bad: true, wrong: "" }
+    for (by, k) in [("me", 1u64), ("you", 2)] { w.desks.push(Hands { d: open_page(w.truth, 0, by, seed * 1000 + k)? }) }
+    move w
+}
+
+fn World.turn(mut w: World) needs { std.sys.Clock } {
+    for i in 0..2u64 {
+        if w.desks[i].d.next() is .Some(c) { w.asked.push((i, c.entry().to_owned())) }
+        if w.desks[i].d.wants() is .Some(n) && w.dice.roll(6) == 0 { w.mail[i].push(.Log { from: n, to: w.log.len() }) }
+    }
+    if w.asked.len() > 0 && w.dice.roll(3) == 0 {
+        let k = w.dice.roll(w.asked.len())
+        if w.asked.try_remove(k) is .Some(a) { w.serve(a.0, a.1) }
+    }
+    for i in 0..2u64 {
+        if w.mail[i].len() == 0 || w.dice.roll(3) == 0 { continue }
+        let k = w.dice.roll(w.mail[i].len())
+        if w.mail[i].try_remove(k) is .Some(m) { w.hand_over(i, m) }
+    }
+}
+
+fn World.serve(mut w: World, who: u64, e: board.Entry) {
+    if w.bad && w.dice.roll(12) == 0 {
+        w.post(who, .Silence)
+        return
+    }
+    let n = (w.log.find_index({ x => x.key == e.key }) ?? w.log.len()) + 1
+    if n > w.log.len() {
+        if w.bad && w.dice.roll(25) == 0 {
+            w.never.push(e.clone())
+            w.post(who, .No { key: e.key.clone() })
+            return
+        }
+        w.log_it(e) catch { board.Bad { why } => {
+            w.wrong = "the server won't have ${e.key}: $why"
+            return
+        } }
+        for i in 0..2u64 {
+            if w.bad && w.dice.roll(20) == 0 { continue }
+            w.mail[i].push(.News { n })
+            if w.dice.roll(8) == 0 { w.mail[i].push(.News { n }) }
+        }
+    }
+    w.post(who, if w.bad && w.dice.roll(12) == 0 { .Silence } else { .Took { key: e.key.clone(), n } })
+}
+
+fn World.hand_over(mut w: World, i: u64, m: Mail) needs { std.sys.Clock } {
+    if m is .News { .. } | .Log { .. } && w.desks[i].d.sync.pending.len() > 0 { w.note_undo_on_its_way(i) }
+    match m {
+        .News { n } => w.desks[i].d.heard(w.log[n - 1])
+        .Log { from, to } => w.desks[i].d.caught_up(w.log.slice(from, to))
+        .Took { key, n } => w.desks[i].d.taken(key, n, n)
+        .No { key } => w.desks[i].d.refused(key, "no")
+        .Silence => w.desks[i].d.failed()
+    }
+}
+
+fn World.tell(mut w: World, i: u64, e: Event) needs { Watch } {
+    let _ = w.desks[i].tell(e)
+    w.turn()
+}
+
+fn World.spot(mut w: World, i: u64) -> pixel.Pt {
+    let at = w.dice.pt()
+    let n = w.desks[i].d.shown.len()
+    if n > 0 && w.dice.roll(4) > 0 {
+        let b = w.desks[i].d.shown.bounds(w.dice.roll(n))
+        at = pixel.pt(b.x + b.w * w.dice.roll(5).to_f32() / 4.0, b.y + b.h * w.dice.roll(5).to_f32() / 4.0)
+    }
+    w.desks[i].d.on_page(at)
+}
+
+fn World.play(mut w: World, i: u64) needs { Watch } {
+    match w.dice.roll(12) {
+        0 | 1 => {
+            let k = w.dice.roll(14)
+            w.tell(i, .Key { key: "1234567890mlkf"[k..k + 1], code: "", mods: NONE })
+        }
+        2 | 3 => {
+            let a = ACTS[w.dice.roll(ACTS.len())].act
+            w.desks[i].d.act(a)
+        }
+        4 => w.desks[i].d.act(if w.dice.roll(3) == 0 { .Redo } else { .Undo })
+        5 => {
+            let text = if w.dice.roll(3) == 0 { "pasted" } else if w.dice.roll(4) == 0 { w.desks[i].d.cut_text() } else { w.desks[i].d.copy_text() }
+            w.turn()
+            w.desks[i].d.paste(text)
+        }
+        6 => {
+            let it = board.Item.new("", .Rect)
+            it.hue = board.HUES[w.dice.roll(8)].1
+            it.size = 12.0 + w.dice.roll(20).to_f32()
+            w.desks[i].d.restyle(board.Patch.of(move it, [.Hue, .Size]), true)
+            if w.dice.roll(5) == 0 { w.desks[i].d.rename("Title ${w.dice.roll(5)}") }
+        }
+        _ => w.gesture(i)
+    }
+    if w.dice.roll(15) == 0 { w.reopen(i) }
+    w.turn()
+}
+
+fn World.gesture(mut w: World, i: u64) needs { Watch } {
+    if w.dice.roll(3) == 0 { w.desks[i].d.view = pixel.View { cam: pixel.pt(-150.0, -150.0), k: [0.5f32, 1.0, 2.0][w.dice.roll(3)] } }
+    if w.dice.roll(3) > 0 { wait(1000) }
+    let by: Pointer = if w.dice.roll(6) == 0 { .Touch } else { .Mouse }
+    let at = w.spot(i)
+    let mods = w.dice.mods()
+    w.tell(i, .Move { id: 1, at, press: 0.0, mods })
+    w.tell(i, .Down { id: 1, by, button: if w.dice.roll(15) == 0 { 2 } else { 0 }, at, press: 0.5, mods })
+    if w.dice.roll(4) == 0 {
+        w.tell(i, .Up { id: 1, at, mods })
+        w.tell(i, .Down { id: 1, by, button: 0, at, press: 0.5, mods })
+    } else {
+        for _ in 0..w.dice.roll(3) + 1 {
+            let to = w.spot(i)
+            for k in 1..=3u64 { w.tell(i, .Move { id: 1, at: board.plus(at, board.from_to(at, to), k.to_f32() / 3.0), press: 0.6, mods }) }
+            at = to
+            match w.dice.roll(20) {
+                0 => w.tell(i, .Key { key: "Escape", code: "", mods: NONE })
+                1 => w.tell(i, .Wheel { at, dx: 20.0, dy: -30.0, mods: NONE })
+                2 => w.tell(i, .Cancel { id: 1 })
+                3 => mods = w.dice.mods()
+                4 => w.tell(i, .Down { id: 2, by: .Touch, button: 0, at, press: 0.5, mods })
+                5 => w.desks[i].d.act(.Undo)
+                _ => {}
+            }
+        }
+    }
+    w.tell(i, .Up { id: 1, at, mods })
+    w.tell(i, .Up { id: 2, at, mods })
+    if w.desks[i].d.editing() is .Some(_) {
+        for text in ["H", "Hello", ""] {
+            if text.is_empty() && w.dice.roll(3) > 0 { continue }
+            w.tell(i, .Words { text: text.clone() })
+        }
+        if w.dice.roll(3) > 0 { w.tell(i, .Key { key: "Escape", code: "", mods: NONE }) }
+    }
+}
+
+fn World.settle(mut w: World) needs { Watch } {
+    for h in mut w.desks { for _ in 0..3u64 { let _ = h.key("Escape", NONE) } }
+    w.bad = false
+    for _ in 0..200_000u64 {
+        if w.asked.len() == 0 && w.mail.all({ m => m.len() == 0 }) && w.desks.all({ h => h.sent() == 0 }) { break }
+        wait(1000)
+        w.turn()
+    }
+    for h in mut w.desks { h.d.caught_up(w.log.slice(h.d.sync.n, w.log.len())) }
+    w.bad = true
+}
+
+fn World.agrees(w: World, i: u64) -> bool {
+    let d = w.desks[i].d
+    let b = d.sync.truth.clone()
+    for c in d.sync.pending { let _ = b.apply(c.entry().ops) }
+    let bare = b.clone()
+    let _ = b.apply(d.over)
+    bare == d.sync.base && b == d.shown
+}
+
+struct Past { by: str, has: board.Fields, now: Option<board.Item> }
+
+fn World.past(w: World) -> Map<str, Vec<Past>> fails { board.Bad } {
+    let out: Map<str, Vec<Past>> = Map.new()
+    let b = board_with(START)?
+    for e in w.log {
+        for x in b.perform(e.ops).was {
+            let has = board.Fields { bits: ~0u32 }
+            if x.before is .Some(p) && x.after is .Some(q) { has = p.differs(q) }
+            if has.is_empty() || (x.before is .None && x.after is .None) { continue }
+            let list = out.get(x.id) ?? []
+            list.push(Past { by: if w.past_undoing.contains(e.key) { "nobody now" } else { e.by.clone() }, has, now: x.after.clone() })
+            out.insert(x.id.clone(), move list)
+        }
+    }
+    move out
+}
+
+fn World.wronged(w: World, id: str, past: Vec<Past>, start: board.Board, undid: str) -> str {
+    let now = w.truth.copy_of(id)
+    let gone = past[past.len() - 1].now is .None
+    if gone && past[past.len() - 1].by != undid && !past.any({ p => p.by == undid && p.now is .None }) && now is .Some(_) { return "$id was deleted by the other, and came back" }
+    for r in board.FIELDS {
+        if r.field is .By { continue }
+        let writes = [p.clone() for p in past if p.has.has(r.field)]
+        if writes.len() == 0 { continue }
+        let theirs = [p.now.clone() for p in writes if p.by != undid]
+        let .Some(due) = (if theirs.len() > 0 { theirs[theirs.len() - 1].clone() } else { start.copy_of(id) }) else { continue }
+        if gone && theirs.len() > 0 { continue }
+        if writes.any({ p => p.by == undid && p.now is .Some(q) && !q.differs(due).has(r.field) }) && theirs.len() > 0 { continue }
+        if !(now is .Some(n) && !n.differs(due).has(r.field)) { return "$id has another ${r.name} than it should" }
+    }
+    ""
+}
+
+fn play_out(seed: u64, steps: u64) -> (u64, str) needs { Watch } fails { board.Bad } {
+    let w = world(seed)?
+    for k in 0..steps {
+        w.play(w.dice.roll(2))
+        if !w.wrong.is_empty() { return (0, "seed $seed: ${w.wrong}") }
+        if k % 5 == 0 { for i in 0..2u64 { if !w.agrees(i) { return (0, "seed $seed: desk $i is out of step at $k") } } }
+    }
+    w.settle()
+    let made = w.log.len()
+    for h in w.desks { if !(h.calm() && h.sent() == 0 && h.d.shown == w.truth) { return (0, "seed $seed: ${h.d.sync.by} doesn't show what the log does") } }
+    let past = w.past()?
+    let start = board_with(START)?
+    let who = w.dice.roll(2)
+    let undid = w.desks[who].d.sync.by.clone()
+    for _ in 0..1000u64 { w.desks[who].d.act(.Undo) }
+    if w.desks[who].d.can(.Undo) { return (0, "seed $seed: there is no end to undoing") }
+    w.settle()
+    for h in w.desks { if h.d.shown != w.truth { return (0, "seed $seed: ${h.d.sync.by} doesn't show what the log does after undoing") } }
+    for id in past.keys() {
+        if w.never.any({ e => e.by == undid && names(e, id) }) || w.undos_on_their_way.any({ c => c.0 == who && names(c.1, id) }) { continue }
+        let why = w.wronged(id, past.get(id) ?? [], start, undid)
+        if !why.is_empty() { return (0, "seed $seed, $undid undid: $why") }
+    }
+    (made, "")
+}
+
+test "two desks end up with the log's board, and one undoing everything leaves the other's work" {
+    provide { std.sys.Clock.Test } {
+        let made: u64 = 0
+        for seed in 1..=60u64 {
+            let (n, why) = play_out(seed, 60)?
+            assert why == ""
+            made += n
+        }
+        assert made > 1000
+    }
+}
+
+fn names(e: board.Entry, id: str) -> bool {
+    e.ops.any({ o => match o {
+        .Put { item, top: _ } => item.id == id
+        .Set { to } => to.item.id == id
+        .Del { id: gone } => gone == id
+        .Title { to: _ } => false
+    } })
+}

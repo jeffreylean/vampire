@@ -1,0 +1,427 @@
+namespace desk
+
+fn other(n: u64, ops: str) -> board.Entry fails { board.Bad } { board.Entry.read("{\"n\":$n,\"t\":$n,\"by\":\"you\",\"turn\":\"y$n\",\"key\":\"y$n\",\"ops\":[$ops]}")? }
+
+fn Desk.asks_for(mut d: Desk) -> board.Entry needs { std.sys.Clock } { if d.next() is .Some(c) { c.entry().to_owned() } else { board.Entry { n: 0, t: 0, by: "", turn: "", key: "nothing", ops: [] } } }
+
+fn Hands.serve(mut h: Hands) -> board.Entry needs { std.sys.Clock } {
+    let e = h.d.asks_for()
+    e.n = h.d.sync.n + 1
+    h.d.taken(e.key, e.n, 1)
+    e
+}
+
+test "requests go out one at a time, and again after a while when no answer comes" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.drag(60.0, 30.0, 70.0, 30.0, NONE)
+        let one = h.d.next()
+        assert one is .Some(e) && e.entry().by == "me" && e.entry().key == h.d.sync.pending[0].entry().key && h.d.next() is .None
+        h.d.failed()
+        assert h.d.next() is .None && h.d.due() is .Some(_)
+        wait(501)
+        assert h.d.next() == one && h.d.due() is .None
+        h.d.failed()
+        wait(501)
+        assert h.d.next() is .None
+        wait(500)
+        assert h.d.next() == one
+        h.d.failed()
+        assert h.d.next() is .None
+        h.d.hurry()
+        assert h.d.next() == one
+        let key = h.d.sync.pending[0].entry().key.clone()
+        h.d.taken(key, 1, 5)
+        assert h.sent() == 1 && h.d.next() is .Some(e) && e.entry().key == h.d.sync.pending[0].entry().key
+        key = h.d.sync.pending[0].entry().key.clone()
+        h.d.taken(key, 2, 6)
+        assert h.sent() == 0 && h.d.sync.truth == h.d.shown && h.d.next() is .None && h.box("a").x == 20.0
+    }
+}
+
+test "a request that was answered before older news came doesn't go out again" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+        let e = h.d.asks_for()
+        h.d.taken(e.key, 2, 2)
+        assert h.d.next() is .None && h.d.wants() == Option.Some(0) && h.box("a").x == 10.0
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"y":40}}"#)?)
+        assert h.d.wants() is .None && h.sent() == 1 && h.box("a").x == 10.0 && h.box("a").y == 40.0
+        assert h.d.asks_for().key == h.d.sync.pending[0].entry().key
+        h.d.failed()
+        h.d.heard(other(4, r#"{"op":"set","id":"a","to":{"y":50}}"#)?)
+        assert h.d.due() is .None
+        h.d.caught_up([other(3, r#"{"op":"set","id":"a","to":{"y":45}}"#)?])
+        assert h.d.due() is .Some(_) && h.box("a").y == 50.0
+    }
+}
+
+test "the same news twice or out of order changes nothing" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let (one, two, three) = (other(1, r#"{"op":"set","id":"a","to":{"x":10}}"#)?, other(2, r#"{"op":"set","id":"a","to":{"x":20}}"#)?, other(3, r#"{"op":"set","id":"b","to":{"y":30}}"#)?)
+        h.d.heard(three)
+        h.d.heard(two)
+        assert h.d.wants() == Option.Some(0) && h.box("a").x == 0.0
+        h.d.heard(one)
+        h.d.heard(one)
+        h.d.heard(three)
+        assert h.d.wants() is .None && h.d.sync.n == 3 && h.box("a").x == 20.0 && h.box("b").y == 30.0
+        let ids = h.d.take_changed()
+        ids.sort()
+        assert ids == ["a", "b"] && h.d.take_changed().len() == 0
+    }
+}
+
+test "what is refused is taken back, and can't be undone or redone" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+        let e = h.d.asks_for()
+        h.d.refused(e.key, "no such field")
+        assert h.box("a").x == 0.0 && h.box("b").x == 310.0 && h.d.take_asks() == [Ask.Refused { why: "no such field" }]
+        let _ = h.serve()
+        h.undo()
+        assert h.box("b").x == 300.0
+        h.undo()
+        assert h.sent() == 1 && h.box("a").x == 0.0
+    }
+}
+
+test "an undo leaves what somebody else made like a change that was refused" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        let e = h.d.asks_for()
+        h.d.refused(e.key, "not now")
+        assert !h.d.can(.Undo)
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":10}}"#)?)
+        h.undo()
+        assert h.box("a").x == 10.0 && h.sent() == 0
+    }
+}
+
+test "a page that closes before the answer loses nothing, whether the server had it or not" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        let _ = h.key("2", NONE)
+        h.drag(500.0, 500.0, 600.0, 600.0, NONE)
+        let kept = h.d.unsent()
+        let shown = h.d.shown.clone()
+        for had in [false, true] {
+            let next = open_page(h.d.sync.truth, 0, "me", 8)?
+            next.resume(kept)?
+            assert next.shown == shown && next.sync.pending.len() == 2
+            next.caught_up(if had { [as_logged(h.d.sync.pending[0].entry(), 1)] } else { [] })
+            if !had {
+                let e = next.asks_for()
+                next.taken(e.key, 1, 1)
+            }
+            assert next.sync.n == 1 && next.sync.pending.len() == 1 && next.shown == shown
+            let f = next.asks_for()
+            next.taken(f.key, 2, 2)
+            assert next.shown == shown && next.sync.truth == shown
+        }
+    }
+}
+
+test "undo goes back over many steps, and redo comes forward" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let was: Vec<board.Board> = [h.d.shown.clone()]
+        h.drag(50.0, 30.0, 60.0, 90.0, NONE)
+        was.push(h.d.shown.clone())
+        let _ = h.key("d", CMD)
+        was.push(h.d.shown.clone())
+        let _ = h.key("Delete", NONE)
+        was.push(h.d.shown.clone())
+        let _ = h.key("2", NONE)
+        h.drag(500.0, 500.0, 600.0, 600.0, NONE)
+        was.push(h.d.shown.clone())
+        for _ in 0..3u64 {
+            for i in 1..=4u64 {
+                if i == 2 { let _ = h.serve() }
+                assert h.key("z", CMD)
+                assert h.d.shown == was[4 - i] && h.calm()
+            }
+            assert !h.d.can(.Undo) && h.d.can(.Redo)
+            for i in 1..=4u64 {
+                assert h.key("Z", Mods { shift: true, alt: false, cmd: true })
+                assert h.d.shown == was[i]
+            }
+            assert !h.d.can(.Redo)
+        }
+        let _ = h.key("z", CMD)
+        h.drag(350.0, 30.0, 380.0, 30.0, NONE)
+        assert !h.d.can(.Redo)
+    }
+}
+
+test "what comes back without a maker is by the one who brought it back, here and in the log" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.click(50.0, 30.0, NONE)
+        let _ = h.key("Delete", NONE)
+        let _ = h.serve()
+        h.undo()
+        let e = h.serve()
+        let log = board_with("{\"id\":\"b\",\"x\":300,\"w\":100,\"h\":60,\"fill\":\"solid\"}")?
+        let _ = log.apply(board.stamp(e.ops.clone(), e.by))
+        assert h.item("a").by == "me" && h.d.shown == log
+        let _ = h.key("y", CMD)
+        assert h.d.shown.find("a") is .None
+    }
+}
+
+test "an undo leaves what others changed since, and gives back what they had made of it before" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 40.0, NONE)
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":77,"hue":"red"}}"#)?)
+        assert h.box("a").x == 10.0
+        let _ = h.serve()
+        h.d.heard(other(3, r#"{"op":"set","id":"a","to":{"y":55}}"#)?)
+        h.undo()
+        assert h.box("a").x == 77.0 && h.box("a").y == 55.0 && h.item("a").hue is .Red
+        let g = sit(PAIR, 1.0)?
+        g.drag(350.0, 30.0, 360.0, 30.0, NONE)
+        g.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        let _ = g.serve()
+        let _ = g.serve()
+        g.d.heard(other(3, r#"{"op":"set","id":"a","to":{"x":77}}"#)?)
+        g.undo()
+        assert g.box("a").x == 77.0 && g.box("b").x == 300.0
+    }
+}
+
+test "an undo that hasn't been sent goes by the news that comes before it is" {
+    provide { std.sys.Clock.Test } {
+        for sent in [false, true] {
+            let h = sit(PAIR, 1.0)?
+            h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+            let e = if sent { h.d.asks_for().key } else { "" }
+            h.undo()
+            assert h.sent() == 2
+            h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":77}}"#)?)
+            assert h.box("a").x == 77.0
+            let _ = h.key("y", CMD)
+            assert h.box("a").x == 10.0 && h.sent() == 3
+            h.undo()
+            if sent { h.d.refused(e, "no") }
+            while h.sent() > 0 { let _ = h.serve() }
+            assert h.box("a").x == 77.0 && h.d.shown == h.d.sync.truth
+        }
+    }
+}
+
+test "an undo that waits comes to nothing while the item is gone, and to something when it is back" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.undo()
+        h.d.heard(other(1, r#"{"op":"del","id":"a"}"#)?)
+        h.d.heard(other(2, r#"{"op":"put","item":{"id":"a","x":5,"y":0,"w":100,"h":60}}"#)?)
+        assert h.box("a").x == 5.0
+        let _ = h.serve()
+        let _ = h.serve()
+        assert h.box("a").x == 5.0 && h.d.sync.n == 4 && h.d.shown == h.d.sync.truth
+    }
+}
+
+test "somebody deletes what is being dragged, and moves the rest" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            let _ = h.key("a", CMD)
+            h.press(50.0, 30.0, NONE)
+            h.go(150.0, 30.0, NONE)
+            h.d.heard(other(1, r#"{"op":"del","id":"a"},{"op":"set","id":"b","to":{"y":500}}"#)?)
+            assert h.d.shown.find("a") is .None && h.d.shown.box_of("b") is .Some(b) && is_box(b, 400.0, 500.0, 100.0, 60.0)
+            h.go(170.0, 30.0, NONE)
+            h.lift(NONE)
+            assert h.box("b").x == 420.0 && h.picked() == "b" && h.sent() == 1 && h.calm()
+            h.undo()
+            assert h.d.sync.base.len() == 1 && h.box("b").x == 300.0 && h.box("b").y == 500.0
+            h.press(350.0, 530.0, NONE)
+            h.go(380.0, 530.0, NONE)
+            h.d.heard(other(2, r#"{"op":"del","id":"b"}"#)?)
+            h.go(400.0, 530.0, NONE)
+            h.lift(NONE)
+            assert h.d.shown.len() == 0 && h.calm() && h.picked() == ""
+        }
+    }
+}
+
+test "somebody deletes what is being typed into: the words bring it back, and with none it stays gone" {
+    provide { std.sys.Clock.Test } {
+        for typed in [true, false] {
+            let h = sit(PAIR, 1.0)?
+            h.double(50.0, 30.0)
+            if typed { h.words("Keep me") }
+            h.d.heard(other(1, r#"{"op":"del","id":"a"}"#)?)
+            if typed { h.words("Keep me!") }
+            assert h.d.editing() is .Some(_) == typed
+            let _ = h.key("Escape", NONE)
+            assert h.d.sync.base.find("a") is .Some(_) == typed && h.sent() == (if typed { 1 } else { 0 }) && h.d.doing is .Nothing
+            if typed {
+                assert h.item("a").text == "Keep me!" && h.item("a").fill is .Solid
+                h.undo()
+                assert h.d.sync.base.find("a") is .None
+            }
+        }
+    }
+}
+
+test "somebody changes an item while it is typed into" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.double(50.0, 30.0)
+        h.words("Mine")
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":40,"hue":"blue"}}"#)?)
+        assert h.d.shown.copy_of("a") is .Some(i) && i.text == "Mine" && i.x == 40.0
+        let _ = h.key("Escape", NONE)
+        assert h.item("a").x == 40.0 && h.item("a").hue is .Blue && h.item("a").text == "Mine"
+        h.undo()
+        assert h.item("a").x == 40.0 && h.item("a").text == ""
+    }
+}
+
+test "somebody deletes what an arrow's end is being dragged onto" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined("$TIED,{\"id\":\"c\",\"x\":100,\"y\":300,\"w\":100,\"h\":60,\"fill\":\"solid\"}"), k)?
+            h.click(200.0, 30.0, NONE)
+            h.press(300.0, 30.0, NONE)
+            h.go(150.0, 330.0, NONE)
+            assert h.d.overlay().aim == Option.Some("c")
+            h.d.heard(other(1, r#"{"op":"del","id":"c"}"#)?)
+            assert h.d.overlay().aim is .None && h.d.shown.copy_of("w") is .Some(i) && i.line.to == board.End { last: .Some(pixel.pt(150.0, 330.0)) }
+            h.lift(NONE)
+            assert h.item("w").line.to.id == ""
+            h.undo()
+            assert h.item("w").line.to == board.End { id: "b" }
+            h.drag(300.0, 30.0, 50.0, 30.0, NONE)
+        }
+    }
+}
+
+test "somebody deletes what an arrow is pulled from" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.point(50.0, 30.0)
+        h.press(116.0, 30.0, NONE)
+        h.go(350.0, 30.0, NONE)
+        h.d.heard(other(1, r#"{"op":"del","id":"a"}"#)?)
+        h.lift(NONE)
+        assert h.one().kind is .Arrow && h.one().line.to.id == "b" && h.box(h.one().id).w > 50.0
+    }
+}
+
+test "a change to more things than an entry holds is undone as one" {
+    provide { std.sys.Clock.Test } {
+        let b = board.Board.new(pixel.Measure.even())
+        let many: Vec<board.Op> = []
+        for i in 0..6000u64 {
+            let it = board.Item.new("i$i", .Rect)
+            it.x = i.to_f32() * 10.0
+            it.by = "you"
+            many.push(.Put { item: move it, top: false })
+        }
+        let _ = b.apply(many)
+        let h = sit_on(b)?
+        h.d.act(.SelectAll)
+        h.d.act(.Delete)
+        assert h.d.shown.len() == 0 && h.answers() == ["", ""]
+        h.undo()
+        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+    }
+}
+
+test "undo goes back five hundred steps, and lets go of the oldest" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        for i in 0..502u64 { h.d.rename("Title $i") }
+        for i in 0..500u64 {
+            h.undo()
+            assert h.d.shown.title == "Title ${500 - i}"
+        }
+        assert !h.d.can(.Undo) && h.d.can(.Redo)
+    }
+}
+
+test "a change that took several requests is undone from its end to its beginning" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        h.d.rename("Old")
+        let steps: Vec<board.Op> = [.Title { to: "Halfway" }]
+        for i in 0..board.OPS_MAX { steps.push(.Put { item: board.Item.new("i$i", .Rect), top: true }) }
+        steps.push(.Title { to: "New" })
+        h.d.commit(steps)
+        assert h.d.shown.title == "New" && h.sent() == 3
+        h.undo()
+        assert h.d.shown.title == "Old" && h.d.shown.len() == 0
+        let _ = h.key("y", CMD)
+        assert h.d.shown.title == "New" && h.d.shown.len() == board.OPS_MAX
+    }
+}
+
+test "an undo or a redo that is refused can be asked for again, and so can what came before it" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+        h.click(50.0, 30.0, NONE)
+        let _ = h.key("Delete", NONE)
+        let _ = h.serve()
+        let _ = h.serve()
+        for _ in 0..2u64 {
+            h.undo()
+            assert h.d.shown.find("a") is .Some(_)
+            let e = h.d.asks_for()
+            h.d.refused(e.key, "not now")
+            assert h.d.shown.find("a") is .None && !h.d.can(.Redo) && h.sent() == 0
+        }
+        h.undo()
+        let _ = h.serve()
+        assert h.d.shown.find("a") is .Some(_) && h.d.can(.Redo)
+        let _ = h.key("y", CMD)
+        let e = h.d.asks_for()
+        h.d.refused(e.key, "not now")
+        assert h.d.shown.find("a") is .Some(_) && h.d.can(.Redo)
+        h.undo()
+        assert h.box("b").x == 300.0 && h.d.shown.find("a") is .Some(_)
+    }
+}
+
+test "when a part of an undo is refused, the rest isn't sent and all of it can be undone again" {
+    provide { std.sys.Clock.Test } {
+        let b = long_strokes(90)
+        let h = sit_on(b)?
+        h.d.act(.SelectAll)
+        h.d.act(.Delete)
+        assert h.answers() == [""]
+        h.undo()
+        let _ = h.serve()
+        let e = h.d.asks_for()
+        h.d.refused(e.key, "not now")
+        assert h.sent() == 0 && h.d.shown.len() > 0 && h.d.shown.len() < 50
+        h.undo()
+        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+    }
+}
+
+test "the title is undone too" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        h.d.rename("Plans")
+        assert h.d.shown.title == "Plans" && h.sent() == 1
+        h.d.rename("Plans")
+        assert h.sent() == 1
+        h.undo()
+        assert h.d.shown.title == ""
+    }
+}

@@ -1,0 +1,305 @@
+/// The desk: one person's hands on a canvas. The page feeds it events and draws what it answers.
+namespace desk
+
+pub struct Desk {
+    sync: Sync
+    /// What to draw: `sync.base` with `over`, the ops of the gesture under way, on top, and the ids
+    /// those changed.
+    shown: board.Board
+    over: Vec<board.Op>
+    over_ids: Set<str>
+    /// Ids that look different since the page last asked.
+    changed: Set<str>
+    /// The plane point at the page's top left, and pixels to the unit.
+    view: pixel.View
+    /// The page's size, and the part of it that is clear of the bars.
+    page: pixel.Pt
+    clear: pixel.Box
+    glide: Option<Glide>
+    now: f64
+    ticked: f64
+    tool: Tool
+    /// The tool stays in hand after it is used.
+    keep: bool
+    grid: bool
+    grid_snap: bool
+    snap: bool
+    picked: Set<str>
+    /// The group that is open, as a path; its members are picked one by one.
+    inside: str
+    doing: Doing
+    /// The selection and the open group before the last press, for when it is dropped.
+    was_picked: Vec<str>
+    was_inside: str
+    pan: Pan
+    hand: Hand
+    fingers: Vec<Finger>
+    /// A stylus has been used, so a finger with a tool in hand pans.
+    stylus: bool
+    space: bool
+    /// What a click would pick, the item with ring ports, and the one an arrow's end would hold on to.
+    over_item: Option<str>
+    ringed: Option<str>
+    aim: Option<str>
+    guides: Vec<Guide>
+    /// The boxes things snap to, found once for a gesture.
+    walls: Option<Vec<pixel.Box>>
+    offer: Option<Offer>
+    /// The style of the next thing drawn, and of the next stroke of the highlighter.
+    next: board.Patch
+    next_mark: board.Patch
+    copied_style: Option<board.Patch>
+    laser: Vec<Spark>
+    asks: Vec<Ask>
+}
+
+@derive(Copy)
+struct Hand {
+    by: Pointer
+    id: u32
+    at: pixel.Pt
+    press: f32
+    mods: Mods
+    /// Where and when it was pressed, on the page and on the plane, and whether it has gone further
+    /// since than a hand shakes.
+    from: pixel.Pt
+    start: pixel.Pt
+    since: f64
+    moved: bool
+}
+
+@derive(Copy)
+struct Finger { id: u32, at: pixel.Pt }
+
+@derive(Copy)
+struct Spark { at: pixel.Pt, t: f64 }
+
+/// An arrow dropped on nothing, where a new card could go.
+@derive(Eq, Show)
+pub struct Offer { arrow: str, at: pixel.Pt }
+
+/// What the page has to do itself.
+@derive(Eq, Show)
+pub enum Ask {
+    /// An act with `page` on in the table.
+    Do { act: Act }
+    Open { link: str }
+    /// Show the menu for the selection, or for the canvas when nothing is selected.
+    Menu { at: pixel.Pt }
+    /// A change, or a part of one, couldn't be kept. What of it was shown has been taken back.
+    Refused { why: str }
+}
+
+/// A desk on a canvas. `by` is who works at it.
+pub fn Desk.new(move on: board.Board, n: u64, by: str) -> Desk
+    needs { std.sys.Random }
+    fails { std.os.Errno }
+    requires by.len() <= board.NAME_MAX
+{
+    let blank = board.Patch.of(board.Item.new("", .Rect), [])
+    let mark = board.Item.new("", .Ink)
+    mark.hue = .Yellow
+    mark.width = 18.0
+    Desk {
+        shown: on.clone(), over: [], over_ids: Set.new(), changed: Set.new(), sync: Sync.new(move on, n, by)?
+        view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, page: pixel.pt(1280.0, 800.0), clear: pixel.Box { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 }, glide: .None, now: 0.0, ticked: 0.0
+        tool: .Select, keep: false, grid: false, grid_snap: false, snap: true
+        picked: Set.new(), inside: "", doing: .Nothing, was_picked: [], was_inside: "", pan: .Still, fingers: [], stylus: false, space: false
+        hand: Hand { by: .Mouse, id: 0, at: pixel.pt(-1.0e4, -1.0e4), press: 0.5, mods: Mods {}, from: pixel.pt(0.0, 0.0), start: pixel.pt(0.0, 0.0), since: LONG_AGO, moved: false }
+        over_item: .None, ringed: .None, aim: .None, guides: [], walls: .None, offer: .None
+        next: blank.clone(), next_mark: board.Patch.of(move mark, [.Hue, .Width]), copied_style: .None, laser: [], asks: []
+    }
+}
+
+/// Tell the desk of an event. Answers whether it is dealt with, so that the browser shouldn't do
+/// anything of its own.
+pub fn Desk.feed(mut d: Desk, e: Event) -> bool needs { std.sys.Clock } {
+    d.now = now_ms()
+    match e {
+        .Down { id, by, button, at, press, mods } => d.down(id, by, button, at, press, mods)
+        .Move { id, at, press, mods } => d.motion(id, at, press, mods)
+        .Up { id, at, mods } => d.up(id, at, mods)
+        .Cancel { id } => {
+            d.fingers.retain { f => f.id != id }
+            if id == d.hand.id && d.is_dragging() { d.give_up() }
+            d.pan = .Still
+        }
+        .Leave => {
+            d.over_item = .None
+            d.ringed = .None
+        }
+        .Wheel { at, dx, dy, mods } => d.wheel(at, dx, dy, mods)
+        .Key { key, code, mods } => return d.key(key, code, mods)
+        .KeyUp { key, mods } => {
+            if key == " " { d.space = false }
+            if key.starts_with("Arrow") && d.doing is .Nudge { .. } { d.finish() }
+            d.hold(mods)
+        }
+        .Words { text } => d.words(text)
+        .Blur => {
+            d.space = false
+            d.hold(Mods {})
+            if d.doing is .Nudge { .. } { d.finish() }
+        }
+        .Size { w, h, top, right, bottom, left } => {
+            d.page = pixel.pt(w.max(1.0), h.max(1.0))
+            d.clear = pixel.Box { x: left, y: top, w: (w - left - right).max(1.0), h: (h - top - bottom).max(1.0) }
+        }
+        .Tick => d.tick()
+    }
+    true
+}
+
+/// Whether anything moves by itself, so that `Tick`s are needed.
+pub fn Desk.is_busy(d: Desk) -> bool {
+    d.glide is .Some(_) || d.laser.len() > 0 || d.waits_for_menu() || d.edge_pan() is .Some(_)
+}
+
+priv fn Desk.key(mut d: Desk, key: str, code: str, mods: Mods) -> bool {
+    d.hold(mods)
+    if d.doing is .Type { .. } {
+        if key != "Escape" && !(key == "Enter" && mods.cmd) { return false }
+        d.finish()
+        return true
+    }
+    if key == " " && !mods.cmd {
+        d.space = true
+        return true
+    }
+    let .Some(a) = act_for(key, code, mods) else { return false }
+    // The browser's own events for these carry the clipboard.
+    if a is .Cut | .Copy | .Paste { return false }
+    if key.starts_with("Arrow") && !d.can(a) { return false }
+    if a is .Nudge { x, y, far } { d.nudge(x, y, far) } else { d.act(a) }
+    true
+}
+
+fn Desk.hold(mut d: Desk, mods: Mods) {
+    if d.hand.mods == mods { return }
+    d.hand.mods = mods
+    d.step()
+}
+
+/// Bring `shown` in line after `base` changed some ids, and carry the gesture on from there.
+fn Desk.follow(mut d: Desk, move ids: Vec<str>) {
+    d.uncover(move ids)
+    d.walls = .None
+    d.step()
+    d.forget_gone()
+}
+
+priv fn Desk.uncover(mut d: Desk, move ids: Vec<str>) {
+    ids.append_move(d.over_ids.items())
+    d.saw(d.shown.reset_to(d.sync.base, ids))
+    d.over.clear()
+    d.over_ids.clear()
+}
+
+priv fn Desk.forget_gone(mut d: Desk) {
+    let gone = [id.clone() for id in d.picked.items_view() if d.shown.find(id) is .None]
+    for id in gone { let _ = d.picked.remove(id) }
+    if d.over_item is .Some(id) && d.shown.find(id) is .None { d.over_item = .None }
+    if d.ringed is .Some(id) && d.shown.find(id) is .None { d.ringed = .None }
+    if d.offer is .Some(o) && d.shown.find(o.arrow) is .None { d.offer = .None }
+    if !d.inside.is_empty() && !d.shown.slots.any({ s => within_group(s.item.group, d.inside) }) { d.inside = "" }
+}
+
+fn Desk.saw(mut d: Desk, move ids: Vec<str>) { for id in move ids { d.changed.insert(move id) } }
+
+/// Show ops on top of `base` in place of those shown so far.
+fn Desk.show(mut d: Desk, move raw: Vec<board.Op>) {
+    let ops = board.stamp(move raw, d.sync.by)
+    if !covers(d.over, ops) { d.uncover([]) }
+    let ids = d.shown.apply(ops)
+    for id in ids { if !d.over_ids.contains(id) { let _ = d.over_ids.insert(id.clone()) } }
+    d.saw(move ids)
+    d.over = move ops
+}
+
+/// Whether some ops leave nothing of those before them, as one step of a drag does the last.
+priv fn covers(was: Vec<board.Op>, now: Vec<board.Op>) -> bool {
+    if was.len() > now.len() { return false }
+    for i in 0..was.len() {
+        let same = match was[i] {
+            .Put { item, top: _ } => if now[i] is .Put { item: next, top: _ } { next.id == item.id } else { false }
+            .Set { to } => if now[i] is .Set { to: next } { next.item.id == to.item.id && to.has.bits & ~next.has.bits == 0 && to.clear.bits & ~next.has.bits == 0 } else { false }
+            .Del { id } => if now[i] is .Del { id: next } { next == id } else { false }
+            .Title { to: _ } => now[i] is .Title { to: _ }
+        }
+        if !same { return false }
+    }
+    true
+}
+
+/// Do ops for good: one entry, which can be undone.
+fn Desk.commit(mut d: Desk, move ops: Vec<board.Op>) {
+    let ids = d.sync.commit(move ops) catch { board.Bad { why } => {
+        d.asks.push(.Refused { why })
+        []
+    } }
+    d.follow(move ids)
+}
+
+/// The next request to send, once. Say what came of it with `taken`, `refused` or `failed`.
+pub fn Desk.next(mut d: Desk) -> Option<board.Checked> needs { std.sys.Clock } { d.sync.next() }
+
+/// The server took the request with this key, as entry `n` at its time `t`.
+pub fn Desk.taken(mut d: Desk, key: str, n: u64, t: u64) { d.follow(d.sync.taken(key, n, t)) }
+
+/// The server won't have the request, and the change is taken back.
+pub fn Desk.refused(mut d: Desk, key: str, why: str) {
+    d.follow(d.sync.refused(key))
+    d.asks.push(.Refused { why: why.clone() })
+}
+
+/// No answer came. The request comes out of `next` again after a while.
+pub fn Desk.failed(mut d: Desk) needs { std.sys.Clock } { d.sync.failed() }
+
+/// When the request that got no answer comes out of `next` again.
+pub fn Desk.due(d: Desk) -> Option<f64> { if d.sync.post is .Wait { until, .. } && d.wants() is .None { .Some(until) } else { .None } }
+
+/// The server is there again: what waits can go now.
+pub fn Desk.hurry(mut d: Desk) { if d.sync.post is .Wait { .. } { d.sync.post = .Rest } }
+
+/// An entry came in, this desk's own among them. They may come in any order and more than once.
+pub fn Desk.heard(mut d: Desk, e: board.Entry) { d.follow(d.sync.heard([e.clone()])) }
+
+/// The entry to ask the log for the ones after, when some may be missing. Until they have come, `next`
+/// has nothing to send.
+pub fn Desk.wants(d: Desk) -> Option<u64> { d.sync.wants() }
+
+/// All the entries that the log has after the one that `wants` said, also when there are none.
+pub fn Desk.caught_up(mut d: Desk, move log: Vec<board.Entry>) { d.follow(d.sync.caught_up(move log)) }
+
+/// What the server hasn't answered, with what it takes to undo it, to keep in case the page closes and
+/// to give `resume`. It is empty when there is nothing to keep.
+pub fn Desk.unsent(d: Desk) -> str { d.sync.unsent() }
+
+/// Go on with what another page of the same person left `unsent`, as that page would have. Only for a
+/// desk that waits for no answer itself, on the canvas as it was `left_off_at`, or as it is now if its log
+/// doesn't go as far. On a later one it fails, and the text is still good. The desk `wants` the log next.
+/// What can't be done any more is told with `Ask.Refused`.
+pub fn Desk.resume(mut d: Desk, text: str) fails { board.Bad }
+    requires d.sync.pending.len() == 0
+{
+    let why_lost: Vec<str> = []
+    let ids = d.sync.resume(text, mut why_lost)?
+    d.follow(move ids)
+    for why in why_lost { d.asks.push(.Refused { why: why.clone() }) }
+}
+
+/// The ids to draw anew since the last time this was asked.
+pub fn Desk.take_changed(mut d: Desk) -> Vec<str> {
+    let out = d.changed.items()
+    d.changed.clear()
+    move out
+}
+
+/// What the page has been asked to do since the last time.
+pub fn Desk.take_asks(mut d: Desk) -> Vec<Ask> { std.mem.take(mut d.asks) }
+
+pub fn Desk.rename(mut d: Desk, title: str) {
+    let to = cut_at(title, board.TITLE_MAX)
+    if to.len() < title.len() { d.asks.push(cut_short("A title", board.TITLE_MAX)) }
+    d.commit([.Title { to: move to }])
+}

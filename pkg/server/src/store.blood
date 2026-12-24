@@ -58,16 +58,22 @@ fn Store.folder(s: Store, name: str) -> str needs { std.sys.Fs, std.sys.Clock } 
     s.place(name)
 }
 
+/// Read a log. What is in it then outlives a power cut, whoever wrote it.
+priv fn Store.read_log(s: Store, dir: str) -> Log needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let l = Log.open(dir, s.measure)?
+    settle([log_path(dir), dir.clone(), "${s.dir}/canvases"])?
+    move l
+}
+
 /// Which of the open canvases is `name`, opening it if need be, or again if its file is not as this
-/// program left it. What it holds then outlives a power cut, whoever wrote it.
+/// program left it.
 fn Store.at(mut s: Store, name: str) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
     let dir = s.folder(name)?
     if s.open.find_index({ l => l.dir == dir }) is .Some(i) {
         if std.sys.Fs.stat(log_path(dir))? == s.open[i].file { return i }
         s.forget(name)
     }
-    let l = Log.open(dir, s.measure)?
-    settle([log_path(dir), dir, "${s.dir}/canvases"])?
+    let l = s.read_log(dir)?
     if s.open.len() == OPEN_MAX { let _ = s.open.try_remove(0) }
     s.open.push(move l)
     s.open.len() - 1
@@ -91,6 +97,23 @@ fn Store.add(mut s: Store, name: str, move e: board.Entry) -> (Taken, Option<str
     }
 }
 
+/// Write a canvas as it is, or as it was after its `n`th entry.
+fn Store.write(mut s: Store, name: str, n: Option<u64>, mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
+    let i = s.at(name)?
+    let last = s.open[i].n()
+    let at = n ?? last
+    if at > last { fail Refusal { status: 400, why: "\"at\" is $at; the last entry is $last" } }
+    if at == last {
+        s.open[i].board.write(name, at, s.open[i].t, mut out)
+        return
+    }
+    let then = s.open[i].as_of(at) catch {
+        board.Bad { why } => fail Refusal { status: 500, why: "the log was changed while it was read: $why" }
+        _ => ?
+    }
+    then.board.write(name, at, then.t, mut out)
+}
+
 /// Every canvas, the one changed last first. Only logs changed since the last time are read.
 fn Store.list(mut s: Store) -> Vec<Row> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let out: Vec<Row> = []
@@ -112,7 +135,7 @@ priv fn Store.row(s: Store, name: str) -> Row needs { std.sys.Fs, std.sys.Stdio 
     if kept is .Some(a) && a.size == was.len && a.written == was.modified.ns {
         return Row { name: name.clone(), title: a.title.clone(), changed: a.changed, items: a.items }
     }
-    let l = Log.open(dir, s.measure)?
+    let l = s.read_log(dir)?
     let row = Row { name: name.clone(), title: l.board.title.clone(), changed: l.t, items: l.board.len() }
     let now = std.sys.Fs.stat(log_path(dir))?
     std.sys.Fs.write_atomic(path, std.json.encode(About { size: now.len, written: now.modified.ns, title: row.title.clone(), changed: row.changed, items: row.items })) catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("$path: $kind") }

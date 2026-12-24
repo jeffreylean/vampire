@@ -1,0 +1,93 @@
+/// Typing into items. The page lays a real text field over the words, so any language and any way
+/// of typing works, and tells the desk what is in it.
+namespace desk
+
+/// What the text field over the item needs to be.
+pub struct Editing {
+    id: str
+    /// The words as they are now. The field keeps its own from then on.
+    text: str
+    /// Where they are: one box, or two for a card with a body, before they are turned by `turn`
+    /// about `about`. The boxes grow with the words.
+    words: Vec<board.Words>
+    turn: f32
+    about: pixel.Pt
+}
+
+fn has_words(k: board.Kind) -> bool { !(k is .Ink | .Image) }
+
+/// The item whose words a click at a point is about: one that is touched, or a shape without a fill
+/// near its middle. Further out in such a shape, words of their own can be put.
+fn Desk.words_at(d: Desk, p: pixel.Pt) -> Option<str> {
+    if d.hit(p, 0.0) is .Some(id) && d.shown.copy_of(id) is .Some(i) && has_words(i.kind) && !(i.kind is .Frame) { return .Some(move id) }
+    let id = d.under(p, 0.0)?
+    let s = d.shown.find(id)?
+    let i = d.shown.slots[s].item
+    if i.kind.is_shape() && i.fill is .None && !i.lock && d.shown.slots[s].body().depth(p) <= 0.5 { .Some(move id) } else { .None }
+}
+
+fn Desk.type_into(mut d: Desk, id: str) {
+    let .Some(i) = d.shown.copy_of(id) else { return }
+    d.pick([id.clone()])
+    d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: false }
+}
+
+fn Desk.write_at(mut d: Desk, p: pixel.Pt) {
+    d.clear_picked()
+    let i = d.styled(.Text)
+    pin(mut i, 0.0, 0.5, p, d.shown.measure)
+    d.doing = .Type { item: move i, made: true, opened: "", text: "" }
+    d.step()
+}
+
+fn Desk.words(mut d: Desk, now: str) {
+    if d.doing is .Type { item, made, opened, text: was } {
+        let text = cut_at(now, board.TEXT_MAX.to_u64())
+        if text.len() < now.len() && text != was { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
+        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text }
+    }
+    d.step()
+}
+
+fn cut_at(text: str, most: u64) -> str { text[0..text.floor_char_boundary(pixel.least(text.len(), most))].clone() }
+
+fn cut_short(what: str, most: u64) -> Ask { .Refused { why: "$what can have at most $most bytes; the rest is left out" } }
+
+fn Desk.type_ops(d: Desk, was: board.Item, made: bool, text: str) -> Vec<board.Op> {
+    let i = was.clone()
+    i.text = text.clone()
+    keep_side(was, mut i, d.shown.measure)
+    if made { return [.Put { item: move i, top: true }] }
+    if d.sync.base.find(i.id) is .None { [.Put { item: move i, top: false }] } else { [.Set { to: board.Patch.of(move i, [.Text, .X, .Y]) }] }
+}
+
+fn keep_side(was: board.Item, mut i: board.Item, m: pixel.Measure) {
+    if i.kind is .Arrow | .Ink || i.turn == 0.0 && !(i.kind is .Text && i.w == 0.0 && !(i.align is .Left)) { return }
+    let x: f32 = if i.kind is .Text { match i.align { .Left => 0.0, .Center => 0.5, .Right => 1.0 } } else { 0.0 }
+    pin(mut i, x, 0.0, Frame { box: was.fit(m), turn: was.turn }.point(x, 0.0), m)
+}
+
+fn Desk.typed(mut d: Desk, item: board.Item, made: bool, text: str, move ops: Vec<board.Op>) {
+    let id = item.id.clone()
+    if item.kind is .Text && text.trim().is_empty() {
+        d.rest()
+        if !made { d.commit(d.sync.base.drop([id])) }
+        return
+    }
+    d.settle(move ops)
+    if d.shown.find(id) is .Some(_) { d.pick([id]) }
+}
+
+pub fn Desk.editing(d: Desk) -> Option<Editing> {
+    let .Type { item, .. } = d.doing else { return .None }
+    let .Some(s) = d.shown.find(item.id) else { return .None }
+    let i = d.shown.slots[s].item
+    let box = d.shown.slots[s].box
+    let m = d.shown.measure
+    let words = i.words(box, m)
+    if i.kind is .Arrow {
+        let at = d.shown.wire_of(i).mid
+        words = [i.label(at, m) ?? board.Words { box: pixel.Box { x: at.x - 4.0, y: at.y - i.size * 0.7, w: 8.0, h: i.size * pixel.LEADING }, face: if i.bold { 1 } else { 0 }, size: i.size, align: .Center, from: 0, to: 0 }]
+    }
+    .Some(Editing { id: item.id.clone(), text: i.text.clone(), words: move words, turn: if i.kind is .Arrow { 0.0 } else { i.turn }, about: board.center(box) })
+}

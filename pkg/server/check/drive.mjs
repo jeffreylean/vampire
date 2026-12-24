@@ -141,6 +141,16 @@ const parts = {
     const here = replay(log)
     assert.equal(here.size, now.items.length)
     for (const { z, x = 0, ...i } of now.items) assert.deepEqual({ x, ...i }, { x: 0, ...here.get(i.id) })
+    assert.deepEqual(await ok(s, "GET", `/api/canvases/${name}?at=241`), now)
+    for (const at of [1, 2, 60, 159, 240]) {
+      const then = await ok(s, "GET", `/api/canvases/${name}?at=${at}`)
+      assert.deepEqual([then.n, then.t, then.title], [at, log[at - 1].t, "Live"])
+      const there = replay(log.slice(0, at))
+      assert.equal(there.size, then.items.length)
+      for (const { z, x = 0, ...i } of then.items) assert.deepEqual({ x, ...i }, { x: 0, ...there.get(i.id) })
+    }
+    assert.deepEqual(await ok(s, "GET", `/api/canvases/${name}?at=0`), { name, title: "", n: 0, t: 0, items: [] })
+    assert.match((await ask(s, "GET", `/api/canvases/${name}?at=242`)).json.error, /"at" is 242.* 241/)
     cpSync(s.data, join(root, "live-2"), { recursive: true })
     const twin = await start(join(root, "live-2"))
     assert.deepEqual(await ok(twin, "GET", `/api/canvases/${name}`), now)
@@ -257,6 +267,7 @@ const parts = {
       ["POST", `${at}/ops`, { ops: [put("a"), { op: "put", item: { id: "b", kind: "card", w: "wide" } }] }, 400], ["POST", `${at}/ops`, `{"ops":[{"op":"put","item":{"id":"a","x":1e999}}]}`, 400],
       ["POST", `${at}/ops`, " ".repeat(8 * 1024 * 1024 + 1), 413], ["POST", "/api/canvases", { title: 5 }, 400], ["POST", "/api/canvases", { titel: "x" }, 400], ["POST", "/api/canvases", { title: "x".repeat(201) }, 400],
       ["GET", `${at}/log?after=-1`, undefined, 400], ["GET", `${at}/log?after=99999999999999999999999`, undefined, 400], ["GET", `${at}/log?before=1`, undefined, 400],
+      ["GET", `${at}?at=2`, undefined, 400], ["GET", `${at}?at=-1`, undefined, 400], ["GET", `${at}?at=0.5`, undefined, 400], ["GET", `${at}?at=`, undefined, 400], ["GET", `${at}?at=99999999999999999999999`, undefined, 400], ["GET", `${at}?after=1`, undefined, 400],
       ["POST", `${at}/assets`, "<svg/>", 415], ["POST", `${at}/assets`, Buffer.alloc(30 * 1024 * 1024 + 1), 413], ["DELETE", at, undefined, 405], ["POST", "/api/nothing", "", 404], ["GET", "/api/canvases/none/live", undefined, 404],
     ]
     for (const [method, path, body, status] of bad) {

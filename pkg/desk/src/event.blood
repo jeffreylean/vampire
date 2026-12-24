@@ -1,0 +1,69 @@
+namespace desk
+
+@derive(Copy, Eq, Show)
+pub enum Pointer { Mouse, Touch, Stylus }
+
+/// The keys held along with something. `cmd` is Command, or Control where there is none; a pinch on
+/// a trackpad comes as a wheel with it on.
+@derive(Copy, Eq, Show)
+pub struct Mods { shift: bool = false, alt: bool = false, cmd: bool = false }
+
+/// Points are from the page's top left, in CSS pixels.
+@derive(Eq, Show)
+pub enum Event {
+    /// `button` is 0 for the main one, 1 for the middle and 2 for the right. `press` is 0 to 1.
+    Down { id: u32, by: Pointer, button: u32, at: pixel.Pt, press: f32, mods: Mods }
+    /// Also when nothing is pressed, for what is under the pointer.
+    Move { id: u32, at: pixel.Pt, press: f32, mods: Mods }
+    Up { id: u32, at: pixel.Pt, mods: Mods }
+    /// The browser took the pointer away.
+    Cancel { id: u32 }
+    /// The mouse left the page.
+    Leave
+    Wheel { at: pixel.Pt, dx: f32, dy: f32, mods: Mods }
+    /// The browser's `key` and `code`.
+    Key { key: str, code: str, mods: Mods }
+    KeyUp { key: str, mods: Mods }
+    /// The words now in the field over what is being typed into.
+    Words { text: str }
+    /// The page lost the keyboard, so keys may come up unseen.
+    Blur
+    /// The size of the page, and how much of each side is under its bars.
+    Size { w: f32, h: f32, top: f32, right: f32, bottom: f32, left: f32 }
+    /// Time goes by. Only needed while `Desk.is_busy`.
+    Tick
+}
+
+/// How a key is written in the table of acts: `⇧`, `⌥` and `⌘` in that order, then the key.
+/// Answers two ways, by what it types and by where it is, since Option and some layouts change what
+/// a key types.
+fn key_names(key: str, code: str, mods: Mods) -> (str, str) {
+    let held = "${if mods.shift { "⇧" } else { "" }}${if mods.alt { "⌥" } else { "" }}${if mods.cmd { "⌘" } else { "" }}"
+    let typed = match_name(key)
+    let place = if code.len() == 4 && code.starts_with("Key") { code[3..].clone() } else if code.len() == 6 && code.starts_with("Digit") { code[5..].clone() } else { place_name(code) }
+    ("$held$typed", "$held$place")
+}
+
+priv const NAMED: [(str, str); 9] = [
+    ("ArrowLeft", "←"), ("ArrowRight", "→"), ("ArrowUp", "↑"), ("ArrowDown", "↓"), ("Enter", "↵")
+    ("Backspace", "⌫"), ("Delete", "⌦"), ("Escape", "Esc"), (" ", "Space")
+]
+
+priv const PLACES: [(str, str); 8] = [
+    ("BracketLeft", "["), ("BracketRight", "]"), ("Equal", "="), ("Minus", "-"), ("Quote", "'"), ("Comma", ","), ("Period", "."), ("Slash", "/")
+]
+
+priv fn match_name(key: str) -> str {
+    if key.len() == 1 && key.byte(0) >= 'a' && key.byte(0) <= 'z' { return upper(key.byte(0)) }
+    for n in NAMED { if n.0 == key { return n.1.clone() } }
+    key.clone()
+}
+
+priv fn place_name(code: str) -> str {
+    for p in PLACES { if p.0 == code { return p.1.clone() } }
+    ""
+}
+
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+priv fn upper(c: u8) -> str { LETTERS[(c - 'a').to_u64()..(c - 'a').to_u64() + 1] }

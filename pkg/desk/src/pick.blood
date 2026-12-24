@@ -1,0 +1,200 @@
+namespace desk
+
+fn Desk.slack(d: Desk) -> f32 { (if d.hand.by is .Touch { 14.0 } else { 6.0 }) / d.view.k }
+
+fn within_group(group: str, path: str) -> bool { group == path || group.len() > path.len() && group.starts_with(path) && group.byte(path.len()) == '/' }
+
+/// The outermost group an item is in, counting only those inside the open one; "" when it is picked
+/// by itself.
+fn Desk.group_of(d: Desk, i: board.Item) -> str {
+    if i.group.is_empty() || i.group == d.inside { return "" }
+    let from: u64 = if !d.inside.is_empty() && within_group(i.group, d.inside) { d.inside.len() + 1 } else { 0 }
+    i.group[0..i.group.find_from("/", from) ?? i.group.len()].clone()
+}
+
+/// What is picked along with an item: the whole of its group.
+fn Desk.unit(d: Desk, id: str) -> Vec<str> {
+    let .Some(s) = d.shown.find(id) else { return [] }
+    let g = d.group_of(d.shown.slots[s].item)
+    if g.is_empty() { return [id.clone()] }
+    [d.shown.slots[o].item.id.clone() for o in d.shown.order if within_group(d.shown.slots[o].item.group, g)]
+}
+
+fn Desk.units(d: Desk) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let done: Set<str> = Set.new()
+    for id in d.picked.items_view() {
+        if done.contains(id) { continue }
+        let u = d.unit(id)
+        for x in u { done.insert(x.clone()) }
+        out.push(move u)
+    }
+    move out
+}
+
+/// Select just these. A group that is open closes when something outside it is among them.
+fn Desk.pick(mut d: Desk, ids: Vec<str>) {
+    d.picked.clear()
+    for id in ids { d.picked.insert(id.clone()) }
+    for id in ids { if !d.inside.is_empty() && d.shown.find(id) is .Some(s) && !within_group(d.shown.slots[s].item.group, d.inside) { d.inside = "" } }
+}
+
+fn Desk.clear_picked(mut d: Desk) {
+    d.picked.clear()
+    d.inside = ""
+}
+
+fn Desk.locked(d: Desk, id: str) -> bool { d.shown.find(id) is .Some(s) && d.shown.slots[s].item.lock }
+
+/// The selected items that can be changed, and with them what lies in the frames among them.
+fn Desk.carried(d: Desk) -> Vec<str> { d.carried_of(d.picked.items()) }
+
+fn Desk.carried_of(d: Desk, ids: Vec<str>) -> Vec<str> {
+    let (all, todo): (Set<str>, Vec<str>) = (Set.new(), ids.clone())
+    let at: u64 = 0
+    while at < todo.len() {
+        let id = todo[at].clone()
+        at += 1
+        let .Some(s) = d.shown.find(id) else { continue }
+        let i = d.shown.slots[s].item
+        if i.lock || !all.insert(id) || !(i.kind is .Frame) { continue }
+        for o in 0..d.shown.slots.len() { if d.shown.frames(s, o) { todo.append_move(d.unit(d.shown.slots[o].item.id)) } }
+    }
+    if all.len() <= ids.len() { return all.items() }
+    [d.shown.slots[s].item.id.clone() for s in d.shown.order if all.contains(d.shown.slots[s].item.id)]
+}
+
+/// The topmost item at a plane point that can be picked.
+fn Desk.hit(d: Desk, p: pixel.Pt, slack: f32) -> Option<str> {
+    for k in 0..d.shown.order.len() {
+        let s = d.shown.order[d.shown.order.len() - 1 - k]
+        if !d.shown.slots[s].item.lock && d.shown.touches(s, p, slack) { return .Some(d.shown.slots[s].item.id.clone()) }
+    }
+    .None
+}
+
+/// The item a plane point is in, for ports, for arrows and for typing into: also inside a shape
+/// that isn't filled, where the smallest that holds the point is the one. `room` is how far around
+/// an item counts.
+fn Desk.under(d: Desk, p: pixel.Pt, room: f32) -> Option<str> {
+    let best: Option<u64> = .None
+    let least: f32 = std.f32.MAX
+    for k in 0..d.shown.order.len() {
+        let s = d.shown.order[d.shown.order.len() - 1 - k]
+        let i = d.shown.slots[s].item
+        if i.kind is .Frame && best is .None && d.shown.touches(s, p, room) { return .Some(i.id.clone()) }
+        if i.kind is .Arrow | .Ink | .Frame || !board.holds(board.grown(d.shown.bounds(s), room * 2.0), p) { continue }
+        let body = d.shown.slots[s].body()
+        body.box = board.grown(body.box, room)
+        if body.depth(p) > 1.0 { continue }
+        let size = body.box.w * body.box.h
+        if size < least {
+            least = size
+            best = .Some(s)
+        }
+        if !(i.kind.is_shape() && i.fill is .None) { break }
+    }
+    .Some(d.shown.slots[best?].item.id.clone())
+}
+
+fn Desk.near(d: Desk, p: pixel.Pt, room: f32) -> Option<str> { if d.under(p, 0.0) is .Some(id) { .Some(id.clone()) } else { d.under(p, room) } }
+
+fn Desk.on_picked(d: Desk, p: pixel.Pt) -> bool {
+    for id in d.picked.items_view() { if d.shown.find(id) is .Some(s) && !d.shown.slots[s].item.lock && d.shown.touches(s, p, d.slack()) { return true } }
+    false
+}
+
+/// Whether a point is inside the selection's frame, where a drag moves it even between its items. A
+/// frame alone is left out: a drag inside it selects what it holds.
+fn Desk.in_frame(d: Desk, p: pixel.Pt) -> bool {
+    let .Some(f) = d.frame() else { return false }
+    if d.picked.len() == 1 && d.only_picked() is .Some(i) && (i.kind is .Frame | .Arrow || i.lock) { return false }
+    board.holds(f.box, f.flat(p))
+}
+
+pub fn Desk.frame(d: Desk) -> Option<Frame> { frame_of(d.shown, d.picked.items_view()) }
+
+fn Desk.only_picked(d: Desk) -> Option<board.Item> { if d.picked.len() == 1 { d.shown.copy_of(d.picked.items_view()[0]) } else { .None } }
+
+/// The next item under a point, going down from the selected one and around again at the bottom.
+fn Desk.deeper(d: Desk, p: pixel.Pt) -> Vec<str> {
+    let at: Vec<Vec<str>> = []
+    let now: u64 = 0
+    for k in 0..d.shown.order.len() {
+        let s = d.shown.order[d.shown.order.len() - 1 - k]
+        let i = d.shown.slots[s].item
+        if i.lock || !d.shown.touches(s, p, d.slack()) { continue }
+        let u = d.unit(i.id)
+        if at.any({ x => x[0] == u[0] }) { continue }
+        at.push(move u)
+        if d.picked.contains(i.id) { now = at.len() }
+    }
+    if at.len() == 0 { return [] }
+    at[now % at.len()].clone()
+}
+
+/// The items that can be picked in a selection box or a lasso: a group only when all of it is in.
+fn Desk.caught(d: Desk, ids: Vec<str>) -> Vec<str> {
+    let within: Set<str> = Set.new()
+    for id in ids { within.insert(id.clone()) }
+    let groups: Map<str, bool> = Map.new()
+    let out: Vec<str> = []
+    for id in ids {
+        let .Some(s) = d.shown.find(id) else { continue }
+        let i = d.shown.slots[s].item
+        if i.lock { continue }
+        let g = d.group_of(i)
+        if !g.is_empty() {
+            if groups.get_view(g) is .None { groups.insert(g.clone(), d.unit(id).all({ x => within.contains(x) })) }
+            if !(groups.get(g) ?? false) { continue }
+        }
+        out.push(id.clone())
+    }
+    move out
+}
+
+fn Desk.hover(mut d: Desk) {
+    d.over_item = .None
+    if d.space || d.hand.by is .Touch || !(d.doing is .Nothing) {
+        d.ringed = .None
+        return
+    }
+    let p = d.plane(d.hand.at)
+    if d.tool is .Select | .Eraser { d.over_item = d.hit(p, d.slack()) }
+    if !d.pulls_arrows() {
+        d.ringed = .None
+        return
+    }
+    if d.port_at(p) is .Some(_) { return }
+    d.ringed = d.near(p, (PORT_OUT + PORT_SIZE) / d.view.k)
+}
+
+priv fn Desk.pulls_arrows(d: Desk) -> bool { !(d.tool is .Hand | .Pen | .Highlighter | .Eraser | .Laser) }
+
+const PORT_OUT: f32 = 16.0
+const PORT_SIZE: f32 = 9.0
+
+/// A place on an item's side to pull an arrow from. `at` is where its ring is drawn and `spot` the
+/// place on the item, as a share of its box.
+@derive(Copy, Eq, Show)
+pub struct Port { at: pixel.Pt, spot: pixel.Pt, hot: bool }
+
+priv const SPOTS: [pixel.Pt; 4] = [pixel.Pt { x: 1.0, y: 0.5 }, pixel.Pt { x: 0.0, y: 0.5 }, pixel.Pt { x: 0.5, y: 0.0 }, pixel.Pt { x: 0.5, y: 1.0 }]
+
+fn Desk.ports(d: Desk) -> Vec<Port> {
+    let .Some(id) = d.ringed else { return [] }
+    let .Some(s) = d.shown.find(id) else { return [] }
+    let f = Frame { box: d.shown.slots[s].box, turn: d.shown.slots[s].item.turn }
+    if f.box.w.max(f.box.h) * d.view.k < 24.0 { return [] }
+    let out = PORT_OUT / d.view.k
+    let g = Frame { box: board.grown(f.box, out), ..f }
+    let p = d.plane(d.hand.at)
+    let near = PORT_SIZE / d.view.k
+    [Port { at: g.point(s.x, s.y), spot: s, hot: board.far(board.from_to(g.point(s.x, s.y), p)) <= near } for s in SPOTS]
+}
+
+fn Desk.port_at(d: Desk, p: pixel.Pt) -> Option<Port> {
+    let near = PORT_SIZE / d.view.k
+    for q in d.ports() { if board.far(board.from_to(q.at, p)) <= near { return .Some(q) } }
+    .None
+}

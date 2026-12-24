@@ -1,0 +1,11 @@
+/// Everything a person does on a canvas, without a page around it: tools, selection, handles,
+/// snapping, typing, undo, the camera, and keeping in step with the server.
+Package {
+    name: "desk"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "pixel", source: .Path { path: "../pixel" }, caps: [] }, Dep { name: "board", source: .Path { path: "../board" }, caps: [] }]
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood, caps: [] }]
+    test_caps: []
+}

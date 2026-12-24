@@ -1,0 +1,201 @@
+namespace desk
+
+fn Hands.undo(mut h: Hands) { h.d.act(.Undo) }
+
+const SCATTER: str = "{\"id\":\"a\",\"w\":100,\"h\":60,\"fill\":\"solid\"},{\"id\":\"b\",\"x\":150,\"y\":100,\"w\":50,\"h\":50,\"fill\":\"solid\"},{\"id\":\"c\",\"x\":500,\"y\":300,\"w\":80,\"h\":40,\"fill\":\"solid\"},{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}"
+
+test "aligning six ways" {
+    provide { std.sys.Clock.Test } {
+        for q in [(Edge.Left, 0.0f32, 0.0f32, 0.0f32), (.Middle, 240.0, 265.0, 250.0), (.Right, 480.0, 530.0, 500.0)] {
+            let h = sit(SCATTER, 1.0)?
+            let _ = h.key("a", CMD)
+            h.d.act(.Align { to: q.0 })
+            assert near(h.box("a").x, q.1) && near(h.box("b").x, q.2) && near(h.box("c").x, q.3) && h.box("b").y == 100.0 && h.sent() == 1
+        }
+        for q in [(Edge.Top, 0.0f32, 0.0f32, 0.0f32), (.Center, 140.0, 145.0, 150.0), (.Bottom, 280.0, 290.0, 300.0)] {
+            let h = sit(SCATTER, 1.0)?
+            let _ = h.key("a", CMD)
+            h.d.act(.Align { to: q.0 })
+            assert near(h.box("a").y, q.1) && near(h.box("b").y, q.2) && near(h.box("c").y, q.3) && h.box("b").x == 150.0
+        }
+    }
+}
+
+test "spacing out makes the gaps alike, with a group as one thing" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(SCATTER, 1.0)?
+        let _ = h.key("a", CMD)
+        h.d.act(.Spread { upright: false })
+        assert h.box("a").x == 0.0 && near(h.box("b").x, 275.0) && h.box("c").x == 500.0
+        h.d.act(.Spread { upright: true })
+        assert near(h.box("b").y, 155.0) && h.sent() == 2
+        let g = sit(GROUPS, 1.0)?
+        let _ = g.key("a", CMD)
+        assert !g.d.can(.Spread { upright: false }) && g.d.can(.Align { to: .Top })
+    }
+}
+
+fn Hands.lefts(h: Hands, ids: [str]) -> Vec<f32> { [h.box(id).x for id in ids] }
+
+test "what lies in a frame in a frame keeps its place there when all of it is lined up or spaced out" {
+    provide { std.sys.Clock.Test } {
+        let nest = r#"{"id":"outer","kind":"frame","w":500,"h":500},{"id":"inner","kind":"frame","x":50,"y":100,"w":300,"h":300,"z":1},{"id":"held","x":80,"y":150,"w":100,"h":60,"z":2},{"id":"a","x":-150,"y":600,"w":100,"h":60,"z":3}"#
+        for order in ["outer inner held a", "a held inner outer", "inner a outer held"] {
+            let picked = [id.clone() for id in order.split(" ")]
+            let h = sit("$nest,{\"id\":\"b\",\"x\":900,\"w\":100,\"h\":60}", 1.0)?
+            h.d.pick(picked)
+            h.d.act(.Align { to: .Left })
+            assert h.lefts(["a", "outer", "inner", "held"]) == [-150.0, -150.0, -100.0, -70.0]
+            h.undo()
+            h.d.pick(picked)
+            let _ = h.d.picked.insert("b")
+            h.d.act(.Spread { upright: false })
+            assert h.lefts(["a", "outer", "inner", "held", "b"]) == [-150.0, 175.0, 225.0, 255.0, 900.0]
+        }
+        let h = sit(nest, 1.0)?
+        h.d.pick(["outer", "inner"])
+        assert !h.d.can(.Align { to: .Left })
+    }
+}
+
+test "two frames in the same place are spaced out as one" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(r#"{"id":"a","kind":"frame","x":150,"w":300,"h":300},{"id":"b","kind":"frame","x":150,"w":300,"h":300,"z":1},{"id":"c","y":600,"w":100,"h":60,"z":2},{"id":"d","x":900,"w":100,"h":60,"z":3}"#, 1.0)?
+        h.d.act(.SelectAll)
+        h.d.act(.Spread { upright: false })
+        assert h.lefts(["c", "a", "b", "d"]) == [0.0, 350.0, 350.0, 900.0]
+    }
+}
+
+test "layers four ways" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"a\",\"w\":50,\"h\":50,\"fill\":\"solid\"},{\"id\":\"b\",\"w\":50,\"h\":50,\"z\":1},{\"id\":\"c\",\"w\":50,\"h\":50,\"z\":2}", 1.0)?
+        h.d.pick(["a"])
+        for q in [("]", CMD, "b a c"), ("]", Mods { shift: true, alt: false, cmd: true }, "b c a"), ("[", CMD, "b a c"), ("[", Mods { shift: true, alt: false, cmd: true }, "a b c")] {
+            assert h.key(q.0, q.1)
+            assert std.text.join([h.d.shown.slots[s].item.id.clone() for s in h.d.shown.order], " ") == q.2
+        }
+    }
+}
+
+test "the style of a mixed selection, and changing it live as one entry" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"a\",\"hue\":\"red\",\"size\":20},{\"id\":\"w\",\"kind\":\"arrow\",\"hue\":\"red\",\"route\":\"elbow\",\"width\":5}", 1.0)?
+        let _ = h.key("a", CMD)
+        let l = h.d.look()
+        assert l.item.hue is .Red && !l.mixed.has(.Hue) && l.mixed.has(.Width) && l.mixed.has(.Size)
+        assert l.has.has(.Fill) && l.has.has(.Route) && l.item.line.route is .Elbow && !l.has.has(.Nib)
+        let i = board.Item.new("", .Rect)
+        for v in [1.0f32, 5.0, 9.0] {
+            i.width = v
+            h.d.restyle(board.Patch.of(i.clone(), [.Width]), false)
+            assert h.d.shown.copy_of("a") is .Some(a) && a.width == v && h.sent() == 0
+        }
+        h.d.restyle(board.Patch.of(i.clone(), [.Width]), true)
+        assert h.sent() == 1 && h.item("a").width == 9.0 && h.item("w").width == 9.0 && h.calm()
+        h.undo()
+        assert h.item("a").width == 2.0 && h.item("w").width == 5.0
+    }
+}
+
+test "copy and paste style" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"a\",\"hue\":\"red\",\"fill\":\"hatch\",\"rough\":1,\"w\":50,\"h\":50},{\"id\":\"b\",\"x\":100,\"w\":50,\"h\":50,\"text\":\"b\"}", 1.0)?
+        h.d.pick(["a"])
+        assert !h.d.can(.PasteStyle) && h.tell(.Key { key: "ç", code: "KeyC", mods: Mods { shift: false, alt: true, cmd: true } })
+        h.d.pick(["b"])
+        assert h.tell(.Key { key: "√", code: "KeyV", mods: Mods { shift: false, alt: true, cmd: true } })
+        let b = h.item("b")
+        assert b.hue is .Red && b.fill is .Hatch && b.rough == 1.0 && b.text == "b" && b.x == 100.0
+    }
+}
+
+test "copied items come back whole, with new ids, their groups and the arrows between them" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit("{\"id\":\"a\",\"w\":50,\"h\":50,\"group\":\"g/x\",\"text\":\"\\\"q\\\"\"},{\"id\":\"b\",\"x\":100,\"w\":50,\"h\":50,\"group\":\"g\"},{\"id\":\"c\",\"x\":300,\"w\":50,\"h\":50},{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"},{\"id\":\"v\",\"kind\":\"arrow\",\"from\":\"b\",\"to\":\"c\"}", k)?
+            h.d.pick(["a", "b", "w", "v"])
+            let text = h.d.copy_text()
+            h.point(500.0, 500.0)
+            h.d.paste(text)
+            assert h.sent() == 1 && h.d.sync.base.len() == 9 && h.d.picked.len() == 4
+            let new = [h.item(id) for id in h.d.picked.items_view()]
+            assert new[0].text == "\"q\"" && new[0].group.ends_with("/${new[0].group.split("/")[1]}") && new[1].group == new[0].group.split("/")[0] && new[1].group != "g"
+            assert new[3].line.from.id == new[0].id && new[3].line.to.id == new[1].id
+            assert new[2].line.from.id == new[1].id && new[2].line.to.id == "" && new[2].line.to.last is .Some(_)
+            let b = h.d.sync.base.bounds_of(h.d.picked.items()) ?? h.box("a")
+            assert near_pt(board.center(b), 500.0, 500.0) && new[1].x - new[0].x == 100.0
+            h.undo()
+            assert h.d.sync.base == h.d.sync.truth
+            h.d.pick(["c"])
+            assert h.d.cut_text().contains("\"c\"") && h.d.sync.base.find("c") is .None
+        }
+    }
+}
+
+test "pasting words, an address, and nothing of use" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        h.point(300.0, 300.0)
+        h.d.paste("Some words\nand more")
+        assert h.one().kind is .Text && h.one().text == "Some words\nand more" && h.one().link == ""
+        h.d.paste("https://example.com/a?b=c")
+        assert h.one().link == "https://example.com/a?b=c" && h.one().text == h.one().link
+        h.d.paste("{\"items\":[{\"kind\":\"what\"}]}")
+        assert h.one().text.starts_with("{") && h.sent() == 3
+        h.d.paste("   ")
+        assert h.sent() == 3
+    }
+}
+
+test "duplicate, delete, select all, lock" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let _ = h.key("a", CMD)
+        assert h.key("d", CMD) && h.d.sync.base.len() == 4 && h.d.picked.len() == 2 && !h.d.picked.contains("a")
+        assert h.key("Delete", NONE) && h.d.sync.base.len() == 2 && h.picked() == ""
+        let _ = h.key("a", CMD)
+        assert h.key("L", Mods { shift: true, alt: false, cmd: true }) && h.item("a").lock && h.item("b").lock && !h.d.can(.Delete)
+        assert h.key("L", Mods { shift: true, alt: false, cmd: true }) && !h.item("a").lock
+    }
+}
+
+test "bigger text, links, pictures and a card for a link" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"a\",\"w\":100,\"h\":60,\"text\":\"x\"}", 1.0)?
+        h.d.pick(["a"])
+        assert h.key(">", Mods { shift: true, alt: false, cmd: true }) == false
+        assert h.tell(.Key { key: ">", code: "Period", mods: Mods { shift: true, alt: false, cmd: true } }) && h.item("a").size == 20.0
+        h.d.set_link("example.com", "")
+        assert h.item("a").link == "https://example.com" && h.d.can(.OpenLink)
+        h.d.set_link("", "")
+        assert h.item("a").link == ""
+        h.d.clear_picked()
+        h.d.set_link("canvas:other", "Other")
+        assert h.one().kind is .Card && h.one().text == "Other" && h.one().link == "canvas:other"
+        h.d.place_image("p.png", 4000.0, 2000.0)
+        assert h.one().kind is .Image && near(h.box(h.one().id).w / h.box(h.one().id).h, 2.0) && h.box(h.one().id).w <= 800.0
+    }
+}
+
+test "find looks through words as one reads, and going to one brings it into view" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"a\",\"x\":5000,\"y\":100,\"text\":\"Über Auth\"},{\"id\":\"b\",\"x\":9000,\"text\":\"auth\"},{\"id\":\"c\",\"text\":\"no\"}", 1.0)?
+        assert h.d.find("AUTH") == ["b", "a"] && h.d.find("über") == ["a"] && h.d.find(" ").len() == 0
+        h.d.go_to("b")
+        h.glide()
+        let p = h.d.on_page(board.center(h.box("b")))
+        assert h.picked() == "b" && near_pt(p, 800.0, 700.0) && !h.d.is_busy()
+    }
+}
+
+test "copy, cut and paste keys are left to the browser, and the menu asks the page" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.d.pick(["a"])
+        assert !h.key("c", CMD) && !h.key("x", CMD) && !h.key("v", CMD) && h.d.take_asks().len() == 0
+        h.d.act(.Copy)
+        assert h.key("k", CMD) && h.key("f", CMD)
+        assert h.d.take_asks() == [Ask.Do { act: .Copy }, .Do { act: .Link }, .Do { act: .Search }]
+    }
+}

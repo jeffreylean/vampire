@@ -1,0 +1,179 @@
+namespace desk
+
+test "double click and enter edit, and each edit is one entry" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.double(50.0, 30.0)
+            assert h.d.editing() is .Some(e) && e.id == "a" && e.text == ""
+            for t in ["H", "He", "Hey"] { h.words(t) }
+            assert h.sent() == 0 && h.d.shown.copy_of("a") is .Some(i) && i.text == "Hey"
+            h.click(600.0, 600.0, NONE)
+            assert h.d.editing() is .None && h.item("a").text == "Hey" && h.sent() == 1 && h.calm()
+            h.click(350.0, 30.0, NONE)
+            assert h.key("Enter", NONE) && h.d.editing() is .Some(e) && e.id == "b"
+            h.words("B")
+            assert h.key("Enter", CMD) && h.item("b").text == "B" && h.sent() == 2
+            assert h.key("Enter", NONE) && h.key("Escape", NONE) && h.sent() == 2 && h.picked() == "b"
+        }
+    }
+}
+
+test "a letter is a tool's also with something selected, and a letter while typing is not" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.click(50.0, 30.0, NONE)
+        assert h.key("r", NONE) && h.d.tool is .Rect && h.d.editing() is .None && h.item("a").text == ""
+        let _ = h.key("v", NONE)
+        h.click(50.0, 30.0, NONE)
+        assert h.tell(.Key { key: "Process", code: "KeyN", mods: NONE }) && h.d.tool is .Note
+        let _ = h.key("1", NONE)
+        h.click(50.0, 30.0, NONE)
+        assert h.key("Enter", NONE) && !h.key("r", NONE) && !h.key("2", NONE) && h.d.tool is .Select && h.d.editing() is .Some(_)
+    }
+}
+
+test "text begins on empty canvas with a double click or the tool, and an empty one goes" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.double(500.0, 300.0)
+            assert h.d.editing() is .Some(e) && near(e.words[0].box.x, 500.0) && near(e.words[0].box.y + e.words[0].box.h * 0.5, 300.0)
+            assert h.key("Escape", NONE) && h.d.sync.base.len() == 2 && h.sent() == 0 && h.calm()
+            let _ = h.key("t", NONE)
+            h.click(500.0, 300.0, NONE)
+            h.words("Some words")
+            let _ = h.key("Escape", NONE)
+            let i = h.one()
+            assert i.kind is .Text && i.text == "Some words" && i.w == 0.0 && h.sent() == 1 && h.d.tool is .Select
+            let _ = h.key("8", NONE)
+            h.drag(500.0, 500.0, 600.0, 520.0, NONE)
+            h.words("Some words that go on")
+            let _ = h.key("Escape", NONE)
+            assert near(h.one().w, 100.0) && near(h.box(h.one().id).h, 44.8)
+            h.double(505.0, 505.0)
+            h.words("  ")
+            let _ = h.key("Escape", NONE)
+            assert h.d.sync.base.len() == 3 && h.sent() == 3 && h.picked() == ""
+            let _ = h.key("z", CMD)
+            assert h.d.sync.base.len() == 4 && h.d.picked.len() == 1
+        }
+    }
+}
+
+test "a shape without a fill is typed into from its middle, and near its sides there is room for more" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"big\",\"w\":600,\"h\":400}", 1.0)?
+        h.double(320.0, 190.0)
+        assert h.d.editing() is .Some(e) && e.id == "big"
+        let _ = h.key("Escape", NONE)
+        h.double(60.0, 60.0)
+        assert h.d.editing() is .Some(e) && e.id != "big"
+    }
+}
+
+test "an arrow takes a label at its middle" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined(TIED), k)?
+            h.double(200.0, 30.0)
+            assert h.d.editing() is .Some(e) && e.id == "w" && near_pt(board.center(e.words[0].box), 200.0, 30.0)
+            h.words("reads")
+            assert h.d.editing() is .Some(e) && e.words[0].box.w > 40.0
+            let _ = h.key("Escape", NONE)
+            assert h.item("w").text == "reads"
+        }
+    }
+}
+
+test "what is said of the words follows them as they grow" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"c\",\"kind\":\"card\",\"text\":\"Title\",\"x\":10,\"y\":10}", 1.0)?
+        h.double(40.0, 30.0)
+        h.words("Title\nand a body\nof two lines")
+        assert h.d.editing() is .Some(e) && e.words.len() == 2 && e.words[0].face == 1 && e.words[1].box.h > e.words[0].box.h
+        assert h.d.shown.box_of("c") is .Some(b) && b.h > 60.0
+    }
+}
+
+test "a text keeps the side it is lined up on, and a turned one its place" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"r\",\"kind\":\"text\",\"x\":100,\"y\":0,\"text\":\"right\",\"align\":\"right\"},{\"id\":\"t\",\"kind\":\"text\",\"x\":100,\"y\":300,\"text\":\"turned\",\"turn\":1}", 1.0)?
+        let (r, t) = (h.box("r"), Frame { box: h.box("t"), turn: 1.0 })
+        h.double(120.0, 10.0)
+        h.words("right and more")
+        let _ = h.key("Escape", NONE)
+        assert near(h.box("r").x + h.box("r").w, r.x + r.w) && h.box("r").w > r.w
+        let c = t.point(0.5, 0.5)
+        h.double(c.x, c.y)
+        h.words("turned and more")
+        let _ = h.key("Escape", NONE)
+        let (a, b) = (t.point(0.0, 0.0), Frame { box: h.box("t"), turn: 1.0 }.point(0.0, 0.0))
+        assert near_pt(b, a.x, a.y)
+    }
+}
+
+test "a style can be changed in the middle of typing" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.double(500.0, 300.0)
+        h.words("Big")
+        let i = board.Item.new("", .Text)
+        i.size = 40.0
+        h.d.restyle(board.Patch.of(i.clone(), [.Size]), true)
+        assert h.d.editing() is .Some(e) && e.words[0].size == 40.0 && e.text == "Big"
+        let _ = h.key("Escape", NONE)
+        assert h.one().size == 40.0 && h.one().text == "Big" && h.sent() == 1
+        h.double(50.0, 30.0)
+        h.words("In a")
+        h.d.restyle(board.Patch.of(i.clone(), [.Size]), true)
+        assert h.d.editing() is .Some(e) && e.words[0].size == 40.0 && h.sent() == 2
+        let _ = h.key("Escape", NONE)
+        assert h.item("a").size == 40.0 && h.item("a").text == "In a" && h.sent() == 3
+    }
+}
+
+test "new words are sent alone, so that where others put the item meanwhile stays" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.double(50.0, 30.0)
+        h.words("New")
+        let _ = h.key("Escape", NONE)
+        let e = h.d.asks_for()
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":40,"y":50}}"#)?)
+        h.d.taken(e.key, 2, 2)
+        assert h.item("a").text == "New" && h.box("a").x == 40.0 && h.box("a").y == 50.0
+    }
+}
+
+test "words that are opened and left as they were send nothing, whatever others make of them meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.double(50.0, 30.0)
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"text":"Theirs"}}"#)?)
+        assert h.d.editing() is .Some(e) && e.text == "Theirs"
+        let _ = h.key("Escape", NONE)
+        assert h.sent() == 0 && h.item("a").text == "Theirs"
+        h.double(50.0, 30.0)
+        h.words("Mine")
+        h.words("Theirs")
+        h.d.heard(other(2, r#"{"op":"del","id":"a"}"#)?)
+        let _ = h.key("Escape", NONE)
+        assert h.sent() == 0 && h.d.shown.find("a") is .None && h.calm()
+    }
+}
+
+test "words being typed stay when a pan is cancelled" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.double(50.0, 30.0)
+        h.words("Half a thou")
+        let at = h.d.on_page(pixel.pt(700.0, 700.0))
+        let _ = h.tell(.Down { id: 5, by: .Mouse, button: 1, at, press: 0.5, mods: NONE })
+        let _ = h.tell(.Move { id: 5, at: pixel.pt(at.x + 30.0, at.y), press: 0.5, mods: NONE })
+        let _ = h.tell(.Cancel { id: 5 })
+        assert h.d.pan is .Still && h.d.editing() is .Some(e) && e.text == "Half a thou"
+        let _ = h.key("Escape", NONE)
+        assert h.item("a").text == "Half a thou" && h.sent() == 1
+    }
+}

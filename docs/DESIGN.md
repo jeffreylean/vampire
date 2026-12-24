@@ -16,9 +16,46 @@ the contract between its packages. Change it in the same commit as the code that
 | `pkg/server` | The `vampire` program: keeps canvases on disk, serves the page and its API | `look`, `http` |
 | `web/` | The page's HTML, fonts and the little JavaScript that forwards events | |
 
-`pixel`, `board`, `look`, `scene` and `desk` are pure: no clock, disk or network. Time and random
-seeds come in as arguments. The page and the server run the same `board` and `look`, so an agent
-that asks for a picture sees what the person sees.
+The page and the server run the same `board` and `look`, so an agent that asks for a picture sees
+what the person sees.
+
+## Effects
+
+Anything outside the program is a service named in `needs`. Nothing passes a time, a seed or a
+callback along by hand.
+
+| Outside | Service | In the browser | In `vampire` | In tests |
+|---|---|---|---|---|
+| time | `std.sys.Clock` | a layer in `pkg/page` over `performance.now` and `Date.now` | `Clock.Live` | `Clock.Test`, moved by hand |
+| chance | `std.sys.Random` | a layer in `pkg/page` over `crypto.getRandomValues` | `Random.Live` | `Random.Fixed`, or a layer of its own for each desk where there are two, since their ids must differ |
+| disk | `std.sys.Fs` | none | `Fs.Live` | a temporary folder, or `MemFs` |
+| the browser: requests, clipboard, links, storage | `page.Browser` | `Browser.Live`, over an `extern service` | none | `Browser.Memory`, which keeps what it was asked |
+
+- `pixel`, `board`, `look` and `scene` need nothing: values in, values out. `desk` and `bars` need
+  time, and `desk` needs chance for its ids.
+- Name the narrowest service a function uses, not `Host`. Only an entry (`main`, an export, a test)
+  has a `provide`.
+- What can go wrong is in `fails`, as a type that says what happened. What a caller must make sure of
+  is a `requires`, checked when the function is entered.
+
+## Proof
+
+Say what must hold in the strongest way that fits, in this order.
+
+1. **In a type, proved by the compiler.** A state that must not exist can't be written down. `board.Checked` is an
+   entry that the reader takes. Its field is `priv` and only `Entry.check` makes one, so an entry that can't be read
+   back can't be queued by a page or kept by the server. A number with a limit is a type with a rule, such as
+   `type Layer = u32 where self <= 1000000`. The compiler proves the rule wherever a value is made, or refuses. A
+   value that must be dealt with exactly once is a `linear struct`.
+2. **In a contract, checked when it runs.** `requires` says what the caller must make sure of, and `ensures` what
+   comes back. A broken one stops the program and names the caller.
+3. **In a model check, proved for a small world.** `pkg/verify` visits every order of events: late news, lost
+   answers, a page reloaded, a crash in the middle of a write. It runs the real code, not a copy, and `Proved` is the only answer that
+   counts. Give it at least one fault to catch, so that it is known to be able to fail.
+4. **In a test**, for what a person would see.
+
+Blood 0.0.19 can't put a rule on a list, and a text with a rule has no methods and no `check`. Use a sealed type
+like `board.Checked` there.
 
 ## The plane
 
@@ -108,12 +145,21 @@ together. `key` is unique to the request, so one sent twice is taken once. What 
 time is its log replayed up to that time: replay, lectures and drawing timed to speech all stand on
 this, so nothing that shows may change without an entry.
 
-One gesture is one entry. A drag sends its result when it ends, not every step.
+One gesture is one entry. A drag sends its result when it ends, not every step. A page sends only the
+fields that a gesture changed, so two people can change different things about one item at once. A text
+that is centred or lined up on the right, and as wide as its words, moves its `x` as it is typed, so there
+typing and someone else's move at the same moment still meet: the later one wins.
 
 **Undo** is an entry too: the inverse of the ops being undone, worked out from the board they were
 applied to. An inverse `set` gives a field back only if it still holds the value being undone, so
 undoing never takes back what someone else did since. To undo a turn, take its entries latest first,
 and apply each inverse before working out the next.
+
+**Known gap.** An undo is worked out on the page. If someone else changes the same field while that
+undo is on its way to the server, the undo wins and their change is lost. One that got no answer counts as on
+its way, since the server may have it. `World.undos_on_their_way` in
+`pkg/desk/src/play_tests.blood` and `is_known_gap` in `pkg/desk/src/proof_tests.blood` leave these cases
+out. Stage 2 moves the check to the server.
 
 Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
 too, so a page and the server never differ by a rounding.
@@ -180,6 +226,7 @@ What a browser marks as asked by another site (`Sec-Fetch-Site`) is refused too,
 | `POST /api/canvases/:name/trash` | moves its folder to `trash/`: `{}` |
 | `POST /api/canvases/:name/copy` | makes a copy: `{"name", "title"}` |
 | `GET /api/canvases/:name` | `{"name", "title", "n", "t", "items": [...]}`, with the `n` and `t` of the last entry |
+| `GET /api/canvases/:name?at=n` | the same as it was after entry `n`, with the `n` and `t` of that entry; 400 `{"error"}` if there has been no such entry |
 | `GET /api/canvases/:name/log?after=n` | the entries after `n`, a JSON array |
 | `POST /api/canvases/:name/ops` `{"by", "turn", "key", "ops"}` | `{"n", "t"}`, or 400 `{"error"}` naming the op and field |
 | `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n", "t"}`, the last entry the canvas has; then an `entry` event for each entry; `gone` when it goes to the trash |
@@ -216,6 +263,25 @@ The page keeps `truth`, the board as the server has it, and `pending`, its own e
 answered. What it shows is `truth` with `pending` applied, plus the gesture under way. Remote entries
 go into `truth` and `pending` is applied again on top. The page never waits for the server to show
 a change, and every page ends up the same as the log.
+
+A page that closes before it has every answer leaves its queue as text (`Desk.unsent`), and the next one
+goes on with it as if the page had never closed: what is shown, what is sent, and what undo and redo do, back
+to the first change that waited. For that it starts from the same board as the old one. `left_off_at` says
+from the text which entry the old page had heard last. The new page asks for the canvas `?at=` that entry,
+makes its `Desk`, gives it the text (`Desk.resume`), and then what the log has after that entry
+(`Desk.wants`, `Desk.caught_up`). The desk sends nothing before it has had the log, so that an undo that
+waited leaves what others did while the page was closed.
+
+So the text has more than the entries: the last entry heard, the turns to undo and redo that the waiting ones
+are part of, which entry each waiting undo undoes, which one the server was last asked for and may have, and
+what an entry did that can be undone but waits no more. An entry that can't be done any more is told to the
+person and costs none of the others.
+
+If the log doesn't go as far as that entry, `?at=` is refused: the canvas was thrown away and another made
+under its name, or its log was cut. The page then asks for the canvas as it is, and gives its desk the text all
+the same. What was made goes on this canvas, and so does what was done to things that it has. If something was
+done to things that it doesn't have, the person is told, also when another canvas under that name goes further
+than that entry. While there is no canvas under that name, the page keeps the text.
 
 ## Look
 

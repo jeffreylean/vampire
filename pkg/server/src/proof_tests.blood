@@ -51,9 +51,11 @@ test "a server that leaves out a flush, or the cut of a log before it writes, is
     let with_shelf: Vec<Ask> = [.Start, shelf()]
     let with_canvas: Vec<Ask> = [.Start, .Make]
     let with_picture: Vec<Ask> = [.Start, .Make, .Keep { name: "c" }]
+    let listed: Vec<Ask> = [.Add { name: "c", key: "b" }, .List]
     let cases: Vec<(str, Flaw, Vec<Ask>, Vec<Ask>, str)> = [
         ("a line", .Full { path: log.clone() }, with_shelf.clone(), [add("b")], "answered")
         ("a log that is opened", .Ordered { path: log.clone() }, with_shelf.clone(), [add("b")], "answered")
+        ("a log that is listed", .Ordered { path: "/canvases/c/log.jsonl" }, with_canvas.clone(), move listed, "listed")
         ("the folder of a log that is opened", .Ordered { path: "/canvases/shelf" }, with_shelf.clone(), [.Edit { name: "shelf" }, add("b")], "answered")
         ("the full flush when a log is opened", .Full { path: "/canvases" }, fresh.clone(), [shelf()], "whole")
         ("a new log", .Full { path: "/$HALF_MADE/shelf/" }, fresh.clone(), [shelf()], "whole")

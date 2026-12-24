@@ -23,7 +23,7 @@ enum Ask { Start, Read { name: str }, Add { name: str, key: str }, Make, Double 
 @derive(Show)
 enum Act { Do { ask: Ask }, Stop { ask: Ask, at: u64 }, Fail { ask: Ask, at: u64, kept: u64 }, Write { bytes: u64 }, CutPower { choices: Vec<u64> } }
 
-enum Reply { Lines { lines: Vec<Line> }, Named { name: str }, Kept { src: str }, Done, Failed { why: str } }
+enum Reply { Lines { lines: Vec<Line> }, Named { name: str }, Kept { src: str }, Listed { names: Vec<str> }, Done, Failed { why: str } }
 
 /// `Leaving` is a canvas that is being thrown away, when so many were in the trash already.
 @derive(Copy, Show)
@@ -99,10 +99,7 @@ fn Plan.answer(p: Plan, mut s: Store, ask: Ask) -> Reply needs { std.sys.Fs, std
             .Done
         }
         .Keep { name } => .Kept { src: s.keep(name, p.picture)?.src }
-        .List => {
-            let _ = s.list()?
-            .Done
-        }
+        .List => .Listed { names: [r.name.clone() for r in s.list()?] }
         .Edit { name } => {
             let path = log_path("/canvases/$name")
             let aside = "$path.blood-tmp-edit"
@@ -188,6 +185,13 @@ fn World.hear(mut w: World, ask: Ask, said: Reply) {
     if said is .Failed { why } {
         w.wrong.push(("answers", why.clone()))
         return
+    }
+    if said is .Listed { names } {
+        for name in names {
+            let log = log_path("/canvases/$name")
+            let (kept, told) = (w.disk.disk.files.lookup(log) ?? [], w.disk.live.files.lookup(log) ?? [])
+            if kept.len() < told.len() || kept[..told.len()].to_vec() != told { w.wrong.push(("listed", "the list tells of an entry of $name that a power cut can take away")) }
+        }
     }
     if ask is .Start | .List | .Edit { .. } { return }
     let name = if said is .Named { name } { name.clone() } else { ask.name() }

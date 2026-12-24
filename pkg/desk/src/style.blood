@@ -1,0 +1,117 @@
+namespace desk
+
+/// The style of the selection, or of the next thing drawn when nothing is selected. `item` has the
+/// values, `has` the fields that count for it, and `mixed` those of them that aren't the same all over.
+pub struct Look { item: board.Item, has: board.Fields, mixed: board.Fields }
+
+/// The fields that say how a thing looks rather than what or where it is.
+pub const STYLE: [board.Field; 12] = [.Hue, .Fill, .Dash, .Width, .Rough, .Alpha, .Size, .Bold, .Align, .Route, .Tail, .Head]
+
+priv fn style_fields() -> board.Fields {
+    let out = board.Fields.none()
+    for f in STYLE { out.add(f) }
+    out
+}
+
+pub fn Desk.look(d: Desk) -> Look {
+    let all = style_fields()
+    let out: Option<Look> = .None
+    for id in d.picked.items_view() {
+        let .Some(s) = d.shown.find(id) else { continue }
+        let i = d.shown.slots[s].item
+        let its = board.Fields { bits: i.kind.fields().bits & all.bits }
+        let .Some(o) = out else {
+            out = .Some(Look { item: i.clone(), has: its, mixed: board.Fields.none() })
+            continue
+        }
+        let l = o.clone()
+        l.mixed.bits |= l.item.differs(i).bits & l.has.bits & its.bits
+        let new = board.Fields { bits: its.bits & ~l.has.bits }
+        for f in STYLE { if new.has(f) { copy_field(mut l.item, i, f) } }
+        l.has.bits |= its.bits
+        out = .Some(move l)
+    }
+    if out is .Some(o) { return o.clone() }
+    let kind: board.Kind = match d.tool {
+        .Rect | .Select | .Hand | .Eraser | .Lasso | .Laser => .Rect
+        .Ellipse => .Ellipse
+        .Diamond => .Diamond
+        .Card => .Card
+        .Arrow => .Arrow
+        .Pen | .Highlighter => .Ink
+        .Text => .Text
+        .Note => .Note
+        .Frame => .Frame
+    }
+    let i = board.Item.new("", kind)
+    let _ = i.patch(if d.tool is .Highlighter { d.next_mark } else { d.next })
+    Look { item: move i, has: board.Fields { bits: kind.fields().bits & all.bits }, mixed: board.Fields.none() }
+}
+
+priv fn copy_field(mut to: board.Item, from: board.Item, f: board.Field) {
+    let kind = to.kind
+    to.kind = from.kind
+    let one = board.Fields.none()
+    one.add(f)
+    let _ = to.take(from, one)
+    to.kind = kind
+}
+
+/// Give the selection some style fields, and the next thing drawn too. Without `done` it is only
+/// shown, as while a slider moves; the next with it on makes one entry of it all.
+pub fn Desk.restyle(mut d: Desk, to: board.Patch, done: bool) {
+    if d.is_dragging() { return }
+    let mark = d.tool is .Highlighter || d.picked.len() > 0 && d.only_marks()
+    if mark { adopt(mut d.next_mark, to) } else { adopt(mut d.next, to) }
+    if d.doing is .Type { item, made: true, opened, text } {
+        let i = item.clone()
+        let _ = i.patch(to)
+        d.doing = .Type { item: move i, made: true, opened: opened.clone(), text: text.clone() }
+        d.step()
+    } else if d.doing is .Type { .. } { if done { d.commit(d.style_ops(to)) } } else {
+        d.doing = .Restyle { to: to.clone() }
+        d.step()
+        if done { d.finish() }
+    }
+}
+
+priv fn Desk.only_marks(d: Desk) -> bool {
+    for id in d.picked.items_view() { if d.shown.find(id) is .Some(s) && !(d.shown.slots[s].item.kind is .Ink && d.shown.slots[s].item.ink.nib is .Marker) { return false } }
+    true
+}
+
+priv fn adopt(mut into: board.Patch, from: board.Patch) {
+    for f in STYLE {
+        if from.has.has(f) {
+            copy_field(mut into.item, from.item, f)
+            into.has.add(f)
+        }
+        if from.clear.has(f) { into.has.drop(f) }
+    }
+}
+
+fn Desk.style_ops(d: Desk, to: board.Patch) -> Vec<board.Op> {
+    let out: Vec<board.Op> = []
+    for id in d.picked.items_view() {
+        let .Some(was) = d.sync.base.copy_of(id) else { continue }
+        if was.lock { continue }
+        let i = was.clone()
+        let _ = i.patch(to)
+        let its = i.kind.fields()
+        let has = board.Fields { bits: to.has.bits & its.bits }
+        keep_side(was, mut i, d.shown.measure)
+        if i.x != was.x || i.y != was.y {
+            has.add(.X)
+            has.add(.Y)
+        }
+        out.push(.Set { to: board.Patch { item: move i, has, clear: board.Fields { bits: to.clear.bits & its.bits } } })
+    }
+    move out
+}
+
+fn Desk.copy_style(mut d: Desk) {
+    if d.picked.len() == 0 { return }
+    let .Some(i) = d.shown.copy_of(d.picked.items_view()[0]) else { return }
+    let has = board.Fields { bits: i.kind.fields().bits & style_fields().bits }
+    d.copied_style = .Some(board.Patch { item: move i, has, clear: board.Fields.none() })
+}

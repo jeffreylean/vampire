@@ -1,0 +1,299 @@
+namespace desk
+
+test "clicks and shift-clicks select, and a click on nothing lets go" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.click(50.0, 30.0, NONE)
+            assert h.picked() == "a"
+            h.click(350.0, 30.0, SHIFT)
+            assert h.picked() == "a b"
+            h.click(50.0, 30.0, SHIFT)
+            assert h.picked() == "b"
+            h.click(50.0, 30.0, NONE)
+            assert h.picked() == "a"
+            h.click(350.0, 30.0, SHIFT)
+            h.click(350.0, 30.0, NONE)
+            assert h.picked() == "b"
+            h.click(600.0, 600.0, NONE)
+            assert h.picked() == "" && h.sent() == 0 && h.calm()
+        }
+    }
+}
+
+test "a selection box takes what is wholly in it, and shift adds" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.press(-20.0, -20.0, NONE)
+            h.go(120.0, 100.0, NONE)
+            assert h.picked() == "a" && h.d.overlay().box is .Some(b) && is_box(b, -20.0, -20.0, 140.0, 120.0)
+            h.go(50.0, 50.0, NONE)
+            assert h.picked() == ""
+            h.go(120.0, 100.0, NONE)
+            h.lift(NONE)
+            h.drag(250.0, -20.0, 420.0, 100.0, SHIFT)
+            assert h.picked() == "a b" && h.calm()
+            h.press(-20.0, -20.0, NONE)
+            h.go(120.0, 100.0, NONE)
+            let _ = h.key("Escape", NONE)
+            assert h.picked() == "a b"
+            h.lift(NONE)
+        }
+    }
+}
+
+test "hover says what a click would select" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let _ = h.tell(.Move { id: 1, at: h.d.on_page(pixel.pt(50.0, 30.0)), press: 0.0, mods: NONE })
+        assert h.d.overlay().over == Option.Some("a") && h.d.cursor() is .Move
+        let _ = h.tell(.Leave)
+        assert h.d.overlay().over is .None && h.d.overlay().ports.len() == 0
+    }
+}
+
+test "a drag moves as one entry, and only what was changed is sent" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.press(50.0, 30.0, NONE)
+            h.go(90.0, 50.0, NONE)
+            assert h.sent() == 0 && h.d.shown.box_of("a") is .Some(b) && is_box(b, 40.0, 20.0, 100.0, 60.0)
+            h.lift(NONE)
+            assert h.sent() == 1 && is_box(h.box("a"), 40.0, 20.0, 100.0, 60.0) && h.picked() == "a" && h.calm()
+            let o = h.d.sync.pending[0].entry().ops[0]
+            assert o is .Set { to } && to.has == board.Patch.of(board.Item.new("", .Rect), [.X, .Y]).has
+        }
+    }
+}
+
+test "a small shake while clicking moves nothing" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.drag(50.0, 30.0, 50.0 + 2.0 / k, 30.0, NONE)
+            assert h.sent() == 0 && h.box("a").x == 0.0 && h.picked() == "a"
+        }
+    }
+}
+
+test "several move together from anywhere in their frame" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            let _ = h.key("a", CMD)
+            assert h.picked() == "a b"
+            h.drag(200.0, 30.0, 210.0, 130.0, NONE)
+            assert is_box(h.box("a"), 10.0, 100.0, 100.0, 60.0) && is_box(h.box("b"), 310.0, 100.0, 100.0, 60.0) && h.sent() == 1
+            h.click(200.0, 130.0, NONE)
+            assert h.picked() == ""
+        }
+    }
+}
+
+test "shift keeps a move to one axis, also when it is pressed on the way" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(PAIR, k)?
+            h.press(50.0, 30.0, NONE)
+            h.go(150.0, 60.0, NONE)
+            let _ = h.tell(.Key { key: "Shift", code: "ShiftLeft", mods: SHIFT })
+            assert h.d.shown.box_of("a") is .Some(b) && is_box(b, 100.0, 0.0, 100.0, 60.0)
+            h.lift(SHIFT)
+            assert is_box(h.box("a"), 100.0, 0.0, 100.0, 60.0)
+        }
+    }
+}
+
+test "option leaves the item and moves a copy" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined("{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}"), k)?
+            let _ = h.key("a", CMD)
+            h.press(50.0, 30.0, NONE)
+            h.go(50.0, 230.0, ALT)
+            assert h.d.shown.len() == 6 && h.d.shown.box_of("a") is .Some(b) && is_box(b, 0.0, 0.0, 100.0, 60.0)
+            h.go(50.0, 250.0, NONE)
+            assert h.d.shown.len() == 3 && h.picked() == "a b w"
+            h.go(50.0, 230.0, ALT)
+            h.lift(ALT)
+            assert h.sent() == 1 && h.d.sync.base.len() == 6 && h.d.picked.len() == 3 && !h.d.picked.contains("a") && h.calm()
+            for id in h.d.picked.items_view() {
+                let i = h.item(id)
+                if i.kind is .Arrow { assert h.d.picked.contains(i.line.from.id) && h.d.picked.contains(i.line.to.id) } else { assert i.y == 200.0 }
+            }
+        }
+    }
+}
+
+test "escape in the middle of a move puts everything back" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            for mods in [NONE, ALT] {
+                let h = sit(PAIR, k)?
+                let before = h.d.shown.clone()
+                h.press(50.0, 30.0, mods)
+                h.go(250.0, 230.0, mods)
+                let _ = h.key("Escape", NONE)
+                assert h.d.shown == before && h.calm()
+                h.go(300.0, 300.0, NONE)
+                h.lift(NONE)
+                assert h.d.shown == before && h.sent() == 0 && h.picked() == ""
+            }
+        }
+    }
+}
+
+test "arrow keys nudge, further with shift, and one hold is one entry" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 2.0)?
+        h.click(50.0, 30.0, NONE)
+        h.keys("ArrowRight", 5, NONE)
+        assert h.box("a").x == 5.0 && h.sent() == 1 && h.calm()
+        h.keys("ArrowUp", 2, SHIFT)
+        assert h.box("a").y == -20.0 && h.sent() == 2
+        let _ = h.key("z", CMD)
+        assert h.box("a").y == 0.0 && h.box("a").x == 5.0
+        let _ = h.key("Escape", NONE)
+        assert !h.key("ArrowRight", NONE)
+    }
+}
+
+const GROUPS: str = "{\"id\":\"a\",\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"g/x\"},{\"id\":\"b\",\"x\":100,\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"g/x\"},{\"id\":\"c\",\"x\":200,\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"g\"},{\"id\":\"d\",\"x\":300,\"w\":50,\"h\":50,\"fill\":\"solid\"}"
+
+test "a click picks a whole group, and double clicks go into it a level at a time" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(GROUPS, k)?
+            h.click(25.0, 25.0, NONE)
+            assert h.picked() == "a b c"
+            h.double(25.0, 25.0)
+            assert h.picked() == "a b" && h.d.overlay().group is .Some(_)
+            h.double(25.0, 25.0)
+            assert h.picked() == "a"
+            h.drag(25.0, 25.0, 25.0, 125.0, NONE)
+            assert h.box("a").y == 100.0 && h.box("b").y == 0.0
+            let _ = h.key("Escape", NONE)
+            assert h.picked() == "a b"
+            let _ = h.key("Escape", NONE)
+            assert h.picked() == "a b c"
+            h.double(125.0, 25.0)
+            h.click(325.0, 25.0, NONE)
+            assert h.picked() == "d" && h.d.inside.is_empty()
+            h.drag(-10.0, -10.0, 160.0, 160.0, NONE)
+            assert h.picked() == ""
+            assert h.d.editing() is .None
+        }
+    }
+}
+
+test "grouping and ungrouping, inside a group too" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(GROUPS, 1.0)?
+        let _ = h.key("a", CMD)
+        assert h.d.can(.Group) && h.key("g", CMD)
+        assert h.item("d").group == h.item("a").group.replace("/g/x", "") && h.item("a").group.ends_with("/g/x")
+        let _ = h.key("g", Mods { shift: true, alt: false, cmd: true })
+        assert h.item("a").group == "g/x" && h.item("d").group.is_empty()
+        h.click(25.0, 25.0, NONE)
+        h.double(25.0, 25.0)
+        let _ = h.key("g", Mods { shift: true, alt: false, cmd: true })
+        assert h.item("a").group == "g" && h.item("b").group == "g" && h.item("c").group == "g"
+        assert h.sent() == 3
+    }
+}
+
+test "a frame carries what lies in it, and its inside is free for a selection box" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit("{\"id\":\"f\",\"kind\":\"frame\",\"text\":\"F\",\"w\":300,\"h\":200,\"z\":-1},{\"id\":\"in\",\"x\":20,\"y\":20,\"w\":50,\"h\":50,\"fill\":\"solid\"},{\"id\":\"half\",\"x\":280,\"y\":20,\"w\":50,\"h\":50,\"fill\":\"solid\"}", k)?
+            h.click(150.0, 0.0, NONE)
+            assert h.picked() == "f"
+            h.drag(150.0, 100.0, 10.0, 10.0, NONE)
+            assert h.picked() == "in"
+            h.drag(4.0, -12.0, -96.0, -12.0, NONE)
+            assert h.box("f").x == -100.0 && h.box("in").x == -80.0 && h.box("half").x == 280.0
+            let _ = h.key("Backspace", NONE)
+            assert h.d.sync.base.len() == 1
+        }
+    }
+}
+
+test "what is locked can't be picked, moved or caught, but the menu can unlock it" {
+    provide { std.sys.Clock.Test } {
+        for k in ZOOMS {
+            let h = sit(joined("{\"id\":\"l\",\"x\":0,\"y\":200,\"w\":100,\"h\":60,\"fill\":\"solid\",\"lock\":true}"), k)?
+            h.click(50.0, 230.0, NONE)
+            assert h.picked() == ""
+            let _ = h.key("a", CMD)
+            assert h.picked() == "a b"
+            h.drag(-20.0, 180.0, 120.0, 280.0, NONE)
+            assert h.picked() == ""
+            let at = h.d.on_page(pixel.pt(50.0, 230.0))
+            let _ = h.tell(.Down { id: 1, by: .Mouse, button: 2, at, press: 0.5, mods: NONE })
+            h.lift(NONE)
+            assert h.picked() == "l" && h.d.take_asks() == [Ask.Menu { at }] && h.d.is_on(.Lock) && !h.d.can(.Delete) && h.d.overlay().grips.len() == 0
+            h.d.act(.Lock)
+            assert !h.item("l").lock && h.d.can(.Delete)
+        }
+    }
+}
+
+test "command and a click go down through what is under the pointer" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"low\",\"w\":200,\"h\":200,\"fill\":\"solid\"},{\"id\":\"mid\",\"z\":1,\"x\":20,\"y\":20,\"w\":100,\"h\":100,\"fill\":\"solid\"},{\"id\":\"top\",\"z\":2,\"x\":40,\"y\":40,\"w\":50,\"h\":50,\"fill\":\"solid\"}", 1.0)?
+        h.click(60.0, 60.0, NONE)
+        assert h.picked() == "top"
+        for want in ["mid", "low", "top", "mid"] {
+            h.click(60.0, 60.0, CMD)
+            assert h.picked() == want
+        }
+        h.drag(60.0, 60.0, 70.0, 60.0, NONE)
+        assert h.box("mid").x == 30.0 && h.box("top").x == 40.0
+        h.click(60.0, 60.0, NONE)
+        assert h.picked() == "top"
+    }
+}
+
+test "command and a click open a link" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"a\",\"w\":100,\"h\":60,\"fill\":\"solid\",\"link\":\"canvas:notes\"}", 1.0)?
+        h.click(50.0, 30.0, CMD)
+        assert h.d.take_asks() == [Ask.Open { link: "canvas:notes" }] && h.d.take_asks().len() == 0
+    }
+}
+
+test "a move along one axis leaves the other to whoever changes it meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 90.0, 30.0, NONE)
+        let e = h.d.asks_for()
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":5,"y":50}}"#)?)
+        h.d.taken(e.key, 2, 2)
+        assert h.box("a").x == 40.0 && h.box("a").y == 50.0
+    }
+}
+
+test "a turned frame takes what is in it when it goes, not what is only in its upright bounds" {
+    provide { std.sys.Clock.Test } {
+        for group in ["", ",\"group\":\"q\""] {
+            let h = sit("{\"id\":\"f\",\"kind\":\"frame\",\"w\":300,\"h\":300,\"turn\":0.7854,\"z\":-1$group},{\"id\":\"in\",\"x\":120,\"y\":120,\"w\":60,\"h\":60},{\"id\":\"corner\",\"x\":-50,\"y\":-50,\"w\":30,\"h\":30},{\"id\":\"mate\",\"x\":600,\"w\":50,\"h\":50$group}", 1.0)?
+            h.d.pick(h.d.unit("f"))
+            assert h.key("Delete", NONE)
+            assert h.d.shown.find("f") is .None && h.d.shown.find("in") is .None && h.d.shown.find("corner") is .Some(_)
+        }
+    }
+}
+
+test "what is locked stays when its frame is deleted or its group is rubbed out" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("{\"id\":\"f\",\"kind\":\"frame\",\"w\":300,\"h\":300,\"z\":-1},{\"id\":\"in\",\"x\":20,\"y\":20,\"w\":60,\"h\":60},{\"id\":\"held\",\"x\":120,\"y\":120,\"w\":60,\"h\":60,\"lock\":true},{\"id\":\"m\",\"x\":600,\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"q\"},{\"id\":\"n\",\"x\":700,\"w\":50,\"h\":50,\"fill\":\"solid\",\"group\":\"q\"},{\"id\":\"fast\",\"x\":800,\"w\":50,\"h\":50,\"group\":\"q\",\"lock\":true}", 1.0)?
+        h.d.pick(["f"])
+        assert h.key("Delete", NONE)
+        assert h.d.shown.find("f") is .None && h.d.shown.find("in") is .None && h.d.shown.find("held") is .Some(_)
+        let _ = h.key("e", NONE)
+        h.drag(580.0, 25.0, 620.0, 25.0, NONE)
+        assert h.d.shown.find("m") is .None && h.d.shown.find("n") is .None && h.d.shown.find("fast") is .Some(_)
+    }
+}
