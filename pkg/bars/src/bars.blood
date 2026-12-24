@@ -13,7 +13,7 @@ pub struct Facts {
     shelf: Option<board.Board> = .None
     link: Link = .Live
     dark: bool = false
-    /// The last press was a finger's, so targets are to be larger.
+    /// The last press was a finger's, so targets are larger. The bars see to this one themselves.
     touch: bool = false
 }
 
@@ -98,6 +98,7 @@ pub struct Bars {
     late: Option<f64>
     ours: Vec<u32>
     outside: Vec<u32>
+    finger: bool
     over: Option<Name>
     hover: Option<Do>
     tip: Option<Hint>
@@ -122,7 +123,7 @@ struct Hint { does: Do, since: f64, up: bool }
 struct Held { id: u32, from: pixel.Pt, at: pixel.Pt, moved: bool, touch: bool, grab: Grab }
 
 @derive(Eq)
-enum Grab { Nothing, Tap { does: Do }, Slide { field: board.Field, box: pixel.Box }, Roll { pane: Name }, Thing { id: str } }
+enum Grab { Nothing, Tap { does: Do, box: pixel.Box }, Slide { field: board.Field, box: pixel.Box }, Roll { pane: Name }, Thing { id: str } }
 
 pub fn Bars.new() -> Bars {
     Bars {
@@ -130,7 +131,7 @@ pub fn Bars.new() -> Bars {
         panes: [], stale: true
         seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", minute: 0 }
         here: Here.new(""), shelf: false, low: false
-        file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], over: .None, hover: .None, tip: .None
+        file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], finger: false, over: .None, hover: .None, tip: .None
         rolls: [0.0; 4], panel_high: 0.0, samples: Samples.none(), things: Things.none(), listed: []
     }
 }
@@ -145,12 +146,7 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
         .Move { id, at, .. } => b.motion(id, at, mut d)
         .Up { id, at, .. } => b.up(id, at, mut d)
         .Cancel { id } => {
-            if b.outside.contains(id) {
-                b.outside.retain { x => x != id }
-                return false
-            }
-            if !b.ours.contains(id) { return false }
-            b.ours.retain { x => x != id }
+            if !b.lift(id) { return false }
             if b.here.held is .Some(h) && h.id == id { b.let_go(mut d) }
             true
         }

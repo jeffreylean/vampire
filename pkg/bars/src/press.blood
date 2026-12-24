@@ -66,7 +66,7 @@ priv fn Bars.tap_at(b: Bars, p: pixel.Pt) -> Option<Tap> {
 
 fn Bars.is_over(b: Bars, pane: Name, does: Do) -> bool { b.over is .Some(n) && n == pane && b.hover is .Some(h) && h == does }
 
-fn Bars.is_down(b: Bars, pane: Name, does: Do) -> bool { b.is_over(pane, does) && b.here.held is .Some(h) && h.grab is .Tap { does: d } && d == does }
+fn Bars.is_down(b: Bars, pane: Name, does: Do) -> bool { b.is_over(pane, does) && b.here.held is .Some(h) && h.grab is .Tap { does: d, .. } && d == does }
 
 fn Bars.hush(mut b: Bars) {
     if b.tip.take() is .Some(h) && h.up { b.stale = true }
@@ -74,6 +74,7 @@ fn Bars.hush(mut b: Bars) {
 
 fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
     b.hush()
+    b.finger = touch
     let .Some(on) = b.pane_at(at) else {
         let open = b.here.front is .Some(_)
         b.shut(mut d)
@@ -91,7 +92,7 @@ fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d
     let tap = b.tap_at(at)
     if !(b.panes[on].name is .Pop | .Sub) && !(tap is .Some(t) && t.does is .Show { .. }) { b.shut(mut d) }
     if tap is .Some(t) {
-        grab = .Tap { does: t.does.clone() }
+        grab = .Tap { does: t.does.clone(), box: b.panes[on].seen(t) }
         if t.off { grab = .Nothing } else if t.does is .Slide { field } { grab = .Slide { field, box: t.box } } else if t.does is .Take { id: thing } && !touch { grab = .Thing { id: thing.clone() } }
     }
     b.over = .Some(b.panes[on].name)
@@ -167,8 +168,8 @@ priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
     match h.grab {
         .Slide { field, box: k } => b.slide(field, k, at.x, false, mut d)
         .Roll { pane } => if h.moved { b.scroll(pane, -step) }
-        .Tap { .. } => {
-            let now: Option<Do> = if b.tap_at(at) is .Some(t) { .Some(t.does.clone()) } else { .None }
+        .Tap { does, box: k } => {
+            let now: Option<Do> = if b.is_still_on(does, k, at) { .Some(does.clone()) } else { .None }
             if now != b.hover {
                 b.hover = move now
                 b.stale = true
@@ -180,19 +181,27 @@ priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
     b.here.held = .Some(move h)
 }
 
-fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
-    if b.outside.contains(id) {
-        b.outside.retain { x => x != id }
-        return false
-    }
-    if !b.ours.contains(id) { return false }
+/// What was under a finger as it went down has its tap, though something may have moved since.
+priv fn Bars.is_still_on(b: Bars, does: Do, box: pixel.Box, at: pixel.Pt) -> bool { board.holds(box, at) || b.tap_at(at) is .Some(t) && t.does == does }
+
+/// Answers whether the finger was the bars'. They change size for fingers or for a mouse only when
+/// nothing is down, so that nothing moves away under it.
+fn Bars.lift(mut b: Bars, id: u32) -> bool {
+    let mine = b.ours.contains(id)
     b.ours.retain { x => x != id }
+    b.outside.retain { x => x != id }
+    if b.ours.len() + b.outside.len() == 0 { b.facts.touch = b.finger }
+    mine
+}
+
+fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
+    if !b.lift(id) { return false }
     if b.here.held is .Some(h) && h.id != id || b.here.held is .None { return true }
     b.drag(at, mut d)
     let .Some(h) = b.here.held.take() else { return true }
     b.stale = true
     match h.grab {
-        .Tap { does } => if b.tap_at(at) is .Some(t) && t.does == does { b.press(does, mut d) }
+        .Tap { does, box: k } => if b.is_still_on(does, k, at) { b.press(does, mut d) }
         .Slide { field, box: k } => b.slide(field, k, at.x, true, mut d)
         .Thing { id: thing } => {
             let from = b.pane_at(at)

@@ -1,0 +1,81 @@
+namespace bars
+
+/// What there is to see of what a press did.
+fn Seat.outcome(s: Seat) -> str {
+    let b = s.b
+    let lit = if b.here.front is .Some(f) { "${f.what} ${f.sub} ${f.row} ${f.going}" } else { "nothing" }
+    "$lit ${b.shelf} ${b.low} ${b.is_hunting()} ${b.file} ${b.some} ${b.night} ${s.wishes} ${s.d.tool} ${s.d.keep} ${s.d.picked.items()} ${s.d.grid} ${s.d.snap} ${s.undos()} ${s.item("a").alpha} ${s.item("a").width} ${s.item("a").hue}"
+}
+
+fn Seat.tap(mut s: Seat, by: desk.Pointer, at: pixel.Pt) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let _ = s.tell(.Down { id: 1, by, button: 0, at, press: 0.5, mods: NONE })
+    let _ = s.tell(.Up { id: 1, at, mods: NONE })
+}
+
+struct View { w: f32, h: f32, touch: bool, what: Option<(Open, Option<Menu>)> }
+
+fn View.seat(v: View) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    let s = sit(PAIR, v.w, v.h)?
+    s.b.facts.touch = v.touch
+    s.d.pick(["a"])
+    let _ = s.frame(16)
+    if v.what is .Some(o) { s.open(o) }
+    move s
+}
+
+/// Every button there is anywhere, once for a mouse and once for a finger.
+fn everywhere() -> Vec<(View, u64)> needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    let views: Vec<View> = []
+    for touch in [false, true] {
+        for w in [1280.0f32, 390.0] { views.push(View { w, h: 800.0, touch, what: .None }) }
+        for o in SHEETS { views.push(View { w: 1280.0, h: 800.0, touch, what: .Some(o) }) }
+    }
+    let seen: Set<str> = Set.new()
+    let out: Vec<(View, u64)> = []
+    for v in views {
+        let all = (v.seat()?).b.buttons()
+        for k in 0..all.len() { if seen.insert("${v.touch} ${v.w} ${all[k].label}") { out.push((v.clone(), k)) } }
+    }
+    move out
+}
+
+test "the first tap after a change of hand does what any tap does, on every button" {
+    provide { std.sys.Clock.Test } {
+        for q in everywhere()? {
+            let (a, b) = (q.0.seat()?, q.0.seat()?)
+            let at = board.center(a.b.buttons()[q.1].box)
+            a.tap(if q.0.touch { .Touch } else { .Mouse }, at)
+            b.tap(if q.0.touch { .Mouse } else { .Touch }, at)
+            assert a.outcome() == b.outcome() && a.b.facts.touch == q.0.touch && b.b.facts.touch != q.0.touch
+        }
+    }
+}
+
+test "what is under a finger when it goes down gets the tap, wherever that is by the time it goes up" {
+    provide { std.sys.Clock.Test } {
+        for q in everywhere()? {
+            let (a, b) = (q.0.seat()?, q.0.seat()?)
+            let at = board.center(a.b.buttons()[q.1].box)
+            a.tap(.Touch, at)
+            let _ = b.tell(.Down { id: 1, by: .Touch, button: 0, at, press: 0.5, mods: NONE })
+            b.size(q.0.w - 60.0, q.0.h)
+            let _ = b.tell(.Up { id: 1, at, mods: NONE })
+            assert a.outcome() == b.outcome()
+        }
+    }
+}
+
+test "a bar keeps its size while a finger is down, and grows when it is up" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        let was = s.b.buttons()
+        let free = pixel.pt(700.0, 600.0)
+        let _ = s.tell(.Down { id: 1, by: .Touch, button: 0, at: free, press: 0.5, mods: NONE })
+        let _ = s.tell(.Down { id: 2, by: .Touch, button: 0, at: free, press: 0.5, mods: NONE })
+        assert s.b.buttons() == was
+        let _ = s.tell(.Up { id: 1, at: free, mods: NONE })
+        assert s.b.buttons() == was && !s.b.facts.touch
+        let _ = s.tell(.Cancel { id: 2 })
+        assert s.b.facts.touch && s.at("Undo").y > board.center(was[0].box).y
+    }
+}
