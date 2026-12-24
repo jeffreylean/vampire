@@ -112,3 +112,22 @@ test "a slider held while another canvas opens does nothing there" {
         assert s.drag(from, to) && s.up(to) && s.d.shown == was && s.undos() == 0
     }
 }
+
+test "Escape while a slider is held puts the slider back, and keeps the words being typed" {
+    provide { std.sys.Clock.Test } {
+        for new in [false, true] {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            if new { let _ = s.key("t", NONE) }
+            let at = if new { pixel.pt(600.0, 600.0) } else { s.over("a") }
+            s.click(at, 0)
+            if !new { s.click(at, 0) }
+            let id = if s.d.editing() is .Some(e) { e.id.clone() } else { "" }
+            assert !s.type("and more words")
+            let was = s.at("Opacity")
+            let _ = s.down(was, 0)
+            assert s.drag(was, pixel.pt(was.x - 30.0, was.y)) && s.item(id).alpha < 1.0 && s.key("Escape", NONE)
+            assert s.item(id).alpha == 1.0 && s.d.look().item.alpha == 1.0 && s.d.editing() is .Some(k) && k.text == "and more words"
+            assert s.up(pixel.pt(was.x - 30.0, was.y)) && !s.key("Escape", NONE) && s.item(id).text == "and more words" && s.item(id).alpha == 1.0
+        }
+    }
+}
