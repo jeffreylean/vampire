@@ -396,7 +396,7 @@ test "an address that can't be a canvas's name is said, and goes into no request
                 w.said = []
                 let _ = w.p.tell(news)
                 w.rest()
-                assert w.heard("say There is no canvas called “$odd”.") && w.p.seats[0].name.text == "plan"
+                assert w.heard("say There is no canvas called “$odd”.") && w.p.seats[0].name.text == "plan" && w.heard("address plan false")
             }
             w.p.grant(.Follow { link: "canvas:$odd" })
             w.rest()

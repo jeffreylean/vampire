@@ -384,9 +384,14 @@ fn Page.new_seat(mut p: Page, name: Name) -> Seat needs { std.sys.Clock, std.sys
     move s
 }
 
-/// Open what an address or a link names.
+/// Open what an address or a link names. If that can't be a canvas's name, the address is the open canvas's again.
 fn Page.go(mut p: Page, text: str, push: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
-    if Name.of(text) is .Some(name) { p.open(name, push) } else { say_none(text) }
+    if Name.of(text) is .Some(name) {
+        p.open(name, push)
+        return
+    }
+    say_none(text)
+    if !p.seats[0].name.is_none() { Browser.address(p.seats[0].name.text, false) }
 }
 
 fn say_none(text: str) needs { Browser } { Browser.say("There is no canvas called “$text”.", false) }
