@@ -33,6 +33,7 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; touch-action: 
 
 #say { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(34em, 90vw); margin: 0; padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--ground); pointer-events: none; opacity: 0; transition: opacity .15s }
 #say.up { opacity: 1 }
+@media (prefers-reduced-motion: reduce) { #say { transition: none } }
 
 #camera { border: 1px solid var(--edge); border-radius: 14px; padding: 12px; background: var(--card); color: var(--text) }
 #camera::backdrop { background: rgb(0 0 0 / .4) }

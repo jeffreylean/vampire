@@ -128,6 +128,7 @@ function buttons(all) {
     // One that is off can't have the focus, so while it has it, it is only said to be off.
     to.disabled = b.off && !b.lit
     to.ariaDisabled = b.off ? 'true' : null
+    to.inert = b.behind
     to.tabIndex = b.behind ? -1 : 0
     if (b.most) {
       to.max = b.most
