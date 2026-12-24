@@ -79,14 +79,14 @@ fn Bars.spoke(b: Bars, mut p: Pane, move t: Tap, icon: Icon, label: str) {
     let hot = !t.off && (b.is_over(p.name, t.does) || b.is_lit(p.name, t.does) || t.does is .Beside { menu } && b.sub() is .Some(m) && m == menu)
     let ink = if t.off { FAINT } else if icon is .Bin { 0xff9d93 } else { CREAM }
     p.rolls(false)
-    if hot { p.ring(at, 22.0, 1.5, GOLD) }
+    if hot { p.ring(at, if label.is_empty() { 22.0 } else { 10.0 }, 1.5, GOLD) }
     if t.on { p.crescent(mid, 20.0, BLOOD) }
     if label.is_empty() {
         p.icon(icon, mid, 22.0, ink)
         t.tip = true
     } else {
         p.icon(icon, pixel.pt(mid.x, mid.y - 9.0), 19.0, ink)
-        let size = (43.0 / b.wide(label, 1.0, 0)).min(11.0)
+        let size = (37.0 / b.wide(label, 1.0, 0)).min(11.0)
         b.say_mid(mut p, label, box(at.x, mid.y + 3.0, at.w, 16.0), size, 0, ink)
     }
     if t.off { p.fill(box(mid.x - 4.0, mid.y + 18.0, 8.0, 1.0), 0.0, FAINT) }

@@ -124,7 +124,7 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
         if t.off {
             let _ = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Put ${t.name} back on the shelf", box: at }, .Quiet)
             p.plates(faded(t.plates, 0.2), middle, k, inset(at, 1.0))
-            p.ring(at, 22.0, 1.0, b.engraving())
+            p.ring(at, high * 0.5, 1.0, b.engraving())
             p.icon(.Undo, pixel.pt(mid.x, mid.y - 11.0), ICON, b.ruby())
             b.say_mid(mut p, "Put back", box(at.x, at.y + 12.0, at.w, at.h), 16.0, BOOK, b.ruby())
             continue

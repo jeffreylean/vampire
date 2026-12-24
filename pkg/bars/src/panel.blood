@@ -300,7 +300,7 @@ priv fn Bars.slider(b: Bars, mut f: Flow, name: str, field: board.Field, l: desk
     b.head(mut f.p, name, f.x + 2.0, f.y + 6.0)
     let says = if mixed { "Mixed" } else if field is .Alpha { "${(v * 100.0).round().to_u32()} %" } else { short(v) }
     b.say(mut f.p, says, f.x + f.w - 2.0 - b.wide(says, 11.5, 0), f.y + 6.0, 11.5, 0, c.text)
-    f.y += 14.0
+    f.y += 22.0
     let high = TAP
     let at = box(f.x, f.y, f.w, high)
     let all = steps(field)
