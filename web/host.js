@@ -146,7 +146,7 @@ const host = {
   host_buttons: (a, n) => buttons(JSON.parse(words(a, n))),
   host_copy: (w, wn, p, pn) => copy(words(w, wn), words(p, pn)),
   host_paste: paste,
-  host_visit: (a, n) => { const to = words(a, n); if (/^https?:/i.test(to)) window.open(to, '_blank', 'noopener') },
+  host_visit: (a, n) => { const to = words(a, n); if (/^(https?|mailto):/.test(to)) window.open(to, to.startsWith('mailto:') ? '_self' : '_blank', 'noopener') },
   host_choose: choose,
   host_snap: snap,
   host_picture: (c, cn, s, sn, side) => picture(words(c, cn), words(s, sn), side >>> 0),
