@@ -6,6 +6,8 @@ struct Here { canvas: str, front: Option<Front>, keys: Keys, hunt: Option<Hunt>,
 struct Front {
     what: Open
     at: Option<pixel.Pt>
+    /// Where what is selected was on the page when this opened: a wheel beside it stays there.
+    picked: Option<pixel.Box>
     wheel_key: bool = false
     sub: Option<Menu>
     /// What is to be beside in place of `sub`, once the pointer has rested on the line that says so.
@@ -68,7 +70,11 @@ fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
     b.shut(mut d)
     b.hush()
     if !d.is_dragging() { d.finish() }
-    let f = Front { what, at: .None, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", going: false }
+    let picked: Option<pixel.Box> = if d.shown.bounds_of(d.picked.items()) is .Some(k) {
+        let at = d.on_page(pixel.pt(k.x, k.y))
+        .Some(box(at.x, at.y, k.w * d.view.k, k.h * d.view.k))
+    } else { .None }
+    let f = Front { what, at: .None, picked, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", going: false }
     let field: Option<Blank> = if b.facts.touch && !(what is .Link) { .None } else { what.field() }
     b.rolls[roll_of(.Pop)] = 0.0
     b.stale = true

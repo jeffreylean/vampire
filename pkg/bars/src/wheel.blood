@@ -35,17 +35,16 @@ fn wheel_places(mid: pixel.Pt, tools: bool, page: pixel.Pt) -> Vec<pixel.Box>
     move out
 }
 
-fn Bars.wheel_center(b: Bars, d: desk.Desk, tools: bool, f: Front) -> pixel.Pt {
+fn Bars.wheel_center(b: Bars, tools: bool, f: Front) -> pixel.Pt {
     let at = f.at ?? pixel.pt(b.page.x * 0.5, b.page.y * 0.5)
     let mid = pixel.pt(at.x, at.y)
-    if !tools && d.shown.bounds_of(d.picked.items()) is .Some(k) {
-        let a = d.on_page(pixel.pt(k.x, k.y))
-        let z = d.on_page(pixel.pt(k.x + k.w, k.y + k.h))
+    if !tools && f.picked is .Some(k) {
+        let z = pixel.pt(k.x + k.w, k.y + k.h)
         let room = DIAMETER + EDGE
-        if a.y >= room { mid.y = a.y - RADIUS - EDGE }
+        if k.y >= room { mid.y = k.y - RADIUS - EDGE }
         else if z.y + room <= b.page.y { mid.y = z.y + RADIUS + EDGE }
         else if z.x + room <= b.page.x { mid.x = z.x + RADIUS + EDGE }
-        else if a.x >= room { mid.x = a.x - RADIUS - EDGE }
+        else if k.x >= room { mid.x = k.x - RADIUS - EDGE }
     }
     pixel.pt(mid.x.round().max(RADIUS).min(b.page.x - RADIUS), mid.y.round().max(RADIUS).min(b.page.y - RADIUS))
 }
@@ -102,7 +101,7 @@ fn Bars.showing_disc(b: Bars) -> bool { b.round_menu() && (b.sub() is .None || b
 fn Bars.radial(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let p = Pane.new(.Pop)
     let tools = b.is_open(.List(.Wheel))
-    let mid = b.wheel_center(d, tools, f)
+    let mid = b.wheel_center(tools, f)
     let at = wheel_places(mid, tools, b.page)
     b.disc(mut p, mid)
     let locked = d.is_on(.Lock)

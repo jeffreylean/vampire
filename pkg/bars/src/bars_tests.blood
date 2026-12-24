@@ -335,6 +335,53 @@ test "an arrow dropped on nothing offers what to put there" {
     }
 }
 
+test "what is offered at the end of an arrow never lies over a bar, a panel or what is opened next" {
+    provide { std.sys.Clock.Test } {
+        for q in PAGES {
+            for (x, y) in [(0.1f32, 0.3f32), (0.3, 0.5), (0.5, 0.7), (0.7, 0.4), (0.95, 0.6)] {
+                let s = sit("", q.0, q.1)?
+                let _ = s.key("a", NONE)
+                let to = pixel.pt(q.0 * x, q.1 * y)
+                for from in [pixel.pt(to.x + 40.0, to.y - 30.0), pixel.pt(to.x - 40.0, to.y - 30.0)] {
+                    if s.d.offer is .None && !s.down(from, 0) && !s.drag(from, to) { let _ = s.up(to) }
+                }
+                for step in 0..SHEETS.len() + 4 {
+                    match step {
+                        0 => {}
+                        1 => s.b.low = true
+                        2 => s.b.show_shelf(true)
+                        3 => s.b.search(mut s.d)
+                        _ => s.open(SHEETS[step - 4])
+                    }
+                    s.b.stale = true
+                    let _ = s.frame(16)
+                    for p in s.b.panes { for t in p.taps {
+                        let on = p.seen(t)
+                        if !(p.name is .Offer) && on.h > 0.0 && s.b.pane_at(board.center(on)) is .Some(k) { assert !(s.b.panes[k].name is .Offer) }
+                    } }
+                }
+            }
+        }
+        let s = sit("", 390.0, 700.0)?
+        let _ = s.key("a", NONE)
+        let _ = s.down(pixel.pt(80.0, 270.0), 0)
+        let _ = s.drag(pixel.pt(80.0, 270.0), pixel.pt(240.0, 360.0))
+        let _ = s.up(pixel.pt(240.0, 360.0))
+        assert s.button("Put a card") is .Some(_) && s.press("More tools") && s.press("Laser") && s.d.tool is .Laser && s.d.shown.len() == 1
+    }
+}
+
+test "the low style sheet is gone when the page is turned and there is room for the panel" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 600.0, 900.0)?
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Style") && s.button("Red") is .Some(_)
+        s.size(900.0, 600.0)
+        assert !s.key("Escape", NONE) && s.d.picked.len() == 0
+    }
+}
+
 priv fn Seat.has_tip(s: Seat) -> bool { s.b.panes.any({ p => p.name is .Tip }) }
 
 test "the name of a button shows after a moment, and at once on the next" {

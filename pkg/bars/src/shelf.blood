@@ -73,11 +73,13 @@ fn Bars.put(b: Bars, id: str, at: pixel.Pt, mut d: desk.Desk) {
     d.put_from(shelf, thing_of(shelf, id), at)
 }
 
+const SHELF_WIDE: f32 = 244.0
+
 fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
     let p = Pane.new(.Shelf)
     let c = b.palette
     let low = b.narrow()
-    let w = if low { b.page.x - EDGE * 2.0 } else { 244.0 }
+    let w = if low { b.page.x - EDGE * 2.0 } else { SHELF_WIDE }
     let x = b.page.x - EDGE - w
     let pad = 12.0
     let inner = w - pad * 2.0

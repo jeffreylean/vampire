@@ -103,8 +103,8 @@ pub struct Bars {
     wishes: Vec<Wish>
     page: pixel.Pt
     now: f64
-    /// When the pointer last moved.
-    moved: f64
+    /// Where the pointer came to rest, and when. A hand that trembles is at rest.
+    rests: (pixel.Pt, f64)
     eclipse: Option<f64> = .None
     minute: u64
     palette: look.Palette
@@ -154,7 +154,7 @@ enum Grab { Nothing, Tap { does: Do, box: pixel.Box }, Slide { field: board.Fiel
 
 pub fn Bars.new() -> Bars {
     Bars {
-        facts: Facts {}, wishes: [], page: pixel.pt(1280.0, 800.0), now: 0.0, moved: 0.0, minute: 0, palette: look.Palette.of(false), measure: pixel.Measure.even()
+        facts: Facts {}, wishes: [], page: pixel.pt(1280.0, 800.0), now: 0.0, rests: (pixel.pt(0.0, 0.0), 0.0), minute: 0, palette: look.Palette.of(false), measure: pixel.Measure.even()
         panes: [], laid: 0, stale: true
         seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", title: "", minute: 0 }
         here: Here.new(""), shelf: false, low: false
@@ -165,6 +165,7 @@ pub fn Bars.new() -> Bars {
 
 /// Answers whether the event was for the bars: the desk isn't to have it then. `Size` and `Tick` are
 /// for both. While there is a `Bars.field`, keys not taken here are the browser's, not the desk's.
+/// An event goes by what the last `tick` laid out, so there is to be one after each.
 pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { std.sys.Clock } {
     b.now = desk.now_ms()
     b.arrive()
@@ -328,6 +329,7 @@ pub fn Bars.take_wishes(mut b: Bars) -> Vec<Wish> { std.mem.take(mut b.wishes) }
 const LATE: f64 = 1000.0
 priv const LINGER: f64 = 550.0
 priv const REST: f64 = 140.0
+const TREMBLE: f32 = 3.0
 
 priv fn Bars.wait(mut b: Bars) {
     if b.facts.link is .Sending {
@@ -343,7 +345,7 @@ priv fn Bars.wait(mut b: Bars) {
         b.tip = .Some(h.clone())
         b.stale = true
     }
-    if b.here.front is .Some(f) && f.soon is .Some(sub) && b.now - b.moved > REST { b.open_beside(sub) }
+    if b.here.front is .Some(f) && f.soon is .Some(sub) && b.now - b.rests.1 > REST { b.open_beside(sub) }
 }
 
 fn Bars.is_late(b: Bars) -> bool { b.late is .Some(since) && b.now - since >= LATE }

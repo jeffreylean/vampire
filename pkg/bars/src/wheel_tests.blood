@@ -109,6 +109,31 @@ test "a mouse that takes its time opens every menu of the wheel, and gets straig
     }
 }
 
+test "a hand that trembles is at rest, and opens the menu of the line it is on" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.d.pick(["a"])
+        s.b.ask(.Menu { at: pixel.pt(640.0, 400.0) }, mut s.d)
+        let _ = s.frame(16)
+        let at = board.center(s.in_menu("Flip"))
+        for k in 0..20u64 { let _ = s.point(pixel.pt(at.x + (k % 2).to_f32(), at.y)) }
+        assert s.b.sub() is .Some(.Flip)
+    }
+}
+
+test "a wheel stays where it is when somebody moves what it is for" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.d.pick(["a"])
+        s.b.ask(.Menu { at: s.over("a") }, mut s.d)
+        let _ = s.frame(16)
+        let at = s.in_menu("Duplicate")
+        s.hear(.Set { to: board.Patch.of(board.Item { y: 252.0, ..s.item("a") }, [.Y]) })
+        let _ = s.frame(16)
+        assert s.item("a").y == 252.0 && at.h > 0.0 && s.in_menu("Duplicate") == at
+    }
+}
+
 test "the arc and each petal have a name and do the same by hand, key and screen reader" {
     provide { std.sys.Clock.Test } {
         let views: Vec<Option<(Open, Option<Menu>)>> = [.None, .Some((.List(.Wheel), .None)), .Some((.List(.Thing), .None))]

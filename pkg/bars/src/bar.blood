@@ -14,8 +14,11 @@ fn Bars.lay_out(mut b: Bars, d: desk.Desk) {
     let found = b.finder(title.box.x + title.box.w + GAP, views.box.x - GAP, under, aside)
     let below = if found is .Some(p) && p.box.y >= under { p.box.y + p.box.h + GAP } else { under }
     if b.narrow() && b.low { panel = b.panel(d, below, foot) }
-    if panel is .None { b.low = false }
+    if panel is .None || !b.narrow() { b.low = false }
+    let is_clear = !(b.narrow() && (b.low || b.shelf))
     let picks = b.picks(d)
+    // Whatever else is there lies over the offer.
+    if is_clear && b.offers(d, aside) is .Some(p) { out.push(move p) }
     if b.here.folded_style && !b.narrow() {
         let p = Pane.new(.Pick)
         p.box = box(EDGE, under, TAP, TAP)
@@ -26,7 +29,7 @@ fn Bars.lay_out(mut b: Bars, d: desk.Desk) {
     out.push(move title)
     out.push(move views)
     out.push(move tools)
-    if !(b.narrow() && (b.low || b.shelf)) {
+    if is_clear {
         out.push(move hands)
         out.push(b.zoom(d, if picks is .Some(p) { p.box.x - PAD } else { b.page.x - EDGE }))
         if picks is .Some(p) { out.push(move p) }
@@ -37,7 +40,6 @@ fn Bars.lay_out(mut b: Bars, d: desk.Desk) {
     b.panes = move out
     if b.popup(d) is .Some(p) { b.panes.push(move p) }
     if b.beside(d) is .Some(p) { b.panes.push(move p) }
-    if b.offers(d) is .Some(p) { b.panes.push(move p) }
     if b.message() is .Some(p) { b.panes.push(move p) }
     if b.ghost(d) is .Some(p) { b.panes.push(move p) }
     if b.hint() is .Some(p) { b.panes.push(move p) }
@@ -174,7 +176,7 @@ priv fn Bars.picks(b: Bars, d: desk.Desk) -> Option<Pane> {
 
 priv const KINDS: [(board.Kind, Icon, str); 6] = [(.Card, .Card, "Put a card"), (.Note, .Note, "Put a note"), (.Text, .Text, "Put a text"), (.Rect, .Rect, "Put a rectangle"), (.Ellipse, .Ellipse, "Put an ellipse"), (.Diamond, .Diamond, "Put a diamond")]
 
-priv fn Bars.offers(b: Bars, d: desk.Desk) -> Option<Pane> {
+priv fn Bars.offers(b: Bars, d: desk.Desk, left: f32) -> Option<Pane> {
     let at = b.seen.offer?
     let p = Pane.new(.Offer)
     let side = TAP
@@ -183,7 +185,8 @@ priv fn Bars.offers(b: Bars, d: desk.Desk) -> Option<Pane> {
     if at.x < 0.0 || at.y < 0.0 || at.x > b.page.x || at.y > b.page.y { return .None }
     let above = at.y + 18.0 + h > b.page.y - bottom - GAP
     let y = if above { at.y - 18.0 - h } else { at.y + 18.0 }.max(top + GAP)
-    let x = (at.x - w * 0.5).min(b.page.x - EDGE - w).max(EDGE).round()
+    let right = b.page.x - EDGE - (if b.shelf { SHELF_WIDE + GAP } else { 0.0 })
+    let x = (at.x - w * 0.5).min(right - w).max(left).round()
     let sheet = box(x, y.round(), w, h)
     for i in 0..6u64 {
         let (kind, icon, name) = KINDS[i].clone()
