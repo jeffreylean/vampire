@@ -3,16 +3,24 @@ namespace board
 /// What an item covers on the plane: its corners once turned, points around an ellipse, or the
 /// points of a line and the corners of its label.
 pub fn Board.rim(b: Board, slot: u64) -> Vec<pixel.Pt> {
+    let out: Vec<pixel.Pt> = []
+    for c in move b.outline(slot) { out.append_move(move c.pts) }
+    move out
+}
+
+priv struct Contour { pts: Vec<pixel.Pt>, closed: bool }
+
+priv fn Board.outline(b: Board, slot: u64) -> Vec<Contour> {
     let s = b.slots[slot]
     match s.item.kind {
         .Arrow => {
             let w = b.wire_of(s.item)
-            let out = flat(w.path)
-            if s.item.label(w.mid, b.measure) is .Some(l) { out.append_move((Body { kind: .Rect, box: l.box, turn: 0.0 }).rim()) }
+            let out: Vec<Contour> = [Contour { pts: flat(w.path), closed: false }]
+            if s.item.label(w.mid, b.measure) is .Some(l) { out.push(Contour { pts: (Body { kind: .Rect, box: l.box, turn: 0.0 }).rim(), closed: true }) }
             move out
         }
-        .Ink => s.stroke()
-        _ => s.body().rim()
+        .Ink => [Contour { pts: s.stroke(), closed: false }]
+        _ => [Contour { pts: s.body().rim(), closed: true }]
     }
 }
 
@@ -75,15 +83,33 @@ pub fn Board.within(b: Board, box: pixel.Box) -> Vec<str> { [b.slots[s].item.id.
 
 /// The items wholly inside a loop drawn around them, lowest first.
 pub fn Board.inside(b: Board, ring: Vec<pixel.Pt>) -> Vec<str> {
-    let out: Vec<str> = []
     let around = span(ring)
-    for s in b.order {
-        if !holds_box(around, b.bounds(s)) { continue }
-        let all = true
-        for p in b.rim(s) { all = all && is_in_loop(ring, p) }
-        if all { out.push(b.slots[s].item.id.clone()) }
+    [b.slots[s].item.id.clone() for s in b.order if holds_box(around, b.bounds(s)) && b.is_looped(s, ring)]
+}
+
+priv fn Board.is_looped(b: Board, slot: u64, ring: Vec<pixel.Pt>) -> bool {
+    let its = grown(b.bounds(slot), 1.0)
+    let near: Vec<(pixel.Pt, pixel.Pt)> = []
+    for i in 0..ring.len() {
+        let (p, q) = (ring[i], ring[(i + 1) % ring.len()])
+        if meets(span([p, q]), its) { near.push((p, q)) }
     }
-    move out
+    for c in b.outline(slot) {
+        for i in 0..c.pts.len() {
+            if !is_in_loop(ring, c.pts[i]) { return false }
+            if i == 0 && !c.closed { continue }
+            let last = c.pts[if i == 0 { c.pts.len() } else { i } - 1]
+            for (p, q) in near { if is_crossed(p, q, last, c.pts[i]) { return false } }
+        }
+    }
+    true
+}
+
+priv fn is_crossed(a: pixel.Pt, b: pixel.Pt, c: pixel.Pt, d: pixel.Pt) -> bool { is_left(a, b, c) != is_left(a, b, d) && is_left(c, d, a) != is_left(c, d, b) }
+
+priv fn is_left(a: pixel.Pt, b: pixel.Pt, p: pixel.Pt) -> bool {
+    let (x, y) = (a.x.to_f64(), a.y.to_f64())
+    (b.x.to_f64() - x) * (p.y.to_f64() - y) > (b.y.to_f64() - y) * (p.x.to_f64() - x)
 }
 
 priv fn is_in_loop(line: Vec<pixel.Pt>, p: pixel.Pt) -> bool {
