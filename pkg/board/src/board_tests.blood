@@ -173,7 +173,7 @@ test "any ops: twice is once, undo is exact, JSON changes nothing, and the books
     let b = blank()
     for _ in 0..60u64 {
         let before = b.clone()
-        let o = d.op()
+        let o = d.allowed(b, 1)[0].clone()
         let _ = b.apply([o.clone()])
         let once = b.clone()
         assert b.apply([o.clone()]).len() == 0 && b == once
@@ -182,7 +182,7 @@ test "any ops: twice is once, undo is exact, JSON changes nothing, and the books
         let _ = twin.apply(sent([o.clone()]))
         assert twin == b
 
-        let many = d.ops(6)
+        let many = d.allowed(b, 6)
         let deed = b.perform(many)
         assert check_books(b)
         let after = b.clone()

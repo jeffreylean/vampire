@@ -131,9 +131,10 @@ fn unsent(ops: Vec<Op>) -> Entry { Entry { n: 0, t: 0, by: "", turn: "", key: ""
 
 fn any_entry(mut t: std.Tape, on: Board) -> Entry {
     let e = unsent([any_op(mut t)])
-    t.assume(accepts(on, e))
+    let is_taken = accepts(on, e)
+    t.assume(is_taken)
     t.show("entry", written(e).to_str() ?? "")
-    move e
+    if is_taken { e } else { unsent([]) }
 }
 
 fn any_board(mut t: std.Tape) -> Board {

@@ -35,15 +35,17 @@ pub fn Board.drop(b: Board, ids: Vec<str>) -> Vec<Op> {
         }
     }
     for id in gone.items_view() { out.push(.Del { id: id.clone() }) }
-    move out
+    b.vouch(move out)
 }
 
 priv fn Board.pinned(b: Board, e: End, at: pixel.Pt) -> End {
     let .Some(s) = b.holder(e) else { return End { last: .Some(at), ..e.clone() } }
     let (box, turn) = (b.slots[s].box, b.slots[s].item.turn)
     let p = spin(at, center(box), -turn)
-    End { spot: .Some(pixel.pt((p.x - box.x) / box.w, (p.y - box.y) / box.h)), ..e.clone() }
+    End { spot: .Some(pixel.pt(share(p.x - box.x, box.w), share(p.y - box.y, box.h))), ..e.clone() }
 }
+
+priv fn share(at: f32, side: f32) -> f32 { if side > 0.0 { (at / side).max(0.0).min(1.0) } else { 0.5 } }
 
 @derive(Copy, Eq, Show)
 pub enum Shift { Front, Back, Forward, Backward }
@@ -107,7 +109,7 @@ priv fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {
         to.z = z[i]
         out.push(.Set { to: Patch.of(move to, [.Z]) })
     }
-    move out
+    b.vouch(move out)
 }
 
 /// Put a maker's name on the new items that have none. The page does this before it shows its own

@@ -127,6 +127,39 @@ test "what the check lets through can be read back, and so can the canvas it lea
     }
 }
 
+test "what is made here to take items away, to change their layer or to name their maker can always be done" (seed: u64) {
+    let d = Dice { at: seed * 9001 + 7 }
+    for _ in 0..200u64 {
+        let b = blank()
+        let _ = b.apply(d.allowed(b, 9))
+        let (one, two, tied) = (d.item(), d.item(), Item.new("w", .Arrow))
+        one.id = "i0"
+        two.id = "i1"
+        if d.roll(2) == 0 {
+            two.kind = .Ink
+            two.width = 0.0
+            two.ink.pts = [0.0, 0.0, 1.0, d.roll(2).to_f32() * 90.0, d.roll(2).to_f32() * 90.0, 1.0]
+        }
+        tied.line = Line { from: End { id: "i0" }, to: End { id: "i1" }, route: [Route.Curve, .Straight, .Elbow][d.roll(3)], ..d.item().line }
+        let _ = b.apply([.Put { item: move one, top: true }, .Put { item: move two, top: true }, .Put { item: move tied, top: true }])
+        let ids = [d.id() for _ in 0..d.roll(3) + 1]
+        ids.push("i0")
+        assert why_not(asked(b.drop(ids)), b) == ""
+        for to in [Shift.Front, .Back, .Forward, .Backward] { assert why_not(asked(b.arrange(ids, to)), b) == "" }
+        assert why_not(asked(stamp(d.allowed(b, 4), "me")), b) == ""
+    }
+}
+
+test "an arrow holds on to a line without a width when its other end is let go" {
+    let b = made(r#"{"id":"box","w":50,"h":50},{"id":"pen","kind":"ink","width":0,"pts":[0,0,1,0,90,1]},{"id":"w","kind":"arrow","route":"straight","from":"box","to":"pen"}"#)?
+    let was = wire_at(b, "w")
+    let drop = b.drop(["box"])
+    assert why_not(asked(drop), b) == ""
+    let _ = b.apply(drop)
+    let now = wire_at(b, "w")
+    assert item_at(b, "w").line.to.id == "pen" && near(now.tail.at, was.tail.at.x, was.tail.at.y) && near(now.head.at, was.head.at.x, was.head.at.y)
+}
+
 test "a deed that was written down can still be undone, and only as far as nobody changed it since" (seed: u64) {
     let d = Dice { at: seed * 7001 + 3 }
     let b = blank()

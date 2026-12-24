@@ -21,15 +21,33 @@ pub fn Checked.entry(c: Checked) -> view Entry { c.e }
 /// `on` is the board the entry goes on next.
 pub fn Entry.check(move e: Entry, on: Board) -> Checked fails { Bad } {
     e.keeps_rules()?
+    on.keeps_points(e.ops)?
+    Checked { e: move e }
+}
+
+fn Board.vouch(b: Board, move ops: Vec<Op>) -> Vec<Op> {
+    let fault: Option<Bad> = try {
+        keep_rules(ops)?
+        b.keeps_points(ops)?
+        .None
+    } catch { Bad { why } => .Some(Bad { why }) }
+    vouched(move ops, fault)
+}
+
+priv fn vouched(move ops: Vec<Op>, fault: Option<Bad>) -> Vec<Op>
+    requires fault is .None
+{ ops }
+
+priv fn Board.keeps_points(b: Board, ops: Vec<Op>) fails { Bad } {
     let kinds: Map<str, Option<Kind>> = Map.new()
-    for i in 0..e.ops.len() {
-        match e.ops[i] {
+    for i in 0..ops.len() {
+        match ops[i] {
             .Put { item, top: _ } => kinds.insert(item.id.clone(), .Some(item.kind))
             .Del { id } => kinds.insert(id.clone(), .None)
             .Title { to: _ } => {}
             .Set { to } => {
                 let id = to.item.id
-                let here = kinds.get(id) ?? if on.find(id) is .Some(s) { .Some(on.slots[s].item.kind) } else { .None }
+                let here = kinds.get(id) ?? if b.find(id) is .Some(s) { .Some(b.slots[s].item.kind) } else { .None }
                 let .Some(was) = here else { continue }
                 let kind = to.kind_after(was)
                 if kind is .Ink && !to.has.has(.Pts) && (!(was is .Ink) || to.clear.has(.Pts)) {
@@ -40,7 +58,6 @@ pub fn Entry.check(move e: Entry, on: Board) -> Checked fails { Bad } {
             }
         }
     }
-    Checked { e: move e }
 }
 
 fn Entry.keeps_rules(e: Entry) fails { Bad } {
@@ -48,8 +65,10 @@ fn Entry.keeps_rules(e: Entry) fails { Bad } {
     check_length("turn", e.turn, NAME_MAX)?
     check_length("key", e.key, NAME_MAX)?
     if e.ops.len() > OPS_MAX { fail Bad { why: "there are ${e.ops.len()} ops; an entry has at most $OPS_MAX" } }
-    for i in 0..e.ops.len() { try { e.ops[i].keeps_rules()? } catch { Bad { why } => fail Bad { why: "op ${i + 1}: $why" } } }
+    keep_rules(e.ops)?
 }
+
+priv fn keep_rules(ops: Vec<Op>) fails { Bad } { for i in 0..ops.len() { try { ops[i].keeps_rules()? } catch { Bad { why } => fail Bad { why: "op ${i + 1}: $why" } } } }
 
 fn Op.keeps_rules(o: Op) fails { Bad } {
     match o {

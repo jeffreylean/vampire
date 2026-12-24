@@ -299,7 +299,7 @@ pub fn Board.inverse(b: Board, d: Deed) -> Vec<Op> {
         }
     }
     if d.title.0 != d.title.1 && b.title == d.title.1 { out.push(.Title { to: d.title.0.clone() }) }
-    move out
+    b.vouch(move out)
 }
 
 /// Make this board the same as `truth` again, given every id they may differ by: all that `apply`
