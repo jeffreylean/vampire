@@ -146,7 +146,29 @@ test "an undo puts nothing over what it lay under all along, also when all layer
     let _ = c.apply(ops(r#"{"op":"set","id":"q","to":{"z":0}},{"op":"set","id":"u","to":{"z":1}},{"op":"set","id":"t","to":{"z":2}},{"op":"set","id":"v","to":{"z":3}}"#)?)
     let _ = c.apply(c.drop(["q"]))
     let _ = c.apply(c.inverse(gone))
-    assert stacked(c) == "u p t v"
+    assert stacked(c) == "p u t v"
+}
+
+test "an undo keeps mine over what it lay over all along, also when somebody has put that on the layer mine left" {
+    for (theirs, back) in [("x", "d x t m"), ("s", "d s t m")] {
+        let b = heap([(theirs.clone(), 0), ("d", 1), ("t", 2), ("m", 3)])?
+        let mine = b.perform(b.arrange(["t"], .Front))
+        let _ = b.apply(b.arrange([theirs.clone()], .Forward))
+        assert stacked(b) == "d $theirs m t"
+        let _ = b.apply(b.inverse(mine))
+        assert stacked(b) == back
+    }
+}
+
+test "an undo leaves an item where somebody put it since, however far my step had moved it" {
+    let items: Vec<(str, u64)> = [("i${10 + n}", n) for n in 0..30u64]
+    let b = heap(items)?
+    let mine = b.perform(b.arrange(["i10"], .Front))
+    let _ = b.apply(b.arrange(["i10"], .Backward))
+    let now = stacked(b)
+    assert now.ends_with("i38 i10 i39")
+    let _ = b.apply(b.inverse(mine))
+    assert stacked(b) == now
 }
 
 test "an undo still puts an item back when it can't be told whether that one or another was moved since, or that it was lifted over something newer" {

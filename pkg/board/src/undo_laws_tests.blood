@@ -3,9 +3,9 @@ namespace board
 struct Story { start: Board, mine: Board, now: Board, undo: Vec<Op>, undone: Board }
 
 @derive(Copy, Eq, Show)
-enum Law { TheirsStays, PlacesGoBack, MineGoes, AloneIsExact, IsTaken }
+enum Law { TheirsStays, PlacesGoBack, NothingTurnsRound, MineGoes, AloneIsExact, IsTaken }
 
-const LAWS: [Law; 5] = [Law.TheirsStays, .PlacesGoBack, .MineGoes, .AloneIsExact, .IsTaken]
+const LAWS: [Law; 6] = [Law.TheirsStays, .PlacesGoBack, .NothingTurnsRound, .MineGoes, .AloneIsExact, .IsTaken]
 
 fn Story.of(start: Board, mine: Board, now: Board, undo: Vec<Op>) -> Story { Story { start: start.clone(), mine: mine.clone(), now: now.clone(), undo: undo.clone(), undone: with(now, unsent(undo)) } }
 
@@ -18,6 +18,7 @@ fn Story.keeps(s: Story, l: Law) -> bool {
     match l {
         .TheirsStays => s.theirs_stays()
         .PlacesGoBack => fewest_moves(s.start, s.mine).any { mine => fewest_moves(s.mine, s.now).any { theirs => s.places_go_back(mine, theirs) } }
+        .NothingTurnsRound => s.nothing_turns_round()
         .MineGoes => s.mine_goes()
         .AloneIsExact => s.now != s.mine || s.undone == s.start
         .IsTaken => why_not(unsent(s.undo), s.now).is_empty() && opened_again(s.undone) == .Some(s.undone.clone())
@@ -67,6 +68,23 @@ fn Story.places_go_back(s: Story, mine: Vec<str>, theirs: Vec<str>) -> bool {
     others.append_cloned(theirs)
     let back = [id.clone() for id in mine if !theirs.contains(id)]
     agree(s.start, s.undone, others) && agree(s.now, s.undone, back)
+}
+
+fn lies_under(b: Board, one: str, other: str) -> Option<bool> {
+    let z = b.slots[b.find(other)?].item.z
+    .Some(is_lower(b.slots[b.find(one)?].item.z, one, z, other))
+}
+
+fn Story.is_made_anew(s: Story, id: str) -> bool { !has(s.mine, id) && has(s.now, id) }
+
+fn Story.nothing_turns_round(s: Story) -> bool {
+    for r in 1..s.undone.len() {
+        let (under, over) = (s.undone.slots[s.undone.order[r - 1]].item.id.clone(), s.undone.slots[s.undone.order[r]].item.id.clone())
+        if s.is_made_anew(under) || s.is_made_anew(over) { continue }
+        let since: Vec<Option<bool>> = [lies_under(s.mine, under, over), lies_under(s.now, under, over)]
+        if lies_under(s.start, under, over) is .Some(false) && !since.contains(.Some(true)) { return false }
+    }
+    true
 }
 
 fn Story.mine_goes(s: Story) -> bool {
