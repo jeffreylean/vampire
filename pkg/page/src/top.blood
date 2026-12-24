@@ -19,8 +19,7 @@ fn top_of(d: desk.Desk, o: desk.Overlay, view: pixel.View, dpr: f32, palette: lo
     p.lasso(o.lasso)
     if o.frame is .Some(f) { p.frame(f) }
     for q in o.ports { p.ring(q.at, if q.hot { 6.5 } else { 5.0 }, q.hot) }
-    let turn = if o.frame is .Some(f) { f.turn } else { 0.0 }
-    for g in o.grips { p.grip(g.0, g.1, turn) }
+    for g in o.grips { p.grip(g.0, g.1) }
     p.laser(o.laser)
     let Pencil { top, .. } = move p
     top
@@ -100,17 +99,14 @@ priv fn Pencil.ring(mut p: Pencil, at: pixel.Pt, r: f32, full: bool) {
     p.draw(pixel.rounded(pixel.RRect { x: q.x - half, y: q.y - half, w: half * 2.0, h: half * 2.0, r: half }), Line { width: 1.5 }, if full { 1.0 } else { -1.0 })
 }
 
-priv fn Pencil.grip(mut p: Pencil, g: desk.Grip, at: pixel.Pt, turn: f32) {
+priv fn Pencil.grip(mut p: Pencil, g: desk.Grip, at: pixel.Pt) {
     match g {
-        .Side { .. } => {
-            let q = p.at(at)
-            let half = (4.5 * p.dpr).round()
-            if turn == 0.0 { q = pixel.pt(sharp(q.x, 1.25 * p.dpr), sharp(q.y, 1.25 * p.dpr)) }
-            let square = pixel.rounded(pixel.RRect { x: q.x - half, y: q.y - half, w: half * 2.0, h: half * 2.0, r: 2.5 * p.dpr })
-            let flat = Pencil { view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, dpr: p.dpr, palette: p.palette.clone(), top: Top { marks: [], tiles: Tiles.new(0, 0) } }
-            p.draw(flat.placed(square, turn, q), Line { width: 1.25 }, -1.0)
+        .Side { .. } => p.ring(at, 4.5, false)
+        .Turn => {
+            p.ring(at, 7.0, false)
+            p.ring(at, 4.0, true)
         }
-        .Turn | .Tail | .Head => p.ring(at, 5.0, false)
+        .Tail | .Head => p.ring(at, 5.0, false)
         .Bend => p.ring(at, 4.0, true)
     }
 }
