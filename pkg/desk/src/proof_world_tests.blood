@@ -253,8 +253,8 @@ fn Key.what(mut k: Key, d: board.Deed) {
         if w.before is .Some(i) { k.item(i) }
         k.out.push_byte('>')
         if w.after is .Some(i) { k.item(i) }
-        if w.gap is .Some(g) { k.out.push_str("|${g.over}|${g.under}") }
     }
+    d.beside.for_each { id, z => k.out.push_str("|$id@$z") }
     std.json.push_str(mut k.out, d.title.0)
     std.json.push_str(mut k.out, d.title.1)
 }
