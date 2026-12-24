@@ -4,12 +4,13 @@
 // The parts run side by side, each with a server of its own; the timed one runs after them, alone.
 // Only what is started here is stopped.
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ALT, browse, folder, META, serve, SHIFT, tab, tidy, until, wait } from "./chrome.mjs"
 
-const [program, out = folder(), ...only] = process.argv.slice(2)
+const [program, out = mkdtempSync(join(tmpdir(), "vampire-pictures-")), ...only] = process.argv.slice(2)
 mkdirSync(out, { recursive: true })
 const web = fileURLToPath(new URL("../../../web", import.meta.url))
 const shots = async (t, name, clip) => { const png = await t.shot(clip); writeFileSync(join(out, `${name}.png`), png); return png }
