@@ -147,3 +147,62 @@ test "an undo that waits takes more requests when there is more to bring back" {
         assert h.d.shown.len() == 0
     }
 }
+
+const AT_THE_EDGE: str = r#"{"id":"a","x":999900,"w":100,"h":60,"fill":"solid"},{"id":"b","x":999700,"w":100,"h":60,"fill":"solid","z":1},{"id":"w","kind":"arrow","from":{"x":999720,"y":100},"to":{"x":999850,"y":100},"z":2}"#
+
+fn sit_at_the_edge(more: str) -> Hands needs { std.sys.Clock } fails { board.Bad } {
+    let h = sit("$AT_THE_EDGE$more", 1.0)?
+    h.d.view = pixel.View { cam: pixel.pt(999_000.0, -200.0), k: 1.0 }
+    h.d.pick(["a", "b", "w"])
+    move h
+}
+
+/// How far across the things that are selected are, and where the arrows among them begin.
+fn Hands.across(h: Hands) -> Vec<f32> {
+    let out = [if h.item(id).line.from.last is .Some(p) { p.x } else { h.item(id).x } for id in h.d.picked.items_view()]
+    out.sort()
+    move out
+}
+
+test "things that are moved together stop together where the canvas ends" {
+    provide { std.sys.Clock.Test } {
+        let stopped: Vec<f32> = [999_800.0, 999_820.0, 1_000_000.0]
+        for mods in [NONE, ALT] {
+            let h = sit_at_the_edge("")?
+            h.drag(999_950.0, 30.0, 1_000_150.0, 50.0, mods)
+            assert h.across() == stopped
+        }
+        let h = sit_at_the_edge("")?
+        h.keys("ArrowRight", 15, SHIFT)
+        assert h.across() == stopped
+        h.d.act(.Duplicate)
+        assert h.across() == stopped
+        let p = sit_at_the_edge("")?
+        let text = p.d.copy_text()
+        h.click(1_000_300.0, 700.0, NONE)
+        h.d.paste(text)
+        assert h.across() == stopped
+    }
+}
+
+test "guides at the end of the canvas are for where things stand, not for where the pointer went" {
+    provide { std.sys.Clock.Test } {
+        let h = sit_at_the_edge(r#",{"id":"c","x":999950,"y":300,"w":300,"h":60,"z":3}"#)?
+        h.d.snap = true
+        h.d.pick(["a"])
+        h.press(999_950.0, 30.0, NONE)
+        h.go(1_000_200.0, 230.0, NONE)
+        assert h.d.shown.box_of("a") is .Some(b) && b.x == 1_000_000.0 && h.d.guides.len() == 0
+        h.lift(NONE)
+    }
+}
+
+test "a group that is lined up with something past the end of the canvas stays as it was" {
+    provide { std.sys.Clock.Test } {
+        let h = sit_at_the_edge(r#",{"id":"c","x":999950,"y":300,"w":500,"h":60,"z":3}"#)?
+        h.d.act(.Group)
+        let _ = h.d.picked.insert("c")
+        h.d.act(.Align { to: .Right })
+        assert h.across() == [999_800.0, 999_820.0, 999_950.0, 1_000_000.0]
+    }
+}

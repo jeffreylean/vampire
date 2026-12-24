@@ -480,9 +480,8 @@ priv fn Desk.move_ops(mut d: Desk, ids: Vec<str>, had: Vec<str>, mut twins: Vec<
     if !down { by.y = 0.0 }
     if mods.alt != (twins.len() > 0 && d.picked.contains(twins[0].id)) { d.walls = .None }
     if frame_of(d.sync.base, ids) is .Some(f) && !mods.cmd {
-        let box = if f.turn == 0.0 { f.box } else { board.span([f.point(0.0, 0.0), f.point(1.0, 0.0), f.point(1.0, 1.0), f.point(0.0, 1.0)]) }
-        box.x += by.x
-        box.y += by.y
+        let start = if f.turn == 0.0 { f.box } else { board.span([f.point(0.0, 0.0), f.point(1.0, 0.0), f.point(1.0, 1.0), f.point(0.0, 1.0)]) }
+        let box = pixel.Box { x: start.x + by.x, y: start.y + by.y, ..start }
         let to = pixel.pt(0.0, 0.0)
         if d.grid_snap { to = pixel.pt(pull_grid(box.x), pull_grid(box.y)) } else if d.snap {
             if mods.alt { d.find_walls([]) } else { d.find_walls(ids) }
@@ -491,9 +490,9 @@ priv fn Desk.move_ops(mut d: Desk, ids: Vec<str>, had: Vec<str>, mut twins: Vec<
         }
         if !across { to.x = 0.0 }
         if !down { to.y = 0.0 }
-        by = board.plus(by, to, 1.0)
-        box.x += to.x
-        box.y += to.y
+        by = room_for(d.sync.base, ids, board.plus(by, to, 1.0))
+        box.x = start.x + by.x
+        box.y = start.y + by.y
         if d.snap && !d.grid_snap && d.walls is .Some(w) { d.guides = guides_of(w, box, d.seen(), [[across; 3], [down; 3]], true) }
     }
     let w = Warp.move_by(by)
@@ -503,7 +502,7 @@ priv fn Desk.move_ops(mut d: Desk, ids: Vec<str>, had: Vec<str>, mut twins: Vec<
     }
     if twins.len() == 0 { twins = d.copies(ids) }
     if twins.len() > 0 && !d.picked.contains(twins[0].id) { d.pick([i.id.clone() for i in twins]) }
-    [.Put { item: moved(i, by), top: true } for i in twins]
+    put_ops(twins, by)
 }
 
 priv const LEAST_STRETCH: f32 = 0.001

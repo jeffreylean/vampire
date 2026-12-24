@@ -172,10 +172,30 @@ priv fn ink_scale(whole: f32, width: f32, k: f32) -> f32 {
     if k < 0.0 { -to } else { to }
 }
 
+fn hold_back(mut by: pixel.Pt, i: board.Item, held: |board.End| -> bool) {
+    let far = board.FAR.to_f32()
+    let places: Vec<pixel.Pt> = []
+    if !(i.kind is .Arrow) { places.push(pixel.pt(i.x, i.y)) } else {
+        if !held(i.line.from) && i.line.from.last is .Some(p) { places.push(p) }
+        if !held(i.line.to) && i.line.to.last is .Some(p) { places.push(p) }
+    }
+    for p in places {
+        by.x = by.x.max(-far - p.x).min(far - p.x)
+        by.y = by.y.max(-far - p.y).min(far - p.y)
+    }
+}
+
+fn room_for(b: board.Board, ids: Vec<str>, by: pixel.Pt) -> pixel.Pt {
+    let out = by
+    for id in ids { if b.find(id) is .Some(s) { hold_back(mut out, b.slots[s].item, { e => holds(b, e) }) } }
+    out
+}
+
 fn Warp.ops(w: Warp, b: board.Board, ids: Vec<str>, h: Hold) -> Vec<board.Op> {
+    let way = if w.only_moves() { Warp.move_by(room_for(b, ids, w.to)) } else { w }
     let with: Set<str> = Set.new()
     if w.sx < 0.0 || w.sy < 0.0 { for id in ids { with.insert(id.clone()) } }
     let out: Vec<board.Op> = []
-    for id in ids { if b.find(id) is .Some(s) && w.op(b, s, with, h) is .Some(o) { out.push(move o) } }
+    for id in ids { if b.find(id) is .Some(s) && way.op(b, s, with, h) is .Some(o) { out.push(move o) } }
     move out
 }

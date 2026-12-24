@@ -62,7 +62,7 @@ priv fn Desk.new_group(mut d: Desk, was: str, within: str, mut groups: Map<str, 
 /// Copies of items where they are, as new items not on the board yet.
 fn Desk.copies(mut d: Desk, ids: Vec<str>) -> Vec<board.Item> { d.renew(d.lifted(ids), d.inside.clone()) }
 
-fn moved(i: board.Item, by: pixel.Pt) -> board.Item {
+priv fn moved(i: board.Item, by: pixel.Pt) -> board.Item {
     let out = i.clone()
     out.x += by.x
     out.y += by.y
@@ -71,9 +71,15 @@ fn moved(i: board.Item, by: pixel.Pt) -> board.Item {
     move out
 }
 
+fn put_ops(copies: Vec<board.Item>, by: pixel.Pt) -> Vec<board.Op> {
+    let to = by
+    for i in copies { hold_back(mut to, i, { e => !e.id.is_empty() }) }
+    [.Put { item: moved(i, to), top: true } for i in copies]
+}
+
 priv fn Desk.put_new(mut d: Desk, items: Vec<board.Item>, by: pixel.Pt) {
     if items.len() == 0 { return }
-    d.commit([.Put { item: moved(i, by), top: true } for i in items])
+    d.commit(put_ops(items, by))
     d.use_tool(.Select)
     d.pick([i.id.clone() for i in items])
 }
