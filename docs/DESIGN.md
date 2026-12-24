@@ -205,10 +205,10 @@ its name.
 
 **On disk:** `~/Library/Application Support/Vampire/canvases/<name>/` holds `log.jsonl` and `assets/`.
 Glyphs from pages are in `glyphs/` beside `canvases/`.
-`$VAMPIRE_DATA` or `--data` puts it elsewhere. An entry is on disk before it is answered or sent on. A
-last line that a crash cut short, or that has zeros where its bytes never came, is dropped on opening.
-From a line that is wrong in any other way on, the log is cut, and the whole of it is kept beside as
-`log.bad.jsonl`.
+`$VAMPIRE_DATA` or `--data` puts it elsewhere. An entry is on disk before it is answered or sent on, and
+so is all that is in a log when the server opens it, whoever wrote it. A last line that a crash cut
+short, or that has zeros where its bytes never came, is dropped on opening. From a line that is wrong in
+any other way on, the log is cut, and the whole of it is kept beside as `log.bad.jsonl`.
 
 ## The page's copy
 

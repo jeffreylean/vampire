@@ -1,24 +1,22 @@
 namespace vampire
 
-/// What people ask of the server, and what can go wrong beside a power cut.
+/// What people ask of the server, after what is given. The program can be killed while the machine goes on, so
+/// that what it didn't sync is still there to read, and any one change to the disk can fail.
 struct Plan {
     asks: Vec<Ask>
+    given: Vec<Act> = []
     /// How many canvases there can be beside the shelf, with those in the trash.
     canvases: u64 = 0
-    /// The program can be killed while the machine goes on, so what it didn't sync is still there to read.
-    kills: bool = false
-    /// Any one change to the disk can fail.
-    fails: bool = false
-    /// What the program finds when it starts, or after a change failed, is on disk before it goes on.
-    settles: bool = false
+    /// Whether a power cut can keep any number of the bytes of a write, not only those in `parts`.
+    every_byte: bool = false
     flaw: Flaw = .None
-    copies_share_bytes: bool = true
     picture: Vec<u8> = small_picture()
     measure: pixel.Measure = small_measure()
 }
 
+/// `Edit` is another program that puts a file with the same in it in the place of a log.
 @derive(Show)
-enum Ask { Start, Read { name: str }, Add { name: str, key: str }, Make, Double { name: str }, Trash { name: str }, Keep { name: str }, List }
+enum Ask { Start, Read { name: str }, Add { name: str, key: str }, Make, Double { name: str }, Trash { name: str }, Keep { name: str }, List, Edit { name: str } }
 
 /// `Stop` stops the program in front of its change number `at`, `Fail` fails that change after `kept` bytes,
 /// and `Write` lets the change that was stopped write its first bytes.
@@ -41,6 +39,8 @@ struct Known { name: str, place: Place, lines: Vec<Line>, pics: Vec<str> }
 struct World {
     disk: std.sim.SimFs
     up: bool
+    /// The logs that the program has in memory.
+    open: Vec<Log> = []
     doing: Option<std.sim.SimOp> = .None
     known: Vec<Known>
     /// Each law that the last step broke, and how.
@@ -55,7 +55,7 @@ impl std.Hash for World { fn hash(w: World) -> u64 { w.key.hash() } }
 fn World.keyed(move w: World) -> World {
     w.known.sort_by { (a: Known, b: Known) -> Ordering => a.name.cmp(b.name) }
     let out = std.bytes.Bytes.from_vec(image(w.disk))
-    out.push_str("${w.up}${w.known}${w.wrong}")
+    out.push_str("${w.up}${[(l.dir.clone(), w.disk.ino.lookup(log_path(l.dir)) == .Some(l.file.inode)) for l in w.open]}${w.known}${w.wrong}")
     if w.doing is .Some(op) {
         out.push_str("doing")
         if op is .WriteAt { fd: _, at, bytes } {
@@ -68,9 +68,10 @@ fn World.keyed(move w: World) -> World {
     move w
 }
 
+/// The one with the key `long` makes a line that takes three sectors of a disk.
 fn entry(key: str) -> board.Entry {
-    let ops = if key == "a" { "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"rect\"}}" } else { "{\"op\":\"del\",\"id\":\"$key\"}" }
-    board.Entry.read("{\"key\":\"$key\",\"ops\":[$ops]}") ?? board.Entry { n: 0, t: 0, by: "", turn: "", key: "", ops: [] }
+    let op = if key == "long" { "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"card\",\"text\":\"${"x".repeat(1000)}\"}}" } else { "{\"op\":\"title\",\"to\":\"$key\"}" }
+    board.Entry.read("{\"key\":\"$key\",\"ops\":[$op]}") ?? board.Entry { n: 0, t: 0, by: "", turn: "", key: "", ops: [] }
 }
 
 fn small_picture() -> Vec<u8> { image.png_encode(image.Image { w: 1, h: 1, pixels: Vec.filled(4, 200) }) ?? [] }
@@ -78,7 +79,7 @@ fn small_picture() -> Vec<u8> { image.png_encode(image.Image { w: 1, h: 1, pixel
 /// For plain letters only: a log takes its own, and the whole of it is 80 KB.
 fn small_measure() -> pixel.Measure { pixel.Measure { light: Vec.filled(128, 0.6), heavy: Vec.filled(128, 0.6), ..pixel.Measure.even() } }
 
-fn Plan.store(p: Plan) -> Store { Store { dir: "", measure: p.measure.clone(), open: [] } }
+fn Plan.store(p: Plan, open: Vec<Log> = []) -> Store { Store { dir: "", measure: p.measure.clone(), open: open.clone() } }
 
 fn Plan.answer(p: Plan, mut s: Store, ask: Ask) -> Reply needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
     match ask {
@@ -102,12 +103,20 @@ fn Plan.answer(p: Plan, mut s: Store, ask: Ask) -> Reply needs { std.sys.Fs, std
             let _ = s.list()?
             .Done
         }
+        .Edit { name } => {
+            let path = log_path("/canvases/$name")
+            let aside = "$path.blood-tmp-edit"
+            std.sys.Fs.write(aside, std.sys.Fs.read(path)?)?
+            settle([aside.clone()])?
+            std.sys.Fs.rename(aside, path)?
+            .Done
+        }
     }
 }
 
 fn Ask.name(a: Ask) -> str {
     match a {
-        .Read { name } | .Add { name, .. } | .Double { name } | .Trash { name } | .Keep { name } => name.clone()
+        .Read { name } | .Add { name, .. } | .Double { name } | .Trash { name } | .Keep { name } | .Edit { name } => name.clone()
         .Start | .Make | .List => ""
     }
 }
@@ -120,13 +129,12 @@ fn Ask.ms(a: Ask, disk: std.sim.SimFs) -> u64 {
     if key == "a" { 20 } else { 10 }
 }
 
-/// Serve one request with nothing in memory. That is the same as going on with what is there, since `is_as_read`
-/// holds after each. Answers what is in memory then, too.
-fn Plan.serve(p: Plan, disk: std.sim.SimFs, ask: Ask, halt: Option<Halt>) -> (Rig, Reply, Vec<Log>) {
-    let cell = std.sync.Shared.new_mutex<Rig>(Rig { fs: disk.clone(), flaw: p.flaw, copies_share_bytes: p.copies_share_bytes, halt })
-    let s = p.store()
+/// Serve one request. Answers what is in memory then, too.
+fn Plan.serve(p: Plan, w: World, ask: Ask, halt: Option<Halt>) -> (Rig, Reply, Vec<Log>) {
+    let cell = std.sync.Shared.new_mutex<Rig>(Rig { fs: w.disk.clone(), flaw: p.flaw.clone(), halt })
+    let s = p.store(w.open)
     let said: Reply = provide { RigDisk(cell), std.sys.SimFs, std.sys.Stdio.Null, std.sys.Clock.Test } {
-        set_clock(ask.ms(disk))
+        set_clock(ask.ms(w.disk))
         try { p.answer(mut s, ask)? } catch {
             Refusal { why, .. } => .Failed { why }
             std.sys.IoError { kind, path } => .Failed { why: "$path: $kind" }
@@ -135,13 +143,13 @@ fn Plan.serve(p: Plan, disk: std.sim.SimFs, ask: Ask, halt: Option<Halt>) -> (Ri
     (rig_in(move cell), move said, move s.open)
 }
 
-/// Whether what is in memory is what a new start would read.
+/// Whether what is in memory is what a new start would read, or will be read again.
 fn Plan.is_as_read(p: Plan, disk: std.sim.SimFs, open: Vec<Log>) -> bool {
     if open.is_empty() { return true }
     let cell = std.sync.Shared.new_mutex<Rig>(Rig { fs: disk.clone() })
     let all = true
     provide { RigDisk(cell), std.sys.SimFs, std.sys.Stdio.Null } {
-        for l in open { all = all && try { is_same_log(l, Log.open(l.dir, p.measure)?) } catch { std.sys.IoError { .. } => false } }
+        for l in open { all = all && try { std.sys.Fs.stat(log_path(l.dir))? != l.file || is_same_log(l, Log.open(l.dir, p.measure)?) } catch { std.sys.IoError { .. } => false } }
     }
     let _ = rig_in(move cell)
     all
@@ -163,6 +171,7 @@ fn canvases_in(tree: std.sim.MemTree, part: str) -> Vec<str> {
 /// What can be so once someone has asked, answered or not.
 fn World.expect(mut w: World, ask: Ask, before: std.sim.SimFs) {
     if ask is .Trash { name } && w.about(name) is .Some(i) && w.known[i].place is .Here { w.known[i].place = .Leaving { trashed: canvases_in(before.live, "/trash").len() } }
+    w.settle()
     for name in canvases_in(w.disk.live, "/canvases") {
         if w.about(name) is .Some(_) { continue }
         let new = Known { name: name.clone(), place: .Unsure, lines: [], pics: [] }
@@ -172,6 +181,7 @@ fn World.expect(mut w: World, ask: Ask, before: std.sim.SimFs) {
         }
         w.known.push(move new)
     }
+    w.settle()
 }
 
 fn World.hear(mut w: World, ask: Ask, said: Reply) {
@@ -179,7 +189,7 @@ fn World.hear(mut w: World, ask: Ask, said: Reply) {
         w.wrong.push(("answers", why.clone()))
         return
     }
-    if ask is .Start | .List { return }
+    if ask is .Start | .List | .Edit { .. } { return }
     let name = if said is .Named { name } { name.clone() } else { ask.name() }
     let .Some(i) = w.about(name) else {
         if !(ask is .Trash { .. }) { w.wrong.push(("whole", "$name isn't there after $ask")) }
@@ -223,9 +233,10 @@ fn Plan.has_room(p: Plan, w: World) -> bool {
 
 fn Plan.may(p: Plan, w: World, ask: Ask) -> bool {
     let name = ask.name()
-    let there = name.is_empty() || name == SHELF || w.disk.live.files.contains("/canvases/$name/log.jsonl")
+    let there = name.is_empty() || name == SHELF || w.disk.live.files.contains(log_path("/canvases/$name"))
     match ask {
         .Make | .Double { .. } => there && p.has_room(w)
+        .Edit { .. } => w.disk.live.files.contains(log_path("/canvases/$name"))
         .Trash { .. } if name == SHELF => p.has_room(w)
         _ => there
     }
@@ -236,20 +247,19 @@ fn Plan.next(p: Plan, w: World, act: Act) -> World {
     match act {
         .Do { ask } | .Fail { ask, .. } => {
             let halt: Option<Halt> = if act is .Fail { at, kept, .. } { .Some(Halt { at, dies: false, kept }) } else { .None }
-            let (rig, said, open) = p.serve(w.disk, ask, halt)
+            let (rig, said, open) = p.serve(w, ask, halt)
             if !p.is_as_read(rig.fs, open) { next.wrong.push(("memory", "what is in memory after $ask is not what is on disk")) }
             next.disk = move rig.fs
             next.up = true
+            next.open = move open
             next.expect(ask, w.disk)
-            if p.settles && (ask is .Start || halt is .Some(_)) { write_out(mut next.disk) }
             if !(said is .Failed { .. } && halt is .Some(_)) { next.hear(ask, said) }
-            next.settle()
         }
         .Stop { ask, at } => {
-            let rig = p.serve(w.disk, ask, .Some(Halt { at, dies: true })).0
+            let rig = p.serve(w, ask, .Some(Halt { at, dies: true })).0
             next.disk = move rig.fs
             next.expect(ask, w.disk)
-            if p.kills && rig.doing is .Some(op) && bytes_of(op) > 1 { next.doing = .Some(op.clone()) } else { next.disk.fds = [] }
+            if rig.doing is .Some(op) && bytes_of(op) > 1 { next.doing = .Some(op.clone()) } else { next.disk.fds = [] }
         }
         .Write { bytes } => {
             next.disk = w.disk.clone()
@@ -258,30 +268,28 @@ fn Plan.next(p: Plan, w: World, act: Act) -> World {
         }
         .CutPower { choices } => next.disk = after_power_cut(w.disk, choices).0
     }
+    next.settle()
     next.keyed()
 }
 
 impl verify.Model<World, Act> for Plan {
-    fn init(p: Plan, mut out: Vec<World>) { out.push(p.after([])) }
+    fn init(p: Plan, mut out: Vec<World>) { out.push(p.after(p.given)) }
 
     fn actions(p: Plan, w: World, mut out: Vec<Act>) {
-        let settled = is_settled(image(w.disk))
-        let asks: Vec<Ask> = if w.up { [a.clone() for a in p.asks if p.may(w, a)] } else if settled || p.kills { [.Start] } else { [] }
+        let asks: Vec<Ask> = if w.up { [a.clone() for a in p.asks if p.may(w, a)] } else { [.Start] }
         for ask in asks {
             out.push(.Do { ask: ask.clone() })
-            let changes = p.serve(w.disk, ask, .None).0.changes.clone()
+            let changes = p.serve(w, ask, .None).0.changes.clone()
             for at in 0..=changes.len() { out.push(.Stop { ask: ask.clone(), at }) }
-            if !p.fails || !w.up { continue }
+            if !w.up { continue }
             for at in 0..changes.len() {
                 out.push(.Fail { ask: ask.clone(), at, kept: 0 })
-                if changes[at] < 2 { continue }
-                for kept in [changes[at] / 2, changes[at] - 1] { out.push(.Fail { ask: ask.clone(), at, kept }) }
+                for kept in parts(changes[at]) { out.push(.Fail { ask: ask.clone(), at, kept }) }
             }
         }
         if w.up { return }
-        let bytes = if w.doing is .Some(op) { bytes_of(op) } else { 0 }
-        for n in 1..bytes { out.push(.Write { bytes: n }) }
-        if !settled { for choices in power_cuts(w.disk) { out.push(.CutPower { choices: choices.clone() }) } }
+        if w.doing is .Some(op) { for n in parts(bytes_of(op)) { out.push(.Write { bytes: n }) } }
+        if !is_settled(image(w.disk)) { for choices in power_cuts(w.disk, p.every_byte) { out.push(.CutPower { choices: choices.clone() }) } }
     }
 
     fn step(p: Plan, w: World, act: Act) -> Option<World> { .Some(p.next(w, act)) }

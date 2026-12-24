@@ -1,8 +1,8 @@
 namespace vampire
 
-/// What the server can be made to forget, to see that the proofs notice.
-@derive(Copy)
-enum Flaw { None, SyncsNoLine, SyncsNoNewFile, SyncsNoFolder, CutsNoFile }
+/// What the server can be made to forget, to see that the proofs notice: a flush, full or ordered, of what is at
+/// `path`, or of what is below it when that ends in a slash, or to cut a log before it writes.
+enum Flaw { None, Full { path: str }, Ordered { path: str }, Cut }
 
 /// The change to the disk, counted from 0, in front of which the program stops, or which fails with `kept` of
 /// its bytes written.
@@ -13,7 +13,6 @@ struct Halt { at: u64, dies: bool, kept: u64 = 0 }
 struct Rig {
     fs: std.sim.SimFs
     flaw: Flaw = .None
-    copies_share_bytes: bool = true
     halt: Option<Halt> = .None
     /// How many bytes each change so far was to write.
     changes: Vec<u64> = []
@@ -22,7 +21,7 @@ struct Rig {
     doing: Option<std.sim.SimOp> = .None
 }
 
-fn new_disk() -> std.sim.SimFs { std.sim.sim_fs(std.sim.SimFsFaults { eio_at: 0, space: 0 }) }
+fn new_disk() -> std.sim.SimFs { std.sim.sim_fs(std.sim.SimFsFaults { eio_at: 0, space: 0, ordered_volatile: true }) }
 
 fn Rig.run(mut r: Rig, op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.IoError } {
     match op {
@@ -43,21 +42,20 @@ fn Rig.run(mut r: Rig, op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.IoEr
         }
         .Stat { path } => r.dated(std.sim.sim_fs_run(mut r.fs, op)?, path)
         .StatFd { fd } => r.dated(std.sim.sim_fs_run(mut r.fs, op)?, r.path_of(fd))
-        .WriteAt { .. } | .WriteFd { .. } | .Truncate { .. } | .Sync { .. } | .Rename { .. } | .Remove { .. } | .CreateDir { .. } => r.change(op)?
+        .WriteAt { .. } | .WriteFd { .. } | .Truncate { .. } | .Sync { .. } | .SyncAs { .. } | .Rename { .. } | .Remove { .. } | .CreateDir { .. } => r.change(op)?
         .Open { how, .. } if how is .CreateNew => r.change(op)?
         .Open { how, .. } if how is .Read | .ReadWrite => std.sim.sim_fs_run(mut r.fs, op)?
-        .Close { .. } | .Read { .. } | .ReadAt { .. } | .List { .. } | .Exists { .. } | .Resolve { .. } => std.sim.sim_fs_run(mut r.fs, op)?
+        .Close { .. } | .Read { .. } | .ReadAt { .. } | .List { .. } | .Exists { .. } | .Resolve { .. } | .OrderedVolatile => std.sim.sim_fs_run(mut r.fs, op)?
         _ => fail std.sys.IoError { kind: .Invalid, path: "a call that this disk doesn't know" }
     }
 }
 
-/// As the system copies a file: under another name first, and not synced. A copy that shares its bytes with
-/// a file already on disk has them there too.
+/// As the system copies a file: under another name first, and not synced.
 fn Rig.duplicate(mut r: Rig, path: str, bytes: Vec<u8>) -> std.sim.SimOut fails { std.sys.IoError } {
     let aside = "$path.blood-tmp-copy"
+    if r.fs.live.files.contains(aside) { let _ = std.sim.sim_fs_run(mut r.fs, .Remove { path: aside.clone() })? }
     let .Fd { raw: fd } = r.change(.Open { path: aside.clone(), how: .CreateNew })? else { fail std.sys.IoError { kind: .Invalid, path: aside } }
     let _ = r.change(.WriteFd { fd, bytes: bytes.clone() })?
-    if r.copies_share_bytes { let _ = std.sim.sim_fs_run(mut r.fs, .Sync { fd })? }
     let _ = std.sim.sim_fs_run(mut r.fs, .Close { fd })?
     r.change(.Rename { from: aside, to: path.clone() })?
 }
@@ -72,15 +70,15 @@ fn Rig.change(mut r: Rig, op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.I
         fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: "" }
     }
     let skips = match op {
-        .Truncate { .. } => r.flaw is .CutsNoFile
-        .Sync { fd } if r.is_folder(fd) => r.flaw is .SyncsNoFolder
-        .Sync { fd } => if is_scrap(r.path_of(fd)) { r.flaw is .SyncsNoNewFile } else { r.flaw is .SyncsNoLine }
+        .Truncate { .. } => r.flaw is .Cut
+        .Sync { fd } => r.flaw is .Full { path } && is_at(r.path_of(fd), path)
+        .SyncAs { fd, .. } => r.flaw is .Ordered { path } && is_at(r.path_of(fd), path)
         _ => false
     }
     if skips { .Done } else { std.sim.sim_fs_run(mut r.fs, op)? }
 }
 
-fn Rig.is_folder(r: Rig, fd: i32) -> bool { r.fs.fds[(fd - 3).to_u64()] is .Some(d) && d.dir }
+fn is_at(path: str, place: str) -> bool { path == place || place.ends_with("/") && path.starts_with(place) }
 
 fn Rig.path_of(r: Rig, fd: i32) -> str { if r.fs.fds[(fd - 3).to_u64()] is .Some(d) { d.path.clone() } else { "" } }
 
@@ -136,50 +134,61 @@ fn rank(mut ids: Vec<u64>, id: u64) -> u64 {
     ids.len() - 1
 }
 
+/// The same for what a tier still has to write out: bytes that weren't flushed, and names that were moved.
+fn undone(fs: std.sim.SimFs, tree: std.sim.MemTree, ino: Map<str, u64>, pending: Vec<std.sim.SimRename>, origins: Vec<std.sim.SimOrigin>, mut out: std.bytes.Bytes) {
+    for k in tree.files.keys_view() {
+        let flushed = fs.synced.lookup(ino.lookup(k) ?? 0) ?? []
+        if !is_scrap(k) && tree.files.get_view(k) is .Some(bytes) && bytes != flushed {
+            out.push_str(k)
+            out.push_byte(1)
+            out.push_bytes(flushed)
+        }
+    }
+    for r in pending {
+        for k in ino.keys_view() { if !is_scrap(k) && ino.lookup(k) == .Some(r.id) { out.push_str("${r.from}\u{2}$k") } }
+    }
+    for o in origins { if !is_scrap(o.cur) { out.push_str("${o.from}\u{3}${o.cur}") } }
+}
+
 /// The disk as text, the same for two disks that neither the server nor a power cut can tell apart. The last
-/// byte is 1 when a power cut changes nothing.
+/// byte is 1 when a power cut changes nothing. An ordered flush is no news when it is of scrap, or of what was
+/// flushed already with nothing else changed since.
 fn image(fs: std.sim.SimFs) -> Vec<u8> {
     let ids: Vec<u64> = []
-    let live = std.bytes.Bytes.new()
-    tier_of(fs.live, fs.ino, mut ids, mut live)
     let disk = std.bytes.Bytes.new()
     tier_of(fs.disk, fs.disk_ino, mut ids, mut disk)
-    let more = std.bytes.Bytes.new()
-    for k in fs.live.files.keys_view() {
-        if is_scrap(k) { continue }
-        let id = fs.ino.lookup(k) ?? 0
-        let flushed = fs.synced.lookup(id) ?? []
-        if fs.live.files.get_view(k) is .Some(bytes) && bytes != flushed {
-            more.push_str(k)
-            more.push_byte(1)
-            more.push_bytes(flushed)
-        }
+    let live = std.bytes.Bytes.new()
+    tier_of(fs.live, fs.ino, mut ids, mut live)
+    undone(fs, fs.live, fs.ino, fs.pending, fs.same_parent_origins, mut live)
+    let settled = live.view_of().eq(disk.view_of())
+    let then: Vec<Vec<u8>> = []
+    for b in fs.barriers {
+        let one = std.bytes.Bytes.new()
+        tier_of(b.live, b.ino, mut ids, mut one)
+        undone(fs, b.live, b.ino, b.pending, b.same_parent_origins, mut one)
+        settled = settled && one.view_of().eq(disk.view_of())
+        then.push(one.into_vec())
     }
-    for r in fs.pending {
-        for k in fs.ino.keys_view() {
-            if !is_scrap(k) && (fs.ino.lookup(k) ?? 0) == r.id {
-                more.push_str(r.from)
-                more.push_byte(2)
-                more.push_str(k)
-            }
+    let last: Vec<u8> = []
+    let flushed: Vec<Vec<u8>> = []
+    for i in 0..then.len() {
+        let b = fs.barriers[i]
+        if then[i] != last {
+            last = then[i].clone()
+            flushed = []
+            live.push_byte(4)
+            live.push_bytes(last)
         }
-    }
-    for o in fs.same_parent_origins {
-        if !is_scrap(o.cur) {
-            more.push_str(o.from)
-            more.push_byte(3)
-            more.push_str(o.cur)
-        }
-    }
-    let settled = live.view_of().eq(disk.view_of()) && more.len() == 0
-    if !settled {
-        live.push_byte(4)
-        live.push_bytes(disk)
+        let new: Vec<u8> = std.bytes.of_str("${b.dir} ${ids.find_index({ id => id == b.id })} ")
+        new.append_move(b.bytes.clone())
+        if b.dir.is_empty() && !ids.contains(b.id) || is_scrap(b.dir) || flushed.contains(new) { continue }
         live.push_byte(5)
-        live.push_bytes(more)
+        live.push_bytes(new)
+        flushed.push(move new)
     }
-    live.push_byte(if settled { 1 } else { 0 })
-    live.into_vec()
+    if !settled { disk.push_bytes(live) }
+    disk.push_byte(if settled { 1 } else { 0 })
+    disk.into_vec()
 }
 
 fn is_settled(image: Vec<u8>) -> bool { image[image.len() - 1] == 1 }
@@ -192,43 +201,53 @@ fn after_power_cut(fs: std.sim.SimFs, choices: Vec<u64>) -> (std.sim.SimFs, std.
     (move left, move t)
 }
 
+/// How many of its bytes a write can stop after: one, half of them, or all but the last.
+fn parts(bytes: u64) -> Vec<u64> { if bytes < 5 { [n for n in 1..bytes] } else { [1, bytes / 2, bytes - 1] } }
+
 /// Every choice that the simulated power cut can make, but for those that leave a disk which another leaves too.
-/// It first chooses for each folder whether its new names are there, then for each file what is in it.
-fn power_cuts(fs: std.sim.SimFs) -> Vec<Vec<u64>> {
-    let folders = fs.live.dirs.len()
-    let none = Vec.filled(folders, 0u64)
-    let (plain, files_plain) = after_power_cut(fs, none)
-    let landings: Vec<Vec<u64>> = [none.clone()]
-    for i in 0..folders {
-        let one = none.clone()
-        one[i] = 1
-        let (left, files) = after_power_cut(fs, one)
-        if files.at == files_plain.at && image(left) == image(plain) { continue }
-        for k in 0..landings.len() {
-            let more = landings[k].clone()
-            more[i] = 1
-            landings.push(move more)
-        }
-    }
+/// It first chooses how many of the ordered flushes count, then for each folder whether its new names are there,
+/// then for each file what is in it.
+fn power_cuts(fs: std.sim.SimFs, every: bool) -> Vec<Vec<u64>> {
     let seen: Set<Vec<u8>> = Set.new()
     let out: Vec<Vec<u64>> = []
-    for landing in landings {
-        let files = after_power_cut(fs, landing).1.at - folders
-        let cuts: Vec<Vec<u64>> = [landing.clone()]
-        for i in 0..files {
-            let ends = file_cuts(fs, joined(landing, Vec.filled(i, 0u64)), files - i - 1)
-            let longer: Vec<Vec<u64>> = []
-            for c in cuts { for e in ends { longer.push(joined(c, e)) } }
-            cuts = move longer
+    for flushes in 0..=fs.barriers.len() {
+        let start: Vec<u64> = if fs.barriers.is_empty() { [] } else { [flushes] }
+        let folders = if flushes < fs.barriers.len() { fs.barriers[flushes].live.dirs.len() } else { fs.live.dirs.len() }
+        let none = joined(start, Vec.filled(folders, 0u64))
+        let (plain, files_plain) = after_power_cut(fs, none)
+        let landings: Vec<Vec<u64>> = [none.clone()]
+        for i in start.len()..none.len() {
+            let one = none.clone()
+            one[i] = 1
+            let (left, files) = after_power_cut(fs, one)
+            if files.at == files_plain.at && image(left) == image(plain) { continue }
+            for k in 0..landings.len() {
+                let more = landings[k].clone()
+                more[i] = 1
+                landings.push(move more)
+            }
         }
-        for c in cuts { if seen.insert(image(after_power_cut(fs, c).0)) { out.push(c.clone()) } }
+        for landing in landings {
+            let files = after_power_cut(fs, landing).1.at - landing.len()
+            let cuts: Vec<Vec<u64>> = [landing.clone()]
+            for i in 0..files {
+                let ends = file_cuts(fs, joined(landing, Vec.filled(i, 0u64)), files - i - 1, every)
+                let longer: Vec<Vec<u64>> = []
+                for c in cuts { for e in ends { longer.push(joined(c, e)) } }
+                cuts = move longer
+            }
+            for c in cuts { if seen.insert(image(after_power_cut(fs, c).0)) { out.push(c.clone()) } }
+        }
     }
     move out
 }
 
+/// The simulated power cut first chooses one of so many ways to leave a file, and in one of them after how many bytes.
+const CUT_MODES: u64 = 5
+
 /// The choices for the file that comes after these, when `later` files come after it, but for those that leave
 /// in it what another leaves too.
-fn file_cuts(fs: std.sim.SimFs, before: Vec<u64>, later: u64) -> Vec<Vec<u64>> {
+fn file_cuts(fs: std.sim.SimFs, before: Vec<u64>, later: u64, every: bool) -> Vec<Vec<u64>> {
     let seen: Set<Vec<u8>> = Set.new()
     let out: Vec<Vec<u64>> = []
     let todo: Vec<Vec<u64>> = [[]]
@@ -237,7 +256,8 @@ fn file_cuts(fs: std.sim.SimFs, before: Vec<u64>, later: u64) -> Vec<Vec<u64>> {
         let choices = joined(before, own)
         let (left, t) = after_power_cut(fs, joined(choices, [std.u64.MAX]))
         if t.bad is .Some(more) && more.at == choices.len() && t.at > choices.len() + later {
-            for i in 0..more.width { todo.push(joined(own, [more.width - 1 - i])) }
+            let ways = if every || more.width <= CUT_MODES { [i for i in 0..more.width] } else { parts(more.width - 1) }
+            for i in ways { todo.push(joined(own, [i])) }
         } else if seen.insert(image(left)) { out.push(move own) }
     }
     move out
@@ -247,21 +267,6 @@ fn joined(a: Vec<u64>, b: Vec<u64>) -> Vec<u64> {
     let out = a.clone()
     out.append_move(b.clone())
     move out
-}
-
-/// As if the system had written out all that it still held.
-fn write_out(mut fs: std.sim.SimFs) {
-    if is_settled(image(fs)) { return }
-    let all = fs.live.files.keys()
-    all.append_move(fs.live.dirs.items())
-    for path in all {
-        try {
-            if std.sim.sim_fs_run(mut fs, .Open { path: path.clone(), how: .Read })? is .Fd { raw: fd } {
-                let _ = std.sim.sim_fs_run(mut fs, .Sync { fd })?
-                let _ = std.sim.sim_fs_run(mut fs, .Close { fd })?
-            }
-        } catch { std.sys.IoError { .. } => {} }
-    }
 }
 
 fn bytes_of(op: std.sim.SimOp) -> u64 { match op { .WriteAt { bytes, .. } | .WriteFd { bytes, .. } => bytes.len(), _ => 0 } }

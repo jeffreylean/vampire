@@ -1,13 +1,10 @@
 namespace vampire
 
-fn put_a() -> Ask { .Add { name: "shelf", key: "a" } }
+fn shelf() -> Ask { .Read { name: "shelf" } }
 
-fn del_b() -> Ask { .Add { name: "shelf", key: "b" } }
+fn add(key: str) -> Ask { .Add { name: "shelf", key: key.clone() } }
 
-fn copying() -> Vec<Ask> { [.Make, .Keep { name: "c" }, .Double { name: "c" }] }
-
-/// With all that can go wrong beside a power cut. `settles` is what the server lacks for that; see the known bugs.
-fn Plan.rough(p: Plan) -> Plan { Plan { kills: true, fails: true, settles: true, ..p.clone() } }
+fn done(asks: Vec<Ask>) -> Vec<Act> { [Act.Do { ask: a.clone() } for a in asks] }
 
 /// Go through everything that can happen, however often the power is cut.
 fn Plan.explored(p: Plan, name: str) -> verify.Proof<Act> {
@@ -17,52 +14,62 @@ fn Plan.explored(p: Plan, name: str) -> verify.Proof<Act> {
 
 fn Plan.prove(p: Plan, name: str) needs { std.test.Asserts } { p.explored(name).assert_proved() }
 
-test "whenever the power is cut, all entries that were answered are there after a start, and one sent again is there once" {
-    Plan { asks: [put_a(), del_b()], canvases: 1 }.prove("log")
+test "all entries that were answered are there after any power cut, kill or failed write, and one sent again is there once" {
+    Plan { asks: [add("a"), add("b")], given: done([.Start, shelf()]) }.prove("two entries")
 }
 
-test "so they are when the program is killed or a write fails, if what it then finds goes to disk first" {
-    Plan { asks: [put_a(), del_b()], canvases: 1 }.rough().prove("rough log")
+test "so they are after a power cut at any byte, and when a line takes more than one sector of the disk" {
+    Plan { asks: [add("b")], given: done([.Start, shelf()]), every_byte: true }.prove("every byte")
+    Plan { asks: [add("long")], given: done([.Start, shelf()]) }.prove("sectors")
 }
 
-test "a canvas is made, copied with its pictures and thrown away whole or not at all" {
-    for p in [Plan { asks: [.Make, .Trash { name: "c" }], canvases: 2 }, Plan { asks: copying(), canvases: 2 }, Plan { asks: [.Read { name: "shelf" }, .Trash { name: "shelf" }], canvases: 2 }] {
-        p.prove("canvases")
-        p.rough().prove("rough canvases")
-    }
+test "so they are when another program puts a new file in the place of the log" {
+    Plan { asks: [.Edit { name: "shelf" }, add("b")], given: done([.Start, shelf()]) }.prove("edited")
+}
+
+test "a canvas is made, filled with pictures and thrown away whole or not at all" {
+    Plan { asks: [.Make, .Trash { name: "c" }], canvases: 2 }.prove("thrown away")
+    Plan { asks: [shelf(), .Trash { name: "shelf" }], canvases: 1 }.prove("shelf thrown away")
+    Plan { asks: [.Make, .Keep { name: "c" }], canvases: 1 }.prove("filled")
 }
 
 test "the list says what is in the logs, whatever became of its summaries" {
-    let p = Plan { asks: [.Make, .Add { name: "c", key: "b" }, .List], canvases: 1 }
-    p.prove("list")
-    p.rough().prove("rough list")
+    Plan { asks: [.Add { name: "c", key: "b" }, .List], given: done([.Start, .Make]) }.prove("listed")
 }
 
 test "a long mix of all requests and mishaps loses nothing" (seed: u64) {
-    let asks: Vec<Ask> = [put_a(), del_b(), .Trash { name: "shelf" }, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List]
-    asks.append_move(copying())
-    let p = Plan { asks, canvases: 3 }
-    for q in [p.clone(), p.rough()] { verify.spec<Plan, World, Act>(q.clone()).try_campaign(.{ name: "mix", seed: seed * 1000, trials: 4, max_steps: 80 }).assert_ok() }
+    let asks: Vec<Ask> = [add("a"), add("b"), .Edit { name: "shelf" }, .Trash { name: "shelf" }, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List, .Make, .Keep { name: "c" }]
+    verify.spec<Plan, World, Act>(Plan { asks, canvases: 3 }).try_campaign(.{ name: "mix", seed: seed * 1000, trials: 8, max_steps: 80 }).assert_ok()
 }
 
-test "a server that forgets to sync, or to cut a log before it writes, is caught" {
-    let cases: Vec<(str, Flaw, Vec<Ask>, str)> = [
-        ("no sync of a line", .SyncsNoLine, [del_b()], "answered")
-        ("no sync of a new file", .SyncsNoNewFile, [del_b()], "whole")
-        ("no sync of a folder", .SyncsNoFolder, [del_b()], "whole")
-        ("no cut before a write", .CutsNoFile, [put_a(), del_b()], "memory")
+test "a server that leaves out a flush, or the cut of a log before it writes, is caught" {
+    let log = "/canvases/shelf/log.jsonl"
+    let fresh: Vec<Ask> = [.Start]
+    let with_shelf: Vec<Ask> = [.Start, shelf()]
+    let with_canvas: Vec<Ask> = [.Start, .Make]
+    let cases: Vec<(str, Flaw, Vec<Ask>, Vec<Ask>, str)> = [
+        ("a line", .Full { path: log.clone() }, with_shelf.clone(), [add("b")], "answered")
+        ("a log that is opened", .Ordered { path: log.clone() }, with_shelf.clone(), [add("b")], "answered")
+        ("the folder of a log that is opened", .Ordered { path: "/canvases/shelf" }, with_shelf.clone(), [.Edit { name: "shelf" }, add("b")], "answered")
+        ("the full flush when a log is opened", .Full { path: "/canvases" }, fresh.clone(), [shelf()], "whole")
+        ("a new log", .Full { path: "/$HALF_MADE/shelf/" }, fresh.clone(), [shelf()], "whole")
+        ("the name of a new canvas", .Ordered { path: "/canvases" }, fresh.clone(), [.Make], "whole")
+        ("the trash", .Full { path: "/trash" }, fresh.clone(), [.Make], "whole")
+        ("a picture", .Full { path: "/canvases/c/assets/" }, with_canvas.clone(), [.Keep { name: "c" }], "pictures")
+        ("the folder of a picture", .Full { path: "/canvases/c/assets" }, with_canvas.clone(), [.Keep { name: "c" }], "answered")
+        ("no cut", .Cut, with_shelf.clone(), [add("a"), add("b")], "memory")
     ]
-    verify.assert_all_break([verify.breaks(c.0, Plan { asks: c.2.clone(), canvases: 1, flaw: c.1 }.explored(c.0), op: .Some(c.3.clone())) for c in cases])
+    verify.assert_all_break([verify.breaks(c.0, Plan { asks: c.3.clone(), given: done(c.2), canvases: 2, flaw: c.1.clone() }.explored(c.0), op: .Some(c.4.clone())) for c in cases])
 }
 
 test "every way that the simulated power cut can go is among those tried" {
-    let p = Plan { asks: [], canvases: 2, copies_share_bytes: false }
-    let ready = p.after([.Do { ask: .Start }, .Do { ask: .Make }, .Do { ask: .Make }, .Do { ask: .Keep { name: "c" } }])
-    let double: Ask = .Double { name: "c" }
-    for ask in [double, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List] {
-        for at in 0..=p.serve(ready.disk, ask, .None).0.changes.len() {
+    let p = Plan { asks: [], canvases: 2 }
+    let ready = p.after(done([.Start, .Make, .Make, .Keep { name: "c" }, .Edit { name: "c" }]))
+    let asks: Vec<Ask> = [.Double { name: "c" }, .Add { name: "c", key: "a" }, .Trash { name: "c" }, .List]
+    for ask in asks {
+        for at in 0..=p.serve(ready, ask, .None).0.changes.len() {
             let disk = p.next(ready, .Stop { ask: ask.clone(), at }).disk.clone()
-            let tried = [image(after_power_cut(disk, c).0) for c in power_cuts(disk)]
+            let tried = [image(after_power_cut(disk, c).0) for c in power_cuts(disk, true)]
             for seed in 0..50 {
                 let left = disk.clone()
                 std.sim.sim_fs_crash(mut left, seed)
@@ -72,38 +79,12 @@ test "every way that the simulated power cut can go is among those tried" {
     }
 }
 
-/// What is left when the disk keeps nothing that wasn't synced.
-fn bare_cut() -> Act { .CutPower { choices: [] } }
-
-/// The laws that are broken after these steps, by name.
-fn Plan.broken_by(p: Plan, acts: Vec<Act>) -> Vec<str> { [l.0.clone() for l in p.laws_broken(p.after(acts))] }
-
-// The tests below pass while a bug is there and fail once it is mended. Then the bug's `Plan` belongs in the
-// proofs above, and its test can go.
-
-test "known bug: an entry is lost when it was answered after the program was killed and started again, and the power is cut" {
-    let p = Plan { asks: [], canvases: 1, kills: true }
-    let shelf: Ask = .Read { name: "shelf" }
-    let before_line_is_synced: Vec<Act> = [.Do { ask: .Start }, .Do { ask: shelf.clone() }, .Stop { ask: del_b(), at: 2 }]
-    let before_folder_of_shelf_is_synced: Vec<Act> = [.Do { ask: .Start }, .Stop { ask: shelf, at: 9 }]
-    for (killed, law) in [(before_line_is_synced, "answered"), (before_folder_of_shelf_is_synced, "whole")] {
-        let acts = killed.clone()
-        acts.append_move([.Do { ask: .Start }, .Do { ask: del_b() }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }])
-        assert p.broken_by(acts) == [law.clone()]
-        assert p.rough().broken_by(acts) == []
-    }
-}
-
-test "known bug: an entry is lost when its sync failed, it was sent again and answered, and the power is cut" {
-    let p = Plan { asks: [], canvases: 1 }
-    let sync_fails: Act = .Fail { ask: del_b(), at: 2, kept: 0 }
-    let sent_again: Vec<Act> = [.Do { ask: .Start }, .Do { ask: .Read { name: "shelf" } }, sync_fails, .Do { ask: del_b() }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }]
-    assert p.broken_by(sent_again) == ["answered"]
-    assert p.rough().broken_by(sent_again) == []
-}
+// The test below passes while a bug is there and fails once it is mended. Then `Double` belongs in the proofs above,
+// and the test can go.
 
 test "known bug: a copy that was answered loses its pictures in a power cut, where the system copies their bytes" {
-    let copied: Vec<Act> = [.Do { ask: .Start }, .Do { ask: .Make }, .Do { ask: .Keep { name: "c" } }, .Do { ask: .Double { name: "c" } }, .Stop { ask: .List, at: 0 }, bare_cut(), .Do { ask: .Start }]
-    assert Plan { asks: [], canvases: 2, copies_share_bytes: false }.broken_by(copied) == ["pictures"]
-    assert Plan { asks: [], canvases: 2 }.broken_by(copied) == []
+    let p = Plan { asks: [], canvases: 2 }
+    let copied = done([.Start, .Make, .Keep { name: "c" }, .Double { name: "c" }])
+    copied.append_move([.Stop { ask: .List, at: 0 }, .CutPower { choices: [] }, .Do { ask: .Start }])
+    assert [l.0.clone() for l in p.laws_broken(p.after(copied))] == ["pictures"]
 }

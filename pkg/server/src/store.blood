@@ -60,7 +60,7 @@ fn Store.folder(s: Store, name: str) -> str needs { std.sys.Fs, std.sys.Clock } 
 }
 
 /// Which of the open canvases is `name`, opening it if need be, or again if its file is not as this
-/// program left it.
+/// program left it. What it holds then outlives a power cut, whoever wrote it.
 fn Store.at(mut s: Store, name: str) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
     let dir = s.folder(name)?
     if s.open.find_index({ l => l.dir == dir }) is .Some(i) {
@@ -68,6 +68,7 @@ fn Store.at(mut s: Store, name: str) -> u64 needs { std.sys.Fs, std.sys.Clock, s
         s.forget(name)
     }
     let l = Log.open(dir, s.measure)?
+    settle([log_path(dir), dir, "${s.dir}/canvases"])?
     if s.open.len() == OPEN_MAX { let _ = s.open.try_remove(0) }
     s.open.push(move l)
     s.open.len() - 1
@@ -152,7 +153,7 @@ priv fn Store.found(s: Store, name: str, title: str, log: [u8], n: u64, t: u64, 
     std.sys.Fs.make_dir_all("$made/assets")?
     if assets is .Some(from) {
         for f in std.sys.Fs.list(from)? { if type_of(f.name) is .Some(_) { let _ = std.sys.Fs.copy_file("$from/${f.name}", "$made/assets/${f.name}")? } }
-        sync_dir("$made/assets")?
+        settle(["$made/assets"])?
     }
     let text = std.bytes.Bytes.from_vec(log.to_vec())
     text.push_str(line_of(board.Entry { n: n + 1, t, by: "", turn: "", key: "", ops: [.Title { to: title.clone() }] }))
@@ -184,16 +185,24 @@ fn Store.trash(mut s: Store, name: str) needs { std.sys.Fs, std.sys.Clock } fail
 }
 
 priv fn Store.move_durably(s: Store, from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    sync_dir(from)?
+    settle([from.clone()])?
     std.sys.Fs.rename(from, to)?
-    for part in ["canvases", "trash"] { sync_dir("${s.dir}/$part")? }
+    settle(["${s.dir}/canvases", "${s.dir}/trash"])?
 }
 
-priv fn sync_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+/// The full flush of the last takes along what was flushed in order before it.
+priv fn settle(paths: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..paths.len() {
+        let fd = std.sys.Fs.open(paths[i], .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.sync(fd, if i + 1 < paths.len() { .Ordered } else { .Stable })?
+    }
+}
 
 /// Keep a picture, by a name made of what is in it. Answers its size once upright.
-fn Store.keep(s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs, std.sys.Clock } fails { Refusal, std.sys.IoError } {
-    let dir = s.folder(name)?
+fn Store.keep(mut s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refusal, std.sys.IoError } {
+    let i = s.at(name)?
+    let assets = "${s.open[i].dir}/assets"
     let h = image.inspect(bytes, PICTURES) catch {
         image.Error.PixelLimit { w, h } => fail Refusal { status: 413, why: "the picture is $w by $h; it can have at most ${PICTURES.max_pixels} pixels" }
         _ => fail Refusal { status: 415, why: "this is not a PNG, JPEG or WebP picture" }
@@ -206,9 +215,8 @@ fn Store.keep(s: Store, name: str, bytes: [u8]) -> Asset needs { std.sys.Fs, std
         _ => fail Refusal { status: 415, why: "this is not a PNG, JPEG or WebP picture" }
     }
     let src = "${std.enc.hex_str(std.hash.blake3(bytes))[..HASH_LEN]}.$ends"
-    let path = "$dir/assets/$src"
-    std.sys.Fs.make_dir_all("$dir/assets")?
-    std.sys.Fs.write_durable(path, bytes, .Stable)?
+    std.sys.Fs.make_dir_all(assets)?
+    std.sys.Fs.write_durable("$assets/$src", bytes, .Stable)?
     if way_up(bytes) >= 5 { Asset { src: move src, w: h.h, h: h.w } } else { Asset { src: move src, w: h.w, h: h.h } }
 }
 
