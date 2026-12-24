@@ -72,6 +72,12 @@ priv fn read_item(n: std.json.DocNode) -> Patch fails { Bad } {
     } catch { Bad { why } => fail Bad { why: "item \"$id\": $why" } }
 }
 
+fn read_whole(n: std.json.DocNode) -> Item fails { Bad } {
+    let Patch { item, .. } = read_item(n)?
+    item.keeps_rules(item.kind.fields())?
+    item
+}
+
 priv fn read_op(n: std.json.DocNode) -> Op fails { Bad } {
     let name = if n.get("op") is .Some(v) { v.as_str() ?? "" } else { "" }
     if name == "put" {
@@ -105,6 +111,21 @@ priv fn small(n: std.json.DocNode, key: str, most: u64) -> str fails { Bad } {
     v.as_str() ?? fail too_long(key, shown(v), most)
 }
 
+fn list_in(n: std.json.DocNode, key: str) -> std.json.DocNode fails { Bad } {
+    let .Some(v) = n.get(key) else { fail Bad { why: "\"$key\" is missing" } }
+    if !v.is_array() { fail Bad { why: "\"$key\" is ${shown(v)}; it must be a list" } }
+    v
+}
+
+priv fn two_texts(n: std.json.DocNode, key: str) -> (str, str) fails { Bad } {
+    let list = list_in(n, key)?
+    let out: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(v) { if v.as_str() is .Some(s) { out.push(move s) } }
+    if out.len() != 2 || list.len() != 2 { fail Bad { why: "\"$key\" is ${shown(list)}; it must be two texts" } }
+    (out[0].clone(), out[1].clone())
+}
+
 priv fn count(n: std.json.DocNode, key: str) -> u64 fails { Bad } {
     let .Some(v) = n.get(key) else { return 0 }
     if v.as_u64() is .Some(c) { return c }
@@ -113,9 +134,7 @@ priv fn count(n: std.json.DocNode, key: str) -> u64 fails { Bad } {
 
 priv fn read_entry(n: std.json.DocNode) -> Entry fails { Bad } {
     only(n, "an entry", ["n", "t", "by", "turn", "key", "ops"])?
-    let list = n.get("ops")
-    let .Some(v) = list else { fail Bad { why: "\"ops\" is missing" } }
-    if !v.is_array() { fail Bad { why: "\"ops\" is ${shown(v)}; it must be a list" } }
+    let v = list_in(n, "ops")?
     let ops: Vec<Op> = []
     let it = v.elems()
     while it.next(v) is .Some(o) { ops.push(try { read_op(o)? } catch { Bad { why } => fail Bad { why: "op ${ops.len() + 1}: $why" } }) }
@@ -165,32 +184,30 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
     let d = parse(text)?
     let n = d.root()
     only(n, "a deed", ["title", "was"])?
-    let title = ["", ""]
-    if n.get("title") is .Some(t) { for i in 0..2u64 { if t.at(i) is .Some(v) { title[i] = v.as_str() ?? "" } } }
+    let title = two_texts(n, "title")?
     let (changed, was): (Vec<str>, Vec<Was>) = ([], [])
-    if n.get("was") is .Some(list) {
-        let it = list.elems()
-        while it.next(list) is .Some(w) {
-            only(w, "an item of a deed", ["before", "then"])?
-            let before: Option<Item> = if w.get("before") is .Some(v) { .Some(read_item(v)?.item) } else { .None }
-            let .Some(v) = w.get("then") else { fail Bad { why: "\"then\" is missing" } }
-            let then = read_op(v)?
-            then.keeps_rules()?
-            let (id, after): (str, Option<Item>) = match then {
-                .Put { item, top: _ } => (item.id.clone(), .Some(item.clone()))
-                .Set { to } => {
-                    let i = before.clone() ?? fail Bad { why: "\"before\" is missing" }
-                    let _ = i.patch(to)
-                    (i.id.clone(), .Some(i))
-                }
-                .Del { id } => (id.clone(), .None)
-                .Title { to: _ } => fail Bad { why: "\"then\" is a title" }
+    let list = list_in(n, "was")?
+    let it = list.elems()
+    while it.next(list) is .Some(w) {
+        only(w, "an item of a deed", ["before", "then"])?
+        let before: Option<Item> = if w.get("before") is .Some(v) { .Some(read_whole(v)?) } else { .None }
+        let .Some(v) = w.get("then") else { fail Bad { why: "\"then\" is missing" } }
+        let then = read_op(v)?
+        then.keeps_rules()?
+        let (id, after): (str, Option<Item>) = match then {
+            .Put { item, top: _ } => (item.id.clone(), .Some(item.clone()))
+            .Set { to } => {
+                let i = before.clone() ?? fail Bad { why: "\"before\" is missing" }
+                let _ = i.patch(to)
+                (i.id.clone(), .Some(i))
             }
-            changed.push(id.clone())
-            was.push(Was { id: move id, before: move before, after: move after })
+            .Del { id } => (id.clone(), .None)
+            .Title { to: _ } => fail Bad { why: "\"then\" is a title" }
         }
+        changed.push(id.clone())
+        was.push(Was { id: move id, before: move before, after: move after })
     }
-    Deed { changed: move changed, was: move was, title: (title[0].clone(), title[1].clone()) }
+    Deed { changed: move changed, was: move was, title: move title }
 }
 
 pub fn Deed.write(d: Deed, mut out: std.bytes.Bytes) {

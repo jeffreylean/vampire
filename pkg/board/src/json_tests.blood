@@ -124,6 +124,37 @@ test "bad entries are refused, never a trap" {
     assert refused(deep).contains("expected")
 }
 
+fn canvas_error(text: str) -> str {
+    try {
+        let _ = Canvas.read(text)?
+        "taken"
+    } catch { Bad { why } => why }
+}
+
+fn deed_error(text: str) -> str {
+    try {
+        let _ = Deed.read(text)?
+        "taken"
+    } catch { Bad { why } => why }
+}
+
+test "a list that is missing or isn't one is refused, not taken as empty" {
+    for x in ["5", "\"x\"", "{\"a\":1}", "null", "true"] {
+        assert refused("{\"ops\":$x}") == "\"ops\" is $x; it must be a list"
+        assert canvas_error("{\"items\":$x}") == "\"items\" is $x; it must be a list"
+        assert deed_error("{\"title\":[\"\",\"\"],\"was\":$x}") == "\"was\" is $x; it must be a list"
+        assert deed_error("{\"title\":$x,\"was\":[]}") == "\"title\" is $x; it must be a list"
+    }
+    for x in ["[]", "[\"a\"]", "[\"a\",\"b\",\"c\"]", "[1,2]", "[\"a\",null]"] { assert deed_error("{\"title\":$x,\"was\":[]}") == "\"title\" is $x; it must be two texts" }
+    assert canvas_error("{}") == "\"items\" is missing" && deed_error("{\"title\":[\"\",\"\"]}") == "\"was\" is missing" && deed_error("{\"was\":[]}") == "\"title\" is missing"
+    assert canvas_error("{\"items\":[]}") == "taken" && deed_error("{\"title\":[\"a\",\"b\"],\"was\":[]}") == "taken"
+}
+
+test "a deed holds only items that keep the rules" {
+    let r = "{\"id\":\"a\",\"kind\":\"rect\",\"link\":\"javascript:x\"}"
+    assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"before\":$r,\"then\":{\"op\":\"del\",\"id\":\"a\"}}]}").starts_with("item \"a\": \"link\" is \"javascript:x\"; it can be ")
+}
+
 test "sizes have limits" {
     let long = std.bytes.Bytes.new()
     for _ in 0..100_001u64 { long.push_byte('a') }
