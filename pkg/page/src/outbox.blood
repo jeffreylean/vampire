@@ -119,11 +119,18 @@ fn Page.inherit(mut p: Page, canvas: str, tray: str, lines: Vec<Kept>) needs { s
     p.lefts.push(Left { name: move name, tray: Tray.holding(tray, lines), lines: lines.clone() })
 }
 
-/// Go on with what was left, a tray at a time: each stays where it is, so that there is no moment
-/// when it isn't kept.
-fn Page.take_up(mut p: Page) needs { Browser } {
+/// Go on with what was left, a tray at a time and after what the page has to send itself: each stays
+/// where it is, so that there is no moment when it isn't kept.
+fn Page.take_up(mut p: Page) needs { Browser, std.sys.Clock } {
     for l in std.mem.take(mut p.lefts) {
-        if p.seat(l.name) is .Some(i) && p.seats[i].ready && !p.seats[i].strange && p.seats[i].is_even() { p.seats[i].go_on(l) } else { p.lefts.push(l.clone()) }
+        if p.seat(l.name) is .Some(i) && p.seats[i].ready && !p.seats[i].strange && !p.seats[i].owes() {
+            p.keep(i, true)
+            if p.seats[i].is_even() {
+                p.seats[i].go_on(l)
+                continue
+            }
+        }
+        p.lefts.push(l.clone())
     }
 }
 

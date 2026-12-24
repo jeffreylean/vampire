@@ -48,6 +48,23 @@ test "a page that stays open takes up what others leave, after what it has to se
     }
 }
 
+test "a page that is hidden goes on with what another left as soon as its own is sent" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        w.draw_alone(1)
+        w.start("a")
+        w.serve_all(3)
+        let _ = w.p.tell(.Seen { on: false })
+        w.draw(pixel.pt(500.0, 300.0))
+        w.listen()
+        w.hand_in()
+        w.serve_all(3)
+        assert w.board("a").len() == 2
+    }
+}
+
 test "a day without the server is kept, and a change writes only itself" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
