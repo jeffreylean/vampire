@@ -85,3 +85,20 @@ test "a pen stroke beside the panel starts on the paper" {
         assert !s.down(pixel.pt(300.0, 400.0), 0)
     }
 }
+
+test "the moon curves to its lowest point in daylight" {
+    let p = Pane.new(.Tools)
+    Bars.new().moon(mut p, box(0.0, 0.0, 80.0, 80.0))
+    let s = pixel.Surface.new(320, 320)
+    let t = pixel.Type.new()
+    p.draw(mut s, 4.0, mut t, pixel.Pictures.new())
+    // Four rows across the last unit, from the lowest point to the right.
+    let mid = s.w / 2
+    let bottom = mid + 17 * 4
+    let last: u64 = 13 * 4
+    for y in bottom - 4..bottom {
+        let lit = [x for x in mid - 13 * 4..mid if s.px[y * s.w + x] != pixel.rgb(INK)]
+        assert lit.len() > 0 && lit.len() < last
+        last = lit.len()
+    }
+}
