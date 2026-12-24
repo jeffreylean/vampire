@@ -121,6 +121,11 @@ fn World.rest(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Clock
     }
 }
 
+fn World.press(mut w: World, label: str) needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
+    if w.p.buttons.find_index({ b => b.label == label }) is .Some(nth) { let _ = w.p.tell(.Press { nth }) }
+    w.rest()
+}
+
 fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.live = ""
     w.p = Page.new()
@@ -277,7 +282,7 @@ test "a server that has less than it had gets what the page still has to send" {
     }
 }
 
-test "things go on the shelf and come off it with all that is in them" {
+test "things go on the shelf, come off it with all that is in them, and are put back whole" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a", SHELF])
         w.agent("a", "k", [put("f", ",\"kind\":\"frame\",\"x\":0,\"y\":0,\"w\":300,\"h\":200")?, put("in", ",\"x\":50,\"y\":50,\"w\":50,\"h\":50")?, put("other", ",\"x\":600,\"y\":0")?, put("pic", ",\"kind\":\"image\",\"src\":\"0123456789abcdef0123456789abcdef.png\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
@@ -290,19 +295,16 @@ test "things go on the shelf and come off it with all that is in them" {
         }
         let shelf = w.board(SHELF)
         assert shelf.len() == 4 && w.p.bars.facts.shelf is .Some(_)
-        let frame = shelf.slots.find({ s => s.item.kind is .Frame })
-        let .Some(f) = frame else { return }
-        assert bars.thing_of(shelf, f.item.id).len() == 2
-        w.p.grant(.Unstow { id: f.item.id.clone() })
-        w.p.frame()
-        w.rest()
-        let left = w.board(SHELF)
-        assert left.len() == 2 && !left.slots.any({ s => s.item.kind is .Frame || s.item.w == 50.0 }) && w.board("a").len() == 4
-
-        // The shelf asks for its pictures while it is open, small, and once.
-        w.said = []
         let _ = w.p.tell(.Key { down: true, key: "L", code: "KeyL", mods: 1 })
         w.rest()
+        w.press("Take 2 things off the shelf")
+        let left = w.board(SHELF)
+        assert left.len() == 2 && !left.slots.any({ s => s.item.kind is .Frame || s.item.w == 50.0 }) && w.board("a").len() == 4
+        w.press("Put 2 things back on the shelf")
+        let back = w.board(SHELF)
+        assert back.len() == 4 && !shelf.slots.any({ s => back.copy_of(s.item.id) != .Some(s.item.clone()) })
+
+        // The shelf asks for its pictures while it is open, small, and once.
         assert w.p.bars.shelf && w.said.filter({ s => s.starts_with("picture shelf ") }).len() == 0
         w.p.lost("a", "0123456789abcdef0123456789abcdef.png")
         w.rest()

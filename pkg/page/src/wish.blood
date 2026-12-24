@@ -39,11 +39,7 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
             p.stowed.push(Stowed { from: p.seats[0].desk.shown.clone(), ids: move ids })
             p.fetch(SHELF)
         }
-        .Unstow { id } => if p.seat(SHELF) is .Some(i) && p.seats[i].ready {
-            let shelf = p.seats[i].desk.shown
-            let ops = shelf.drop(bars.thing_of(shelf, id))
-            p.seats[i].desk.commit(move ops)
-        }
+        .Shelve { ops } => if p.seat(SHELF) is .Some(i) && p.seats[i].ready { p.seats[i].desk.commit(ops.clone()) }
         .Follow { link } => if link.starts_with("canvas:") { p.open(link[7..].clone(), true) } else { Browser.visit(link) }
         .Upload => Browser.choose()
         .Snapshot => Browser.snap()

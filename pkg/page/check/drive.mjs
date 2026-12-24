@@ -654,8 +654,13 @@ const parts = {
     const { src } = (await has(s, second.name, all => all.length === 3)).find(i => i.kind === "image")
     await until("the picture in its folder", async () => (await fetch(`${s.url}/api/canvases/${second.name}/assets/${src}`)).ok)
     await t.move(...await t.button("Put “Corner” on the canvas"))
+    const kept = await s.items("shelf")
     await t.press("Take “Corner” off the shelf")
     await one(s, "shelf", i => i.kind === "image", "only the picture to be left on the shelf")
+    await t.still()
+    await shots(t, "taken-off")
+    await t.press("Put “Corner” back on the shelf")
+    assert.deepEqual(await has(s, "shelf", all => all.length === 3), kept)
     await t.press("Close the shelf")
 
     await t.press("Canvases")
