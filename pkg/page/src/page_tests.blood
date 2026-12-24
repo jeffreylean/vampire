@@ -330,6 +330,23 @@ test "the bars show the canvas that was opened, and the field follows what is ty
     }
 }
 
+test "the bars stay where they are while the first finger is on them, and it has its tap" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        let was = w.p.bars.buttons()
+        let .Some(pen) = was.find_index({ x => x.label == "Pen" }) else { fail board.Bad { why: "no pen" } }
+        let at = board.center(was[pen].box)
+        let _ = w.p.tell(.Point { what: .Down, id: 7, by: .Touch, button: 0, x: at.x, y: at.y, press: 0.5, mods: 0, trail: [] })
+        w.p.frame()
+        assert w.p.bars.buttons() == was
+        let _ = w.p.tell(.Point { what: .Up, id: 7, by: .Touch, button: 0, x: at.x, y: at.y, press: 0.0, mods: 0, trail: [] })
+        w.p.frame()
+        assert w.p.seats[0].desk.tool is .Pen && w.p.bars.facts.touch
+    }
+}
+
 test "a new name that is still in its field is kept when another canvas opens and when the page goes" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         for last in [News.Went { name: "b" }, .Leave] {

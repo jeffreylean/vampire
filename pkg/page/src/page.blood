@@ -197,7 +197,6 @@ priv fn Page.point(mut p: Page, what: Phase, id: u32, by: By, button: u32, at: p
         .Cancel => .Cancel { id }
         .Leave => .Leave
     }
-    if what is .Down { p.bars.facts.touch = by is .Touch }
     let taken = p.bars.feed(e, mut p.seats[0].desk)
     if taken {
         if !p.over_bars { let _ = p.seats[0].desk.feed(.Leave) }
