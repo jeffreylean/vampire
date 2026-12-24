@@ -65,6 +65,23 @@ test "a page that is hidden goes on with what another left as soon as its own is
     }
 }
 
+test "what is sent isn't sent again while an entry before it is missing" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.serve_all(3)
+        let _ = w.p.tell(.Seen { on: false })
+        w.agent("a", "k", [put("x", ",\"x\":5000")?])
+        w.draw(pixel.pt(500.0, 300.0))
+        w.listen()
+        w.gone_for.clear()
+        w.serve_all(9)
+        assert !w.gone_for.any({ u => u.ends_with("/ops") })
+        w.rest()
+        assert shown(w.open_board()) == shown(w.board("a")) && w.board("a").len() == 2
+    }
+}
+
 test "a day without the server is kept, and a change writes only itself" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
