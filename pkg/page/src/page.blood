@@ -145,7 +145,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             if on { p.glass.whole = true } else { p.keep_view() }
         }
         .Leave => {
-            p.seats[0].desk.finish()
+            p.settle_words()
             p.keep_view()
         }
         .Light { dark } => if !p.lit { p.light(dark) }
@@ -333,7 +333,7 @@ fn Page.fetch(mut p: Page, name: str) needs { std.sys.Random } { if p.seat(name)
 /// Open a canvas; with `push` on, Back leads to the one open now.
 fn Page.open(mut p: Page, name: str, push: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
     if p.seats[0].name == name { return }
-    p.seats[0].desk.finish()
+    p.settle_words()
     p.keep_view()
     p.keep_unsent(0)
     let had: Option<Seat> = if p.seat(name) is .Some(i) { p.seats.try_remove(i) } else { .None }
@@ -352,6 +352,12 @@ fn Page.sit(mut p: Page, move s: Seat) {
     let rest = [x.clone() for x in p.seats if !x.name.is_empty()]
     p.seats = [move s]
     p.seats.append_move(move rest)
+}
+
+/// Nothing that is typed is lost when the open canvas is left.
+priv fn Page.settle_words(mut p: Page) {
+    p.bars.shut(mut p.seats[0].desk)
+    p.seats[0].desk.finish()
 }
 
 priv fn Page.keep_view(p: Page) needs { Browser } {

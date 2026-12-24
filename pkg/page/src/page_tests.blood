@@ -329,3 +329,23 @@ test "the bars show the canvas that was opened, and the field follows what is ty
         assert w.p.tell(.Key { down: true, key: "f", code: "KeyF", mods: 4 }) && w.p.field is .Some(g) && g.key.starts_with("bar ")
     }
 }
+
+test "a new name that is still in its field is kept when another canvas opens and when the page goes" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for last in [News.Went { name: "b" }, .Leave] {
+            let w = World.new(["a", "b"])
+            w.open("a")
+            w.rest()
+            w.p.bars.show(.Canvases, mut w.p.seats[0].desk)
+            let _ = w.p.tell(.Blur)
+            w.rest()
+            w.p.bars.type_in(.Some(.Rename), mut w.p.seats[0].desk)
+            let _ = w.p.tell(.Words { text: "Owls" })
+            w.p.frame()
+            assert w.p.bars.field() is .Some(f) && f.key == "rename" && f.text == "Owls"
+            let _ = w.p.tell(last)
+            w.rest()
+            assert w.board("a").title == "Owls" && w.board("b").title == ""
+        }
+    }
+}
