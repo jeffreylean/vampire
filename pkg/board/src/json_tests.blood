@@ -155,6 +155,33 @@ test "a deed holds only items that keep the rules" {
     assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"before\":$r,\"then\":{\"op\":\"del\",\"id\":\"a\"}}]}").starts_with("item \"a\": \"link\" is \"javascript:x\"; it can be ")
 }
 
+test "an error stays short, however long the name or the id it is about" {
+    let long = "x".repeat(200_000)
+    for op in [
+        "{\"op\":\"X\"}",
+        "{\"op\":\"del\",\"id\":\"X\"}",
+        "{\"op\":\"del\",\"id\":\"a\",\"X\":1}",
+        "{\"op\":\"set\",\"id\":\"X\",\"to\":{\"x\":\"no\"}}",
+        "{\"op\":\"set\",\"id\":\"a\",\"to\":{\"X\":1}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"X\",\"kind\":\"rect\"}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"X\",\"kind\":\"rect\",\"x\":\"no\"}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"rect\",\"X\":1}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"X\"}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"rect\",\"text\":\"a\",\"from\":\"X\"}}"
+    ] {
+        let why = refused("{\"ops\":[${op.replace("X", long)}]}")
+        assert why != "taken" && why.len() < 700
+    }
+    let more = [
+        refused("{\"ops\":[],\"$long\":1}"),
+        refused("{\"ops\":[],\"$long\":1,\"$long\":1}"),
+        refused("{\"ops\":[],\"by\":\"$long\"}"),
+        canvas_error("{\"items\":[{\"id\":\"$long\",\"kind\":\"rect\",\"x\":\"no\"}]}"),
+        deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"$long\":1}]}")
+    ]
+    for why in more { assert why != "taken" && why.len() < 700 }
+}
+
 test "sizes have limits" {
     let long = std.bytes.Bytes.new()
     for _ in 0..100_001u64 { long.push_byte('a') }

@@ -12,13 +12,15 @@ priv fn only(n: std.json.DocNode, what: str, keys: [str]) fails { Bad } {
     while it.next(n) is .Some(f) {
         let known = false
         for k in keys { known = known || f.key_eq(k) }
-        if !known { fail Bad { why: "$what has no \"${f.key_str()}\"; it has ${names_text(keys)}" } }
+        if !known { fail Bad { why: "$what has no ${quoted(f.key_str())}; it has ${names_text(keys)}" } }
     }
 }
 
 priv fn id_in(n: std.json.DocNode) -> str fails { Bad } {
     let .Some(v) = n.get("id") else { fail Bad { why: "\"id\" is missing; $ID" } }
-    v.as_str() ?? fail Bad { why: "\"id\" is ${shown(v)}; $ID" }
+    let id = v.as_str() ?? fail Bad { why: "\"id\" is ${shown(v)}; $ID" }
+    check_id(id)?
+    id
 }
 
 /// The fields named in `n`, into `i`; those that are null are in `clear`.
@@ -39,7 +41,7 @@ priv fn read_fields(n: std.json.DocNode, move i: Item, kind: Option<Kind>) -> Pa
         if at == FIELDS.len() {
             let names: Vec<str> = []
             for r in FIELDS { if may.has(r.field) { names.push(r.name.clone()) } }
-            fail Bad { why: "$what has no \"${f.key_str()}\"; it has ${names_text(names)}" }
+            fail Bad { why: "$what has no ${quoted(f.key_str())}; it has ${names_text(names)}" }
         }
         let field = FIELDS[at].field
         if f.value.is_null() {

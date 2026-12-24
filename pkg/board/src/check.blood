@@ -75,7 +75,7 @@ fn Item.keeps_rules(i: Item, has: Fields) fails { Bad } {
     }
 }
 
-priv fn check_id(id: str) fails { Bad } { if !is_id(id) { fail Bad { why: "\"id\" is ${quoted(id)}; $ID" } } }
+fn check_id(id: str) fails { Bad } { if !is_id(id) { fail Bad { why: "\"id\" is ${quoted(id)}; $ID" } } }
 
 fn check_length(name: str, text: str, most: u64) fails { Bad } { if text.len() > most { fail too_long(name, quoted(text), most) } }
 
