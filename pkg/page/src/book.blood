@@ -167,7 +167,7 @@ priv fn Seat.keep_up(mut s: Seat, sure: bool) needs { Browser } {
 }
 
 priv fn Seat.hear(mut s: Seat, k: Kept) fails { board.Bad } {
-    if !s.ready && s.desk.sync.n == 0 && !k.board.is_empty() {
+    if !s.ready && s.desk.sync.n == 0 && k.n > 0 {
         let c = board.Canvas.read(k.board)?
         s.t = c.t
         s.desk.start_from(board.Board.of(move c, s.desk.shown.measure.clone()), k.n)

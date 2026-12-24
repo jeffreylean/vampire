@@ -108,8 +108,10 @@ async function put(all) {
 }
 const nth = name => parseInt(name.slice(LEFT.length)) || 0
 const left = () => Object.keys(localStorage).filter(name => name.startsWith(LEFT)).sort((a, b) => nth(a) - nth(b))
+// What can't be kept as it is would be in the way of all that follows.
+const fits = c => c.canvas && (!c.row || c.heard >= 0) && (c.entries ?? []).every(e => e.key && e.text)
 function left_in(name) {
-  try { return JSON.parse(localStorage.getItem(name)) ?? [] } catch { return [] }
+  try { return JSON.parse(localStorage.getItem(name)).filter(fits) } catch { return [] }
 }
 const tell_all = news => news.forEach(n => tell({ Stirred: n }))
 const take_up = () => put([]).then(tell_all, () => {})

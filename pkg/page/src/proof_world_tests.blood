@@ -264,6 +264,8 @@ fn Moment.touch(mut m: Moment, p: Plan, mut t: Tab, what: Act) {
         if t.listen(p) && m.done.any({ d => d.nth == t.nth && !m.store.logs(d.key) }) { m.broken.push((.Kept, "the person is told that all is kept, and it isn't")) }
     }
     t.draws = count_of(move n)
+    // How the bars are laid out decides nothing here, and would be most of what there is to remember.
+    t.p.bars.panes.clear()
     for s in t.p.seats {
         for c in s.desk.sync.pending {
             if !m.done.any({ d => d.key == c.entry().key }) { m.done.push(Done { nth: t.nth, canvas: s.name.text.clone(), key: c.entry().key.clone() }) }

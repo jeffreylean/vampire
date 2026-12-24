@@ -210,7 +210,7 @@ const parts = {
     await t.eval(() => {
       localStorage.setItem("left/2-b", JSON.stringify([entry("a", "k2")]))
       localStorage.setItem("left/1-c", JSON.stringify([entry("a", "k1")]))
-      localStorage.setItem("left/0-a", "{rubbish")
+      for (const [i, text] of ["{rubbish", "[null]", `[{"canvas":"a","entries":123}]`, `[{"canvas":"a","row":{},"entries":[{}]}]`].entries()) localStorage.setItem(`left/0-${i}`, text)
     })
     await t.get("Stirred", () => store.append(entry("a", "k3")))
     assert.deepEqual(await t.keys("a"), ["k1", "k2", "k3"])
