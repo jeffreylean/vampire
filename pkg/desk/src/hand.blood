@@ -28,6 +28,7 @@ enum Doing {
 
 enum Click { Stay, Only { id: str }, Toggle { id: str }, Clear, Deeper, Open { link: str } }
 
+@derive(Copy)
 enum Pan {
     Still
     Drag { last: pixel.Pt, tap: Tap }

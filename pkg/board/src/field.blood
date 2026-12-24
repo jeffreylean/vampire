@@ -138,6 +138,7 @@ enum Task {
 
 struct Pass { task: Task, node: std.json.DocNode, out: std.bytes.Bytes, why: str, differs: bool }
 
+@derive(Copy)
 enum Form { Any, Path, Link, File }
 
 /// The words for an enum in JSON.
