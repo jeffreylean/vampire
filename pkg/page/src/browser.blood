@@ -14,11 +14,12 @@ pub shareable service Browser {
     /// Keep a text beyond this page, or forget it with "".
     fn keep(key: str, value: str);
     fn kept(key: str) -> str;
-    /// Hold a name for as long as this page lives.
+    /// Hold a name for as long as this page lives, and hand in the trays of pages that don't live any
+    /// more as `News.Left`: a tray is named after its page, with a dot and a number behind it.
     fn hold(name: str);
-    /// Hand in the kept texts whose keys start so and whose last part no living page holds, now or
-    /// once its page is gone. Each is forgotten when it is accepted.
-    fn claim(stem: str);
+    /// Change a tray, which outlives this page. After a change that failed, and was told as
+    /// `News.Unkept`, the tray takes only one that is `whole`.
+    fn store(c: Change);
     fn address(name: str, push: bool);
     fn title(text: str);
     /// Tell the person: on the page, or with `quiet` only to those who have it read to them.
@@ -90,7 +91,7 @@ shareable extern service Js {
     fn kept(key: [u8]) -> u32 = "host_kept";
     fn read(mut out: [u8]) = "host_read";
     fn hold(name: [u8]) = "host_hold";
-    fn claim(stem: [u8]) = "host_claim";
+    fn store(json: [u8]) = "host_store";
     fn address(name: [u8], push: u32) = "host_address";
     fn title(text: [u8]) = "host_title";
     fn say(text: [u8], quiet: u32) = "host_say";
@@ -123,7 +124,7 @@ pub layer Browser.Live: Browser needs { Js } {
         std.text.from_utf8_lossy(out)
     }
     fn hold(name: str) { Js.hold(name) }
-    fn claim(stem: str) { Js.claim(stem) }
+    fn store(c: Change) { Js.store(std.json.encode(c)) }
     fn address(name: str, push: bool) { Js.address(name, bit(push)) }
     fn title(text: str) { Js.title(text) }
     fn say(text: str, quiet: bool) { Js.say(text, bit(quiet)) }
@@ -161,7 +162,7 @@ pub layer Browser.Random: std.sys.Random needs { Js } {
 pub shareable service Asked {
     fn take() -> Vec<str>;
     /// The kept texts, as `key=value`.
-    fn store() -> Vec<str>;
+    fn texts() -> Vec<str>;
 }
 
 struct Memory { asked: Vec<str>, kept: Map<str, str> }
@@ -174,7 +175,7 @@ priv fn note(m: std.sync.Shared<std.sync.Mutex<Memory>>, line: str) { m.with_mut
 pub layer Browser.Memory: Browser, Asked {
     let m: std.sync.Shared<std.sync.Mutex<Memory>> = Memory.new()
     fn take() -> Vec<str> { m.with_mutex(|mut s: Memory| -> Vec<str> { std.mem.take(mut s.asked) }) }
-    fn store() -> Vec<str> { m.with_mutex(|mut s: Memory| -> Vec<str> { ["$k=${s.kept.get(k) ?? ""}" for k in s.kept.keys()] }) }
+    fn texts() -> Vec<str> { m.with_mutex(|mut s: Memory| -> Vec<str> { ["$k=${s.kept.get(k) ?? ""}" for k in s.kept.keys()] }) }
     fn keep(key: str, value: str) { m.with_mutex(|mut s: Memory| { if value.is_empty() { let _ = s.kept.remove(key) } else { s.kept.insert(key.clone(), value.clone()) } }) }
     fn kept(key: str) -> str { m.with_mutex(|mut s: Memory| -> str { s.kept.get(key) ?? "" }) }
     fn show(_s: pixel.Surface, _c: pixel.Clip) { () }
@@ -182,7 +183,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn ask(id: u32, url: str, body: Option<str>) { note(m, "ask $id $url ${body ?? ""}") }
     fn follow(url: str) { note(m, "follow $url") }
     fn hold(name: str) { note(m, "hold $name") }
-    fn claim(stem: str) { note(m, "claim $stem") }
+    fn store(c: Change) { note(m, "store ${std.json.encode(c)}") }
     fn address(name: str, push: bool) { note(m, "address $name $push") }
     fn title(text: str) { note(m, "title $text") }
     fn say(text: str, _quiet: bool) { note(m, "say $text") }

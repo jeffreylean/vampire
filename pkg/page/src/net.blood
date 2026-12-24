@@ -220,7 +220,6 @@ priv fn Page.read(mut p: Page, i: u64, text: str) needs { Browser, std.sys.Clock
     if p.seats[i].told.n > 0 { p.seats[i].compare() }
     if p.seats[i].name.is_shelf() { p.bars.facts.shelf = .None }
     if had { let _ = p.seats[i].resume(left) } else { p.seats[i].look() }
-    Browser.claim("unsent/${p.seats[i].name.text}/")
     if i == 0 { p.show_seat() }
 }
 
@@ -231,34 +230,12 @@ priv fn Seat.resume(mut s: Seat, text: str) -> bool {
     } catch { board.Bad { .. } => false }
 }
 
-/// Take up what a page that is gone left unsent. A canvas that isn't at hand is fetched first, and
-/// claims it then.
-fn Page.take_up(mut p: Page, key: str, text: str) -> bool needs { Browser, std.sys.Random } {
-    let parts = key.split("/")
-    if parts.len() != 3 { return false }
-    let .Some(name) = Name.of(parts[1]) else { return false }
-    p.fetch(name)
-    let i = p.seat(name) ?? 0
-    if !p.seats[i].ready || p.seats[i].desk.sync.pending.len() > 0 || !p.seats[i].resume(text) { return false }
-    p.keep_unsent(i)
-    true
-}
-
-/// Keep what the server hasn't answered, whenever it is something else than before.
-fn Page.keep_unsent(mut p: Page, i: u64) needs { Browser } {
-    let all = p.seats[i].desk.sync.pending
-    let mark = if all.len() == 0 { "" } else { "${all.len()} ${all[0].entry().key} ${all[all.len() - 1].entry().key}" }
-    if mark == p.seats[i].mark { return }
-    Browser.keep("unsent/${p.seats[i].name.text}/${p.tab}", if mark.is_empty() { "" } else { p.seats[i].desk.unsent() })
-    p.seats[i].mark = move mark
-}
-
 /// A canvas isn't there, or not any more. What wasn't sent to it stays kept.
 priv fn Page.gone(mut p: Page, name: Name) needs { Browser, std.sys.Clock, std.sys.Random } {
     let .Some(i) = p.seat(name) else { return }
     let title = p.seats[i].desk.shown.title.clone()
     let was = p.seats[i].ready
-    let _ = p.seats.try_remove(i)
+    p.let_go(i)
     if i > 0 { return }
     if was { Browser.say("“${if title.is_empty() { name.text } else { title }}” was moved to the trash.", false) } else { say_none(name.text) }
     p.elsewhere()
@@ -267,7 +244,7 @@ priv fn Page.gone(mut p: Page, name: Name) needs { Browser, std.sys.Clock, std.s
 priv fn Page.elsewhere(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
     let next = p.seats.find_index { s => s.ready && !s.name.is_shelf() }
     let name = if next is .Some(i) { p.seats[i].name.clone() } else { Name.none() }
-    p.sit(Seat.new(Name.none()))
+    p.sit(Seat.new(Name.none(), ""))
     Browser.keep("last", "")
     if !name.is_none() { p.open(name, false) }
 }
@@ -302,7 +279,7 @@ priv fn link_items(mut d: desk.Desk, ids: Vec<str>, link: str, title: str) {
 
 priv fn Page.trashed(mut p: Page, name: Name) needs { Browser, std.sys.Clock, std.sys.Random } {
     if p.seat(name) is .Some(i) {
-        let _ = p.seats.try_remove(i)
+        p.let_go(i)
         if i == 0 { p.elsewhere() }
     }
     p.ask(Name.none(), .List, "", .None)

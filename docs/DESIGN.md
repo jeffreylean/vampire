@@ -308,7 +308,7 @@ waits: what comes of a thing asked is told later.
 
 The JavaScript in `web/` is the other side of the service, and decides nothing that Blood could:
 `hand.js` has pointers, wheels and keys, `field.js` the text field, `clip.js` the clipboard, files,
-pictures, the camera and letters, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
+pictures, the camera and letters, `store.js` what is kept for the server, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
 `vampire.do("…")` in the console, or in a script, asks for what `Page.order` lists.
 
 **Events** go to `Bars.feed` first, then to `Desk.feed` if the bars leave them. What the desk asks
@@ -365,10 +365,17 @@ Copied items go on the clipboard at once. A picture of them follows if four mill
 the canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first,
 as the server's names are: a text that can't be one goes into no request and isn't kept.
 
-**What the browser keeps**, in `localStorage`: the camera of each canvas (`view/<name>`), the canvas used
-last (`last`), the light once it is chosen (`light`), and requests not yet answered
-(`unsent/<name>/<tab>`). A tab holds a Web Lock with its name for as long as it lives. Another page takes up
-what a tab left only once it gets that lock, so it is sent once, whichever tab was closed.
+**What the browser keeps.** The camera of each canvas (`view/<name>`), the canvas used last (`last`) and the
+light once it is chosen (`light`) are in `localStorage`. What waits for the server is in IndexedDB, which
+has room for days of it. There each page has a *tray* for each canvas it writes to, with a record to each line
+of `Desk.unsent_lines`, so a change writes only what is new. A change to a tray is made whole or not at all.
+When there is no room for one the tray stays as it was, the person is told, and all of it is written again
+at the next change or after a while.
+
+A page holds a Web Lock with its name for as long as it lives. When a page is gone one of the others gets the
+lock, whether it was open or is opened later, and goes on with the trays where they are. Nothing is moved, so
+there is no moment when the only copy is in a page. A desk goes on with one tray at a time, once
+it has nothing of its own to send. A tray whose canvas isn't there stays, for when it is there again.
 
 **A picture a canvas lacks**, because its item was pasted or came from the shelf, is looked for on the shelf
 and in the other canvases, and copied from there. A picture larger than the server takes is made smaller

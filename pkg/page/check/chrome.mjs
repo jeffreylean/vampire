@@ -109,6 +109,14 @@ export async function tab(browser, url, { w = 1600, h = 900, dpr = 0, at: [left,
     await until("the page to start", () => t.eval(() => !!window.vampire && location.hash.length > 1 && document.title !== "").catch(() => false))
     await t.still()
   }
+  /** What the browser keeps for the server: the lines of each tray, by name. */
+  t.kept = () => t.eval(async () => {
+    const done = asked => new Promise((yes, no) => { asked.onsuccess = () => yes(asked.result); asked.onerror = no })
+    const lines = (await done(indexedDB.open("vampire"))).transaction("lines").objectStore("lines"), out = {}
+    const [keys, texts] = await Promise.all([done(lines.getAllKeys()), done(lines.getAll())])
+    keys.forEach(([tray, canvas, name], i) => { (out[`${canvas} ${tray}`] ??= {})[name] = texts[i] })
+    return Object.entries(out).map(([tray, lines]) => ({ tray, lines }))
+  })
   t.name = () => t.eval(() => decodeURIComponent(location.hash.slice(1)))
   // Two frames, so that what was asked for is on the screen.
   t.still = () => t.eval(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))))

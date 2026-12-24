@@ -38,6 +38,8 @@ async function canvas(s, b, items = [], how = {}) {
   return { t, name }
 }
 
+const without_server = t => t.errors.filter(e => !/ERR_CONNECTION_REFUSED|ERR_INCOMPLETE_CHUNKED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE/.test(e))
+
 /** A file with a picture of one colour. */
 async function red(t, w, h) {
   const file = join(folder(), "red.png")
@@ -435,7 +437,7 @@ const parts = {
     await strokes(4, 300)
     await wait(700)
     assert.match(await t.eval(() => document.getElementById("say").textContent), /isn't answering/)
-    assert.equal(await t.eval(() => Object.keys(localStorage).filter(k => k.startsWith("unsent/")).length), 1)
+    assert.equal((await t.kept()).length, 1)
     const again = await serve(program, web, { data: s.data, port: s.port })
     await has(again, name, all => all.length === 7)
     // The first entry is the canvas's title.
@@ -446,7 +448,7 @@ const parts = {
     await post(again, name, put({ id: "z", x: 700, y: 300, fill: "solid" }))
     const ground = await t.pixel(1200, 700)
     await until("the stream to come back", async () => await t.pixel(800, 320) !== ground)
-    await until("nothing to be left", () => t.eval(() => !Object.keys(localStorage).some(k => k.startsWith("unsent/"))))
+    await until("nothing to be left", async () => !(await t.kept()).length)
 
     // The page closes with something unsent. It is sent from another tab once the server is back,
     // whatever canvas that tab is on.
@@ -459,10 +461,32 @@ const parts = {
     await has(rest, name, all => all.length === 10)
     await wait(300)
     assert.equal((await rest.log(name)).length, 11)
-    await until("nothing to be left", () => v.eval(() => !Object.keys(localStorage).some(k => k.startsWith("unsent/"))))
+    await until("nothing to be left", async () => !(await v.kept()).length)
     assert.deepEqual([...u.errors, ...v.errors], [])
-    t.errors = t.errors.filter(e => !/ERR_CONNECTION_REFUSED|ERR_INCOMPLETE_CHUNKED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE/.test(e))
+    t.errors = without_server(t)
     return t
+  },
+
+  // A tab whose browser was full for a while leaves something to one that stays open.
+  async trays(s, b) {
+    const { t, name } = await canvas(s, b), u = await tab(b, `${s.url}/#${name}`)
+    const drawn = async () => (await t.kept()).flatMap(k => Object.keys(k.lines)).filter(name => /^\w+-\d+$/.test(name)).length
+    await s.kill()
+    await t.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize: 1 })
+    for (const y of [60, 160]) {
+      await t.key("r")
+      await t.drag(60, y, 160, y + 60)
+    }
+    await until("the page to say so", () => t.eval(() => /no room left/.test(document.getElementById("say").textContent)))
+    assert.equal(await drawn(), 0)
+    await t.send("Storage.overrideQuotaForOrigin", { origin: s.url })
+    await until("all to be kept", async () => await drawn() === 2)
+    await t.close()
+    const again = await serve(program, web, { data: s.data, port: s.port })
+    await has(again, name, all => all.length === 2)
+    await until("nothing to be left", async () => !(await u.kept()).length)
+    u.errors = without_server(u)
+    return u
   },
 
   async canvases(s, b) {

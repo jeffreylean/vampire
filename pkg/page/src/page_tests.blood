@@ -13,14 +13,41 @@ layer Draws: std.sys.Random {
     }
 }
 
-struct World { p: Page, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32>, since: u64 }
+/// The browser's store as `web/store.js` keeps it, which can be full. `failed` are the trays that a
+/// change of this page's couldn't be kept in.
+struct Store { trays: Map<(str, str), Map<str, str>>, full: bool, failed: Set<(str, str)> }
+
+fn Store.new() -> Store { Store { trays: Map.new(), full: false, failed: Set.new() } }
+
+/// Answers whether the change was kept, or needn't be.
+fn Store.change(mut s: Store, c: Change) -> bool {
+    let at = (c.canvas.clone(), c.tray.clone())
+    if c.whole { let _ = s.failed.remove(at) } else if s.failed.contains(at) { return true }
+    if s.full && c.add.len() > 0 {
+        s.failed.insert(at)
+        return false
+    }
+    let lines: Map<str, str> = if c.whole { Map.new() } else { s.trays.remove(at) ?? Map.new() }
+    if c.whole { let _ = s.trays.remove(at) }
+    for name in c.drop { let _ = lines.remove(name) }
+    for x in c.add { lines.insert(x.name.clone(), x.text.clone()) }
+    if lines.len() > 0 { s.trays.insert(at, move lines) }
+    true
+}
+
+fn Store.has(s: Store, canvas: str) -> bool { s.trays.keys().any({ k => k.0 == canvas }) }
+
+/// What is told of the trays of every page but one.
+fn Store.left(s: Store, but: str) -> Vec<News> { [News.Left { canvas: k.0.clone(), tray: k.1.clone(), lines: [Kept { name: name.clone(), text: text.clone() } for (name, text) in (s.trays.get(k) ?? Map.new()).entries()] } for k in s.trays.keys() if !k.1.starts_with("$but.")] }
+
+struct World { p: Page, store: Store, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32>, since: u64 }
 
 fn put(id: str, more: str) -> board.Op fails { board.Bad } { board.Canvas.read("{\"items\":[{\"id\":\"$id\"$more}]}")?.items.map({ i => board.Op.Put { item: i.clone(), top: false } })[0].clone() }
 
 fn World.new(names: Vec<str>) -> World needs { std.sys.Random } {
     let logs: Map<str, Vec<board.Entry>> = Map.new()
     for n in names { logs.insert(n.clone(), []) }
-    World { p: Page.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "", drawn_at: [], since: 0 }
+    World { p: Page.new(), store: Store.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "", drawn_at: [], since: 0 }
 }
 
 /// Write to a canvas's log, once for each key, and tell the page if it follows that canvas.
@@ -98,8 +125,13 @@ fn World.listen(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Ran
         } else if line.starts_with("follow ") {
             w.live = if line.len() > 7 { line.split("/")[3].clone() } else { "" }
             if !w.live.is_empty() { w.greet() }
-        } else if line.starts_with("claim ") { w.hand_in(line[6..].clone()) } else { w.said.push(line.clone()) }
+        } else if line.starts_with("store ") { w.keep(line) } else { w.said.push(line.clone()) }
     }
+}
+
+fn World.keep(mut w: World, line: str) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let .Some(c) = told<Change>(line["store ".len()..]) else { return }
+    if !w.store.change(c) { let _ = w.p.tell(.Unkept { canvas: c.canvas.clone(), tray: c.tray.clone() }) }
 }
 
 fn last_t(log: Vec<board.Entry>) -> u64 { if log.is_empty() { 0 } else { log[log.len() - 1].t } }
@@ -107,15 +139,6 @@ fn last_t(log: Vec<board.Entry>) -> u64 { if log.is_empty() { 0 } else { log[log
 fn World.greet(mut w: World) needs { Browser, std.sys.Clock, std.sys.Random } {
     let log = w.logs.get(w.live) ?? []
     let _ = w.p.tell(.Stream { event: "at", text: "{\"n\":${log.len()},\"t\":${last_t(log)}}" })
-}
-
-/// What pages that are gone kept, as the browser hands it in.
-fn World.hand_in(mut w: World, stem: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    for line in Asked.store() {
-        let cut = line.find("=") ?? 0
-        let key = line[0..cut].clone()
-        if key.starts_with(stem) && !key.ends_with("/${w.p.tab}") && w.p.tell(.Left { key: key.clone(), text: line[cut + 1..].clone() }) { Browser.keep(key, "") }
-    }
 }
 
 /// Answer all that is asked. With dice, some requests get lost, and some of the answers.
@@ -146,8 +169,21 @@ fn World.press(mut w: World, label: str) needs { Browser, Asked, std.sys.Clock, 
     w.rest()
 }
 
+/// A page in place of the one there was, whose trays are handed in.
 fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
+    w.start(name)
+    w.hand_in()
+}
+
+fn World.hand_in(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
+    for news in w.store.left(w.p.tab) { let _ = w.p.tell(news) }
+    w.listen()
+}
+
+fn World.start(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.live = ""
+    for line in Asked.take() { if line.starts_with("store ") { w.keep(line) } }
+    w.store.failed.clear()
     w.p = Page.new()
     let _ = w.p.tell(.Size { w: 1200.0, h: 800.0, wide: 120, high: 80, dpr: 0.1 })
     let _ = w.p.tell(.Open { name: name.clone(), dark: false })
@@ -213,7 +249,7 @@ test "nothing drawn is lost or doubled, whatever happens to the server, the stre
         assert w.p.seats[0].desk.sync.pending.len() == 0 && !w.p.net.away
         assert shown(w.open_board()) == shown(w.board("a"))
         assert w.board("a").slots.filter({ s => s.item.by == "me" }).len() == drawn
-        assert !Asked.store().any({ s => s.starts_with("unsent/") })
+        assert w.store.trays.len() == 0
     }
 }
 
@@ -260,7 +296,7 @@ test "a canvas that is thrown away elsewhere is left, and what wasn't sent stays
         let _ = w.p.tell(.Stream { event: "gone", text: "" })
         assert w.p.seats[0].name.text != "a"
         w.rest()
-        assert w.p.seats[0].name.text == "b" && w.heard("say “a” was moved to the trash.") && Asked.store().any({ s => s.starts_with("unsent/a/") })
+        assert w.p.seats[0].name.text == "b" && w.heard("say “a” was moved to the trash.") && w.store.has("a")
     }
 }
 
@@ -410,7 +446,7 @@ test "an address that can't be a canvas's name is said, and goes into no request
             }
             w.p.grant(.Follow { link: "canvas:$odd" })
             w.rest()
-            assert w.p.seats[0].name.text == "plan" && Asked.store().contains("last=plan")
+            assert w.p.seats[0].name.text == "plan" && Asked.texts().contains("last=plan")
             assert !w.gone_for.any({ s => s.contains(odd) })
         }
     }

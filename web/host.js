@@ -3,6 +3,7 @@
 import { bytes, call, memory, open, tell, words } from './wasm.js'
 import { listen } from './hand.js'
 import { field, typing } from './field.js'
+import * as store from './store.js'
 import { art, choose, copy, file, glyph, paste, picture, snap, watch } from './clip.js'
 
 const canvas = document.getElementById('canvas')
@@ -55,37 +56,8 @@ function follow(url) {
 }
 
 const kept = localStorage
-let full = false
 function keep(key, value) {
-  try {
-    if (value) kept.setItem(key, value); else kept.removeItem(key)
-    full = false
-  } catch {
-    if (!full) say('This browser has no room left to keep changes. They are lost if the page closes before the server has them.')
-    full = true
-  }
-}
-
-// A lock is let go when its page is gone, however that came about.
-const waiting = new Set()
-const locks = navigator.locks
-function claim(stem) {
-  for (const key of Object.keys(kept)) {
-    if (!key.startsWith(stem) || waiting.has(key)) continue
-    waiting.add(key)
-    const take = () => {
-      waiting.delete(key)
-      const text = kept.getItem(key)
-      if (text && tell({ Left: { key, text } })) kept.removeItem(key)
-    }
-    const page = key.slice(key.lastIndexOf('/') + 1)
-    if (page === mine) waiting.delete(key); else if (locks) locks.request(page, take); else take()
-  }
-}
-let mine
-function hold(name) {
-  mine = name
-  locks?.request(name, () => new Promise(() => {}))
+  try { if (value) kept.setItem(key, value); else kept.removeItem(key) } catch {}
 }
 
 function address(name, push) {
@@ -160,8 +132,8 @@ const host = {
   host_keep: (k, kn, v, vn) => keep(words(k, kn), words(v, vn)),
   host_kept: (k, kn) => (read = new TextEncoder().encode(kept.getItem(words(k, kn)) ?? '')).length,
   host_read: (at, n) => bytes(at, n).set(read),
-  host_hold: (a, n) => hold(words(a, n)),
-  host_claim: (a, n) => claim(words(a, n)),
+  host_hold: (a, n) => void store.hold(words(a, n)),
+  host_store: (a, n) => store.change(JSON.parse(words(a, n))),
   host_address: (a, n, push) => address(words(a, n), push),
   host_title: (a, n) => { document.title = words(a, n) || 'Vampire' },
   host_say: (a, n, quiet) => say(words(a, n), quiet),
@@ -192,9 +164,9 @@ async function begin() {
   // A function that adds four numbers at once: without such, nothing here runs.
   const four = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11)
   if (!globalThis.WebAssembly || !WebAssembly.validate(four)) return window.fail('This browser can’t run Vampire: it has no WebAssembly with SIMD. A newer one has.')
-  const [made, ...fonts] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf')])
+  const [made, plain, bold, book] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf'), store.open()])
   open(made.instance)
-  for (const f of fonts) call('font', new Uint8Array(f))
+  for (const f of [plain, bold, book]) call('font', new Uint8Array(f))
   window.vampire = { do: what => tell({ Do: { what } }) }
   listen(canvas)
   const motion = matchMedia('(prefers-reduced-motion: reduce)')

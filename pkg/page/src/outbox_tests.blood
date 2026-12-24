@@ -1,0 +1,84 @@
+namespace page
+
+fn World.serve_all(mut w: World, times: u64) needs { Browser, Asked, std.sys.Clock, std.sys.Random } { for _ in 0..times { w.serve(mut Dice { left: 0 }, true) } }
+
+/// Draw without a server, which gets and answers nothing.
+fn World.draw_alone(mut w: World, times: u64) needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
+    for k in 0..times {
+        w.draw(pixel.pt(400.0 + (k % 20).to_f32(), 200.0 + (k / 20).to_f32()))
+        w.listen()
+        for line in std.mem.take(mut w.asks) { w.p.answer((std.num.parse_u64(line.split(" ")[0]) ?? 0).to_u32(), 0, "") }
+        w.listen()
+        pass(20)
+    }
+}
+
+test "what a page takes over stays kept until the server has it, also in a browser that is full" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a", "b"])
+        w.open("a")
+        w.rest()
+        w.draw_alone(3)
+        w.store.full = true
+        for name in ["a", "b", "a"] {
+            w.open(name)
+            w.serve_all(2)
+        }
+        w.open("b")
+        w.rest()
+        assert w.board("a").len() == 3 && w.store.trays.len() == 0
+    }
+}
+
+test "a page that stays open takes up what others leave, after what it has to send itself" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a", "b"])
+        for _ in 0..2u64 {
+            w.start("a")
+            w.serve_all(3)
+            w.draw_alone(2)
+        }
+        w.start("a")
+        w.serve_all(3)
+        w.draw_alone(1)
+        w.hand_in()
+        assert w.open_board().len() == 1
+        w.rest()
+        assert shown(w.open_board()) == shown(w.board("a")) && w.board("a").len() == 5 && w.store.trays.len() == 0
+    }
+}
+
+test "a day without the server is kept, and a change writes only itself" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        w.draw_alone(60)
+        w.draw(pixel.pt(700.0, 500.0))
+        let last = starting(Asked.take(), "store ")
+        assert last.len() == 1 && told<Change>(last[0]["store ".len()..]) is .Some(c) && c.add.len() == 2 && c.drop.len() == 0
+        w.keep(last[0])
+        w.open("a")
+        w.rest()
+        assert w.board("a").len() == 61 && w.store.trays.len() == 0
+    }
+}
+
+test "a browser that is full says so once, and keeps all there is once it has room" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        w.draw_alone(1)
+        w.store.full = true
+        w.draw_alone(3)
+        assert starting(w.said, "say This browser has no room").len() == 1 && w.store.has("a")
+        w.store.full = false
+        pass(6000)
+        w.p.frame()
+        w.listen()
+        w.open("a")
+        w.rest()
+        assert w.board("a").len() == 4 && w.store.trays.len() == 0
+    }
+}
