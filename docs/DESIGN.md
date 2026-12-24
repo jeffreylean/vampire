@@ -384,12 +384,17 @@ left off, and its own undo, tool and selection stay; what another page had done 
 A tray whose canvas isn't there stays, for when it is there again.
 What waits for a canvas that is copied goes into a tray of the copy too.
 What a request changes is kept before the request leaves, so that whoever goes on with a tray knows what the
-server may have.
-`pkg/page/src/proof_tests.blood` proves this for up to two pages at once and three after one another, one or
-two things done, a browser that may be full at any write, requests and answers that are lost or late, and
-pages that close at any time: what is done is on the server or kept, or the person is told that it isn't;
-what was kept stays kept; nothing is there twice; and all of it gets there once some answers come through.
-It takes a change to a tray as made at once, and a page as out of sight, so that it hears nothing by itself.
+server may have. Without room it leaves all the same. If that was an undo, the page closes, and the request
+gets there only after another page has gone on with the tray, that page may show something else than the server
+has until it reads the canvas again.
+`pkg/page/src/proof_tests.blood` proves this for up to two pages at once and three after one another, and one or
+two things done. The browser may be full at any write, requests and answers may be lost or late, and pages may
+close at any time, also between two things that one step asks for. Meanwhile someone else may write, and another
+canvas may come in place of the one there was. What is done is on the server or kept, or the person is told that
+it isn't; what was kept stays kept; nothing is there twice; and all of it gets there once some answers come
+through. An undo takes back what it is for and nothing that someone else wrote, but for the known gap. A page
+that has heard all there is shows what the server has, and one in sight hears it.
+The proof takes a change to a tray as made at once.
 
 **Pictures** are put down at once, with the server there or not. The page names a picture as the server
 does, by a hash of its bytes, so its item needs no answer. Whatever puts a picture on a canvas (a file, a
