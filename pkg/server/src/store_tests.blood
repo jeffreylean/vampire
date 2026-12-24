@@ -362,6 +362,8 @@ test "the shelf is there for whoever asks but not in the list, and a canvas titl
         chmod("700", making)?
         assert ids(after.open[after.at("shelf")?]).is_empty()
         assert count("${tmp.path()}/trash", "shelf")? == 1
+        after.trash("shelf")?
+        assert count("${tmp.path()}/trash", "shelf")? == 2
     }
 }
 
