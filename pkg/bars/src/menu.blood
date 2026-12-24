@@ -212,7 +212,7 @@ priv fn Bars.menu(b: Bars, d: desk.Desk, name: Name, m: Menu, place: |f32, f32| 
     }
     let sheet = box(at.x, at.y, WIDE, h)
     b.back(mut p, sheet, 12.0)
-    b.roll(mut p, inset(sheet, 1.0), full, by)
+    b.roll(mut p, sheet.y, full, by)
     move p
 }
 

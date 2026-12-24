@@ -144,7 +144,7 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
     }
     let sheet = box(x, top, w, from + h - top)
     b.back(mut p, sheet, 12.0)
-    b.roll(mut p, box(x + 1.0, from, w - 2.0, h - 1.0), full, by)
+    b.roll(mut p, from, full, by)
     move p
 }
 
@@ -207,7 +207,7 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     }
     let sheet = box(at.x, at.y, w, from + h - at.y)
     b.back(mut p, sheet, 14.0)
-    b.roll(mut p, box(sheet.x + 1.0, from, w - 2.0, h - 1.0), full, by)
+    b.roll(mut p, from, full, by)
     move p
 }
 
@@ -309,7 +309,7 @@ priv fn Bars.keys(b: Bars, d: desk.Desk, f: Front) -> Pane {
     }
     let sheet = box(at.x, at.y, w, from + h - at.y)
     b.back(mut p, sheet, 14.0)
-    b.roll(mut p, box(at.x + 1.0, from, w - 2.0, h - 1.0), full, by)
+    b.roll(mut p, from, full, by)
     move p
 }
 

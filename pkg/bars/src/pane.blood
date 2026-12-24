@@ -83,12 +83,22 @@ fn Bars.back(b: Bars, mut p: Pane, at: pixel.Box, radius: f32) {
     ]
 }
 
-fn Bars.roll(b: Bars, mut p: Pane, at: pixel.Box, full: f32, by: f32) {
-    p.roll = .Some(Roll { box: at, full })
-    for c in mut p.coats { if c.rolls { c.clip = .Some(if c.clip is .Some(a) { shared(a, at) } else { at }) } }
-    if full <= at.h + 2.5 { return }
-    let long = (at.h * at.h / full).max(24.0)
-    let y = at.y + (at.h - long) * by / (full - at.h)
+fn Bars.roll(b: Bars, mut p: Pane, from: f32, full: f32, by: f32) {
+    let end = p.box.y + p.box.h
+    let height = end - from
+    let travel = (full - height).max(0.0)
+    // Keep a cut row clear of the corners. At either end the list has its own padding.
+    let at = inset(p.box, 1.0)
+    let top = from.max(at.y).max(p.box.y + by.min(EDGE))
+    let bottom = end - (if p.name is .Panel { 1.0 } else { (travel - by).min(EDGE).max(1.0) })
+    let visible = box(at.x, top, at.w, (bottom - top).max(0.0))
+    p.roll = .Some(Roll { box: visible, full: travel + visible.h })
+    for c in mut p.coats { if c.rolls { c.clip = .Some(if c.clip is .Some(a) { shared(a, visible) } else { visible }) } }
+    if travel <= 2.5 { return }
+    let track = shared(box(at.x, from, at.w, height), inset(p.box, if p.name is .Sub { 8.0 } else { 18.0 }))
+    let long = (track.h * height / full).max(24.0).min(track.h)
+    if long <= 4.0 { return }
+    let y = track.y + (track.h - long) * by / travel
     p.coats.push(blank(false))
     p.fill(box(p.box.x + p.box.w - 5.0, y + 2.0, 3.0, long - 4.0), 1.5, b.engraving())
 }
@@ -259,7 +269,7 @@ fn Pane.draw(p: Pane, mut s: pixel.Surface, dpr: f32, mut t: pixel.Type, pics: p
     let all = s.clip
     for c in p.coats {
         if c.clip is .Some(k) {
-            s.clip_to(k, pixel.View { cam: pixel.pt(0.0, 0.0), k: dpr })
+            s.set_clip(k.x * dpr, k.y * dpr, k.w * dpr, k.h * dpr)
             s.clip = pixel.Clip { x0: pixel.most(s.clip.x0, all.x0), y0: pixel.most(s.clip.y0, all.y0), x1: pixel.least(s.clip.x1, all.x1), y1: pixel.least(s.clip.y1, all.y1) }
         }
         if s.clip.x1 > s.clip.x0 && s.clip.y1 > s.clip.y0 { for q in c.plates { s.plate(q, pixel.View { cam: pixel.pt(-c.at.x / c.k, -c.at.y / c.k), k: c.k * dpr }, mut t, pics) } }

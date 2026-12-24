@@ -175,7 +175,7 @@ fn Bars.panel(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Option<Pane> {
     if named { b.say(mut p, what, EDGE + 42.0, mid - 10.0, 11.0, 1, b.ruby()) }
     b.heading(mut p, if named { title.clone() } else { what.clone() }, EDGE + 16.0, mid + (if named { 9.0 } else { 0.0 }), sheet.w - 76.0)
     b.icon_tap(mut p, .Close, Tap { does: .Low, label: "Close the style", box: box(sheet.x + sheet.w - TAP - 6.0, mid - 22.0, TAP, TAP) }, .Bar)
-    b.roll(mut p, box(sheet.x + 1.0, y + head + 1.0, sheet.w - 2.0, h - head - 2.0), b.panel_high, by)
+    b.roll(mut p, y + head, b.panel_high, by)
     .Some(move p)
 }
 
