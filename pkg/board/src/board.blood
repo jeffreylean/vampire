@@ -201,16 +201,6 @@ priv fn Board.settle(mut b: Board, move moved: Set<str>) -> Vec<str> {
     move ids
 }
 
-/// What a canvas showed at a time.
-pub fn replay(entries: Vec<Entry>, t: u64, move measure: pixel.Measure) -> Board {
-    let b = Board.new(move measure)
-    for e in entries {
-        if e.t > t { break }
-        let _ = b.apply(e.ops)
-    }
-    move b
-}
-
 priv fn named(ops: Vec<Op>) -> Set<str> {
     let out: Set<str> = Set.new()
     for o in ops {
@@ -301,5 +291,7 @@ pub fn Board.reset_to(mut b: Board, truth: Board, ids: Vec<str>) -> Vec<str> {
         if !done.insert(id.clone()) { continue }
         back.push(if truth.copy_of(id) is .Some(i) { .Put { item: move i, top: false } } else { .Del { id: id.clone() } })
     }
-    b.apply(back)
+    let changed = b.apply(back)
+    b.highest_ever = truth.highest_ever
+    move changed
 }

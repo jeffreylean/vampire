@@ -70,11 +70,11 @@ test "the desk sets every link that is read, and tells about any other" {
             let typed = anything_typed(mut t)
             h.d.set_link(typed, "")
             let had = h.item("a").link
-            let sent = h.answers()
+            let sent = h.lands()?
             match read_link(typed) {
-                .Link { to, .. } => had == "$to" && sent == [""] && h.told() == 0
+                .Link { to, .. } => had == "$to" && sent == 1 && h.told() == 0
                 .Words if typed.trim().is_empty() => had == "" && h.told() == 0
-                _ => had == "" && sent.len() == 0 && h.told() == 1
+                _ => had == "" && sent == 0 && h.told() == 1
             }
         }
     }
@@ -85,7 +85,7 @@ test "text that is pasted links only when it is an address and nothing else" {
         for q in [("https://example.com/a", "https://example.com/a"), ("HTTP://example.com", "http://example.com"), ("https://example.com is down", ""), ("https://a.b\nhttps://c.d", ""), ("main.go:12", ""), ("notes.txt", ""), ("https://", "")] {
             let h = sit(PAIR, 1.0)?
             h.d.paste(q.0, h.d.free_spot())
-            assert h.one().text == q.0 && h.one().link == q.1 && h.answers() == [""] && h.told() == 0
+            assert h.one().text == q.0 && h.one().link == q.1 && h.lands()? == 1 && h.told() == 0
         }
     }
 }

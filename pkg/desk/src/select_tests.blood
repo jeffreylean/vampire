@@ -268,9 +268,8 @@ test "a move along one axis leaves the other to whoever changes it meanwhile" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
         h.drag(50.0, 30.0, 90.0, 30.0, NONE)
-        let e = h.d.asks_for()
-        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":5,"y":50}}"#)?)
-        h.d.taken(e.key, 2, 2)
+        h.d.heard([other(1, r#"{"op":"set","id":"a","to":{"x":5,"y":50}}"#)?])
+        let _ = h.lands()?
         assert h.box("a").x == 40.0 && h.box("a").y == 50.0
     }
 }

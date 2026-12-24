@@ -1,33 +1,21 @@
 namespace desk
 
-@derive(Copy, Eq)
-enum Post { Rest, Out { tries: u64 }, Wait { tries: u64, until: f64 } }
-
 pub struct Sync {
     by: str
     /// What new ids and keys start with, and how many there have been.
     salt: str
     made: u64
-    /// The board as the server has it after entry `n`.
+    /// The log of the canvas, replayed up to entry `n`.
     truth: board.Board
     n: u64
-    /// Entries the server hasn't answered, oldest first.
+    /// What was done here and isn't in `truth` yet, oldest first. The first `out` of it are given out.
     pending: Vec<board.Checked>
+    out: u64
     /// `truth` with `pending` on top, and the ids the two may differ by.
     base: board.Board
     apart: Set<str>
-    post: Post
-    /// The key of the last request given out. The server may have it already.
-    asked: str
-    /// Entries that came before one they follow.
-    early: Vec<board.Entry>
-    /// This desk went on from an older board, and hasn't had the log since.
-    behind: bool
     /// What each entry that can be undone or redone did.
     deeds: Map<str, board.Deed>
-    /// The entry each pending undo or redo undoes, and the turn each of their turns does.
-    undoes: Map<str, str>
-    undoing: Map<str, Undoing>
     undos: Vec<Turn>
     redos: Vec<Turn>
 }
@@ -45,23 +33,12 @@ fn short_name(n: u64) -> str {
 priv const SALTS: u64 = 0x10_0000_0000_0000
 
 fn Sync.new(move truth: board.Board, n: u64, by: str) -> Sync needs { std.sys.Random } fails { std.os.Errno } {
-    Sync { by: by.clone(), salt: short_name(std.rand.below(SALTS)?), made: 0, n, pending: [], base: truth.clone(), apart: Set.new(), truth: move truth, post: .Rest, asked: "", early: [], behind: false, deeds: Map.new(), undoes: Map.new(), undoing: Map.new(), undos: [], redos: [] }
+    Sync { by: by.clone(), salt: short_name(std.rand.below(SALTS)?), made: 0, n, pending: [], out: 0, base: truth.clone(), apart: Set.new(), truth: move truth, deeds: Map.new(), undos: [], redos: [] }
 }
 
 fn Sync.fresh(mut s: Sync) -> str {
     s.made += 1
     "${s.salt}-${s.made}"
-}
-
-/// Do something and queue it for the server, leaving out ops that change nothing. Answers the ids
-/// `base` may be different by.
-fn Sync.commit(mut s: Sync, move ops: Vec<board.Op>) -> Vec<str> fails { board.Bad } {
-    let some = s.what_they_change(move ops)
-    if some.len() == 0 { return [] }
-    let turn = s.fresh()
-    let ids: Vec<str> = []
-    s.remember(s.send(some, turn, mut ids)?)
-    move ids
 }
 
 fn Sync.what_they_change(s: Sync, move ops: Vec<board.Op>) -> Vec<board.Op> {
@@ -90,7 +67,7 @@ priv fn Sync.what_changes(s: Sync, o: board.Op) -> Option<board.Op> {
 
 priv const BESIDE_OPS_BYTES: u64 = 1024
 
-fn split_by_request(ops: Vec<board.Op>) -> Vec<Vec<board.Op>> {
+fn split_by_entry(ops: Vec<board.Op>) -> Vec<Vec<board.Op>> {
     let out: Vec<Vec<board.Op>> = []
     let (part, bytes): (Vec<board.Op>, u64) = ([], 0)
     let text = std.bytes.Bytes.new()
@@ -108,16 +85,12 @@ fn split_by_request(ops: Vec<board.Op>) -> Vec<Vec<board.Op>> {
     move out
 }
 
-fn Sync.entry(s: Sync, turn: str, key: str, ops: Vec<board.Op>) -> board.Checked fails { board.Bad } {
-    board.Entry { n: 0, t: 0, by: s.by.clone(), turn: turn.clone(), key: key.clone(), ops: ops.clone() }.check(s.base)?
-}
-
-/// Queue ops as entries of one turn, all of them or none. Answers their keys.
-fn Sync.send(mut s: Sync, ops: Vec<board.Op>, turn: str, mut ids: Vec<str>) -> Vec<str> fails { board.Bad } {
-    let (keys, before): (Vec<str>, u64) = ([], s.pending.len())
-    for part in split_by_request(ops) {
+/// Do ops as entries of a turn, all of them or none. Answers the ids `base` may be different by.
+fn Sync.add(mut s: Sync, mut t: Turn, ops: Vec<board.Op>) -> Vec<str> fails { board.Bad } {
+    let (keys, ids, before): (Vec<str>, Vec<str>, u64) = ([], [], s.pending.len())
+    for part in split_by_entry(ops) {
         let key = s.fresh()
-        let c = s.entry(turn, key, part) catch { board.Bad { why } => {
+        let c = board.Entry { n: 0, t: 0, by: s.by.clone(), turn: t.name.clone(), key: key.clone(), ops: part.clone() }.check(s.base) catch { board.Bad { why } => {
             s.pending.truncate(before)
             for k in keys { let _ = s.deeds.remove(k) }
             let _ = s.rebase([])
@@ -126,10 +99,11 @@ fn Sync.send(mut s: Sync, ops: Vec<board.Op>, turn: str, mut ids: Vec<str>) -> V
         keys.push(move key)
         s.queue(move c, true, mut ids)
     }
-    move keys
+    t.keys.append_move(move keys)
+    move ids
 }
 
-fn Sync.queue(mut s: Sync, move c: board.Checked, keep_deed: bool, mut ids: Vec<str>) {
+priv fn Sync.queue(mut s: Sync, move c: board.Checked, keep_deed: bool, mut ids: Vec<str>) {
     let deed = s.base.perform(c.entry().ops)
     for id in deed.changed { let _ = s.apart.insert(id.clone()) }
     ids.append_cloned(deed.changed)
@@ -137,105 +111,68 @@ fn Sync.queue(mut s: Sync, move c: board.Checked, keep_deed: bool, mut ids: Vec<
     s.pending.push(move c)
 }
 
-/// What a pending undo undoes, as long as the server can't have that undo yet.
-fn Sync.can_still_change(s: Sync, key: str) -> Option<str> { if key == s.asked { .None } else { s.undoes.lookup(key) } }
+priv fn is_allowed(e: board.Entry, on: board.Board) -> bool {
+    let _ = e.clone().check(on) catch { board.Bad { why: _ } => return false }
+    true
+}
 
-/// Build `base` again out of `truth`, given the ids that changed there since the last time. What
-/// each pending entry did is worked out anew, so that undoing it goes back to what the others have
-/// made of things, and so are the undos the server can't have yet.
+/// Build `base` again out of `truth`, given the ids that changed there since the last time. What each
+/// pending entry did is worked out anew, so that undoing it goes back to what the others have made of
+/// things. One that isn't allowed any more shows nothing: the log will pass over it too.
 fn Sync.rebase(mut s: Sync, move ids: Vec<str>) -> Vec<str> {
     ids.append_move(s.apart.items())
     ids = s.base.reset_to(s.truth, ids)
     s.apart.clear()
-    let was = std.mem.take(mut s.pending)
-    let i: u64 = 0
-    while i < was.len() {
-        let key = was[i].entry().key.clone()
-        if s.can_still_change(key) is .Some(target) {
-            let n: u64 = 1
-            while i + n < was.len() && s.undoes.lookup(was[i + n].entry().key) == .Some(target.clone()) { n += 1 }
-            s.undo_anew(target, was.slice(i, i + n), mut ids)
-            i += n
-            continue
-        }
-        s.queue(was[i].clone(), s.deeds.contains(key), mut ids)
-        i += 1
+    for c in std.mem.take(mut s.pending) {
+        let e = c.entry()
+        if is_allowed(e, s.base) { s.queue(c.clone(), s.deeds.contains(e.key), mut ids) } else { s.pending.push(c.clone()) }
     }
     move ids
 }
 
-priv fn Sync.drop_empty_first(mut s: Sync) -> bool {
-    if s.pending.len() == 0 || s.pending[0].entry().ops.len() > 0 { return false }
-    if s.pending.try_remove(0) is .Some(c) {
-        s.forget_what_it_undid(c)
-        s.cross_off([c.entry().key.clone()])
+/// Whether a log has what comes after entry `n`, in order.
+pub fn goes_on(n: u64, log: Vec<board.Entry>) -> bool {
+    let last = n
+    for e in log {
+        if e.n <= last { return false }
+        last = e.n
     }
     true
 }
 
-fn Sync.wants(s: Sync) -> Option<u64> { if s.behind || s.early.len() > 0 { .Some(s.n) } else { .None } }
-
-fn Sync.next(mut s: Sync) -> Option<board.Checked> needs { std.sys.Clock } {
-    if s.wants() is .Some(_) { return .None }
-    let tries: u64 = match s.post {
-        .Rest => 0
-        .Out { tries: _ } => return .None
-        .Wait { tries, until } => if now_ms() < until { return .None } else { tries }
-    }
-    while s.drop_empty_first() {}
-    if s.pending.len() == 0 { return .None }
-    s.post = .Out { tries }
-    s.asked = s.pending[0].entry().key.clone()
-    .Some(s.pending[0].clone())
-}
-
-fn Sync.place_of(s: Sync, key: str) -> Option<u64> { s.pending.find_index { c => c.entry().key == key } }
-
-/// Entries from the server, in any order. Answers the ids `base` may be different by.
-fn Sync.heard(mut s: Sync, move log: Vec<board.Entry>) -> Vec<str> {
+/// Take what the log has after `n`. Answers the ids `base` may be different by, and adds to `lost` why
+/// something done here couldn't be done where it landed.
+fn Sync.heard(mut s: Sync, move log: Vec<board.Entry>, mut lost: Vec<str>) -> Vec<str>
+    requires goes_on(s.n, log)
+{
     let (ids, stale): (Vec<str>, bool) = ([], false)
-    for e in move log { if e.n <= s.n + 1 { stale = s.take(e, mut ids) || stale } else if !s.early.any({ x => x.n == e.n }) { s.early.push(move e) } }
-    while s.early.find_index({ x => x.n <= s.n + 1 }) is .Some(i) { if s.early.try_remove(i) is .Some(e) { stale = s.take(e, mut ids) || stale } }
+    for e in move log {
+        let (key, at) = (e.key.clone(), s.pending.find_index { c => c.entry().key == e.key })
+        s.n = e.n
+        // Numbers are rounded on their way through the log.
+        stale = stale || !(at == .Some(0) && s.pending[0].entry().ops == e.ops)
+        if at is .Some(i) {
+            let _ = s.pending.try_remove(i)
+            if i < s.out { s.out -= 1 }
+        }
+        let c = e.check(s.truth) catch { board.Bad { why } => {
+            if at is .Some(_) {
+                s.cross_off(key)
+                lost.push(why)
+            }
+            continue
+        } }
+        let deed = s.truth.perform(c.entry().ops)
+        ids.append_cloned(deed.changed)
+        if s.deeds.contains(key) { s.deeds.insert(move key, move deed) }
+    }
     if stale { return s.rebase(move ids) }
     if s.pending.len() == 0 { s.apart.clear() }
     []
 }
 
-/// Answers whether `base` has to be built again.
-priv fn Sync.take(mut s: Sync, e: board.Entry, mut ids: Vec<str>) -> bool {
-    let at = s.place_of(e.key)
-    let mine: Option<board.Checked> = if at is .Some(i) { s.pending.try_remove(i) } else { .None }
-    if mine is .Some(c) { s.forget_what_it_undid(c) }
-    if e.n <= s.n { return mine is .Some(_) }
-    let deed = s.truth.perform(e.ops)
-    ids.append_cloned(deed.changed)
-    if s.deeds.contains(e.key) { s.deeds.insert(e.key.clone(), move deed) }
-    s.n = e.n
-    !(at == Option.Some(0) && mine is .Some(c) && c.entry().ops == e.ops)
-}
-
-fn Sync.caught_up(mut s: Sync, move log: Vec<board.Entry>) -> Vec<str> {
-    s.behind = false
-    s.heard(move log)
-}
-
-fn Sync.taken(mut s: Sync, key: str, n: u64, t: u64) -> Vec<str> {
-    s.post = .Rest
-    let .Some(i) = s.place_of(key) else { return [] }
-    s.heard([board.Entry { n, t, ..s.pending[i].entry().to_owned() }])
-}
-
-fn Sync.refused(mut s: Sync, key: str) -> Vec<str> {
-    s.post = .Rest
-    let .Some(i) = s.place_of(key) else { return [] }
-    if s.undoes.contains(key) { s.call_off_undo(s.pending[i].entry().turn.clone()) } else {
-        let _ = s.pending.try_remove(i)
-        s.cross_off([key.clone()])
-    }
-    s.rebase([])
-}
-
-fn Sync.failed(mut s: Sync) needs { std.sys.Clock } {
-    let tries: u64 = if s.post is .Out { tries } { tries } else { 0 }
-    s.post = .Wait { tries: pixel.least(tries + 1, 5), until: now_ms() + 500.0 * (1u64 << tries.to_u32()).to_f64() }
+fn Sync.next(mut s: Sync) -> Vec<board.Checked> {
+    let new = s.pending.slice(s.out, s.pending.len())
+    s.out = s.pending.len()
+    move new
 }

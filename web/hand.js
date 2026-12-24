@@ -1,6 +1,7 @@
 // Pointers, wheels, keys and the page's own comings and goings, told as they happen.
 import { tell } from './wasm.js'
 import { typing } from './field.js'
+import { can_leave, leave } from './store.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const mods = e => (e.shiftKey ? 1 : 0) | (e.altKey ? 2 : 0) | ((mac ? e.metaKey : e.ctrlKey) ? 4 : 0)
@@ -70,7 +71,12 @@ export function listen(canvas) {
   addEventListener('blur', () => tell('Blur'))
 
   document.addEventListener('visibilitychange', () => tell({ Seen: { on: !document.hidden } }))
-  addEventListener('pagehide', () => tell('Leave'))
+  // The browser then asks the person whether to go.
+  addEventListener('beforeunload', e => { if (!can_leave()) e.preventDefault() })
+  addEventListener('pagehide', () => {
+    tell('Leave')
+    leave()
+  })
   addEventListener('pageshow', e => { if (e.persisted) tell({ Seen: { on: true } }) })
 
   // The browser's own count of its pixels is the exact one, but while it plays another screen it

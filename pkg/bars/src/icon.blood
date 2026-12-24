@@ -7,7 +7,7 @@ enum Icon {
     Cut, Copy, Paste, Duplicate, Bin, Edit, Lock, Unlock, Link, Unlink, Open, Group, Ungroup, Everything, Zoomed
     Front, Forward, Backward, Back, FlipAcross, FlipDown
     AlignLeft, AlignMiddle, AlignRight, AlignTop, AlignCenter, AlignBottom, SpreadAcross, SpreadDown
-    Bold, TextLeft, TextCenter, TextRight, Layers, Eye, Canvas, Cloud, Magnet, Crossing
+    Bold, TextLeft, TextCenter, TextRight, Layers, Eye, Canvas, Warning, Magnet, Crossing
 }
 
 priv fn Icon.shape(i: Icon) -> (str, str) {
@@ -88,7 +88,7 @@ priv fn Icon.shape(i: Icon) -> (str, str) {
         .Layers => ("M9 2.8L15.6 6.4L9 10L2.4 6.4ZM2.6 9.4L9 12.9L15.4 9.4M2.6 12.3L9 15.8L15.4 12.3", "")
         .Eye => ("M2 9C3.8 5.9 6.2 4.4 9 4.4C11.8 4.4 14.2 5.9 16 9C14.2 12.1 11.8 13.6 9 13.6C6.2 13.6 3.8 12.1 2 9ZO9 9 2.2", "")
         .Canvas => ("M4.4 3L13.6 3C14.4 3 15 3.6 15 4.4L15 13.6C15 14.4 14.4 15 13.6 15L4.4 15C3.6 15 3 14.4 3 13.6L3 4.4C3 3.6 3.6 3 4.4 3ZM5.8 11.6C9 11.6 8.6 6.6 12.2 6.6", "")
-        .Cloud => ("M7.4 4.4C10 3.6 12.4 5 12.9 7.4C14.6 7.5 15.8 8.7 15.8 10.3C15.8 11.1 15.5 11.8 15 12.3M12.6 13.4L5.4 13.4C3.6 13.4 2.2 12 2.2 10.3C2.2 8.7 3.3 7.6 4.8 7.3M3.2 2.8L14.8 15.2", "")
+        .Warning => ("M9 2.8L16 14.8L2 14.8ZM9 7.2L9 10.6", "O9 12.5 1")
     }
 }
 

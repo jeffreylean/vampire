@@ -1,5 +1,5 @@
 /// How wide text is and where its lines break, without the fonts: plain numbers copied out of them,
-/// so the board, the page and the server all agree on how big a thing is.
+/// so the board and what is drawn agree on how big a thing is.
 namespace pixel
 
 /// Advances in ems for each code point below `REACH`: `light` for face 0, `heavy` for face 1. Without

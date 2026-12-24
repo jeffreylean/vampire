@@ -11,18 +11,18 @@ pub struct Page {
     lit: bool
     opened: f64
     due: f64
-    tab: str
-    net: Net
+    /// Words that are being typed and aren't kept yet.
+    typed: Option<Typed>
+    /// Whether the browser lets the page keep anything.
+    keeps: bool
+    /// The browser couldn't keep something, and that isn't known to be kept yet.
+    full: bool
+    /// Something that a page left when it went waits for room.
+    waits: bool
     pics: Map<str, Loaded>
-    shared: Set<str>
     jobs: Vec<Job>
-    lefts: Vec<Left>
-    /// How many names this page has given, each to one thing for good.
-    named: u64
     /// How often the shelf had changed when the bars were last given it.
     shelf_edits: u64
-    /// The canvas can't be shown, and the page says so in place of it.
-    covered: bool
     over_bars: bool
     field: Option<Field>
     css: str
@@ -31,42 +31,22 @@ pub struct Page {
     laid: u64
 }
 
-/// A canvas the page has at hand; the first is the one that is open. The others are kept for a quick
-/// way back, and for as long as they have something to send.
-struct Seat {
-    name: Name
-    desk: desk.Desk
-    ready: bool
-    /// The last entry the page has, and the last that the server said there is while it was read.
-    last: Taken
-    told: Taken
-    /// There may be more in the log, or another log, or it is known to be another one.
-    behind: bool
-    strange: bool
-    /// What a page that is gone left for the desk, line by line, until the canvas is here.
-    left: Vec<Kept>
-    /// The log doesn't go as far as the desk that is to go on with it.
-    newest: bool
-    again: f64
-    tray: Tray
-    /// The pictures known to be in its folder, or nowhere, and those it is still to get.
-    pics: Set<str>
-    owed: Vec<Owed>
-    /// What is to go on the shelf once it is here, each as text for the clipboard.
-    stows: Vec<Kept>
-    /// How many entries had been made when their pictures were last looked for.
-    looked_at: u64
-}
+/// When the first and the last of them were typed.
+@derive(Copy)
+struct Typed { first: f64, last: f64 }
+
+/// Words are kept once nothing was typed for a second, and at least every five.
+fn Typed.due(t: Typed) -> f64 { (t.last + 1000.0).min(t.first + 5000.0) }
 
 /// What the browser tells the page.
 @derive(std.Json)
 pub enum News {
     /// The fonts are in. `name` is the canvas in the address, `dark` the system's light, and `keeps`
-    /// whether the browser lets the page keep anything. `left` is what pages left that are gone by now.
-    Open { name: str, dark: bool, keeps: bool, left: Vec<Found> }
+    /// whether the browser lets the page keep anything.
+    Open { name: str, dark: bool, keeps: bool }
     Went { name: str }
     Seen { on: bool }
-    /// The page may be about to close.
+    /// The page may be about to close: only what it asks for at once is sure to be done.
     Leave
     Light { dark: bool }
     Motion { reduced: bool }
@@ -89,13 +69,17 @@ pub enum News {
     /// page: where it was dropped, or what `Browser.paste` was given.
     Paste { words: str, items: str, at: Option<Place> }
     /// A picture couldn't be loaded: there is `none`, or not now.
-    Lost { canvas: str, src: str, none: bool }
+    Lost { src: str, none: bool }
     Trouble { why: str }
-    Stream { event: str, text: str }
-    /// The trays of a page that is gone, told to one page only.
-    Left { all: Vec<Found> }
-    /// A change given to `Browser.store` couldn't be kept.
-    Unkept { canvas: str, tray: str }
+    /// All canvases and those in the trash, the one changed or thrown away last first.
+    Canvases { all: Vec<Row>, trashed: Vec<Row> }
+    /// Something was kept for a canvas, by this page or another, or it went in the trash or out of it. With
+    /// `pictured`, pictures came with it.
+    Stirred { canvas: str, pictured: bool }
+    /// What was given to `Browser.append` couldn't be kept.
+    Unkept { canvas: str }
+    /// Whether something that a page left when it went waits for room.
+    Waits { on: bool }
     /// Something asked for in words, by a script: see `Page.order`.
     Do { what: str }
 }
@@ -111,11 +95,6 @@ pub enum By { Mouse, Touch, Pen }
 
 priv fn mods_of(m: u32) -> desk.Mods { desk.Mods { shift: m & 1 != 0, alt: m & 2 != 0, cmd: m & 4 != 0 } }
 
-priv const SEATS: u64 = 8
-
-/// The last entry that a desk has heard whose canvas isn't here yet: one no log goes as far as.
-priv const UNREAD: u64 = 1 << 53
-
 /// How long until a picture is asked for again that couldn't be had.
 priv const LATER: f64 = 2000.0
 
@@ -124,22 +103,11 @@ priv const HOLD: f64 = 250.0
 
 pub fn Page.new() -> Page needs { std.sys.Random } {
     Page {
-        glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new(Name.none(), "", pixel.Measure.even())], w: 1.0, h: 1.0, seen: true, lit: false
-        opened: 0.0, due: std.f64.MAX, tab: "", net: Net.new(), pics: Map.new(), shared: Set.new(), jobs: [], lefts: [], named: 0, shelf_edits: 0, covered: false, over_bars: false
+        glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new(Name.none(), pixel.Measure.even())], w: 1.0, h: 1.0, seen: true, lit: false
+        opened: 0.0, due: std.f64.MAX, typed: .None, keeps: true, full: false, waits: false, pics: Map.new(), jobs: [], shelf_edits: 0, over_bars: false
         field: .None, css: "", title: "", buttons: [], laid: 0
     }
 }
-
-fn Seat.new(name: Name, tray: str, measure: pixel.Measure) -> Seat needs { std.sys.Random } {
-    Seat { name: name.clone(), tray: Tray.new(tray), desk: new_desk(board.Board.new(measure.clone()), UNREAD), ready: false, last: Taken { n: 0, t: 0 }, told: Taken { n: 0, t: 0 }, behind: false, strange: false, left: [], newest: false, again: 0.0, pics: Set.new(), owed: [], stows: [], looked_at: 0 }
-}
-
-/// A browser always has chance to give, and without it two pages could make the same ids.
-fn new_desk(move b: board.Board, n: u64) -> desk.Desk needs { std.sys.Random } {
-    desk.Desk.new(move b, n, "me") catch { std.os.Errno { .. } => no_chance() }
-}
-
-priv fn no_chance() -> desk.Desk requires false { no_chance() }
 
 pub fn Page.font(mut p: Page, data: [u8]) -> bool {
     let bytes: Vec<u8> = []
@@ -157,12 +125,6 @@ pub fn Page.tell(mut p: Page, news: News) -> bool needs { Browser, std.sys.Clock
     done
 }
 
-/// Give the page what the server answered to a request; `status` is 0 when there was no answer.
-pub fn Page.answer(mut p: Page, id: u32, status: u32, text: str) needs { Browser, std.sys.Clock, std.sys.Random } {
-    p.answered(id, status, text)
-    p.rouse()
-}
-
 fn Page.rouse(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.settle()
     if p.seen { Browser.wake(0.0) } else { p.wait() }
@@ -171,20 +133,31 @@ fn Page.rouse(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
 priv fn Page.wait(p: Page) needs { Browser, std.sys.Clock } { Browser.wake(if p.due == std.f64.MAX { p.due } else { (p.due - desk.now_ms()).max(1.0) }) }
 
 priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Clock, std.sys.Random } {
-    if p.covered && news is .Point { .. } | .Wheel { .. } | .Key { .. } | .Words { .. } | .Press { .. } | .Reach { .. } | .Slide { .. } | .Clip { .. } | .Paste { .. } { return false }
     match news {
-        .Open { name, dark, keeps, left } => {
-            p.begin(name, dark, left)
-            if !keeps { Browser.say("This browser lets the page keep nothing. What the server doesn't have yet is lost when the page closes.", false) }
+        .Open { name, dark, keeps } => {
+            p.keeps = keeps
+            p.begin(name, dark)
+            if !keeps { Browser.say("This browser lets the page keep nothing. What you do here is lost when the page closes.", false) }
         }
         .Went { name } => if !name.is_empty() { p.go(name, false) }
         .Seen { on } => {
             p.seen = on
-            if on { p.glass.whole = true } else { p.keep_view() }
+            if on {
+                p.glass.whole = true
+                for s in mut p.seats { s.stale = true }
+                p.seek_again()
+            } else {
+                p.keep_words()
+                p.keep_view()
+            }
         }
         .Leave => {
             p.settle_words()
             p.keep_view()
+            for s in mut p.seats {
+                s.put_by()
+                s.hand_over()
+            }
         }
         .Light { dark } => if !p.lit { p.light(dark) }
         .Motion { reduced } => p.bars.facts.reduced_motion = reduced
@@ -201,7 +174,11 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         }
         .Wheel { x, y, dx, dy, mods } => return p.feed(.Wheel { at: pixel.pt(x, y), dx, dy, mods: mods_of(mods) })
         .Key { down, key, code, mods } => return p.key(down, key, code, mods_of(mods))
-        .Words { text } => return p.feed(.Words { text: text.clone() })
+        .Words { text } => {
+            let now = desk.now_ms()
+            p.typed = .Some(Typed { first: if p.typed is .Some(t) { t.first } else { now }, last: now })
+            return p.feed(.Words { text: text.clone() })
+        }
         .Blur => return p.feed(.Blur)
         .Press { nth } => if p.buttons.get_view(nth) is .Some(b) { p.bars.push(b.spot, mut p.seats[0].desk) }
         .Reach { nth } => p.bars.reach(if nth is .Some(n) && p.buttons.get_view(n) is .Some(b) { .Some(b.spot.clone()) } else { .None }, mut p.seats[0].desk)
@@ -211,11 +188,12 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             let to = p.bars.landing(p.seats[0].desk, if at is .Some(k) { .Some(pixel.pt(k.x, k.y)) } else { .None })
             p.seats[0].desk.paste(if items.is_empty() { words } else { items }, to)
         }
-        .Lost { src, none, .. } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
+        .Lost { src, none } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
         .Trouble { why } => Browser.say(why, false)
-        .Stream { event, text } => p.streamed(event, text)
-        .Left { all } => p.inherit(all)
-        .Unkept { canvas, tray } => p.unkept(canvas, tray)
+        .Canvases { all, trashed } => p.listed(all, trashed)
+        .Stirred { canvas, pictured } => p.stirred(canvas, pictured)
+        .Unkept { canvas } => p.unkept(canvas)
+        .Waits { on } => p.wait_for_room(on)
         .Do { what } => return p.order(what)
     }
     true
@@ -277,31 +255,24 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
         if wishes.len() == 0 { break }
         for w in wishes { p.grant(w) }
     }
-    p.take_up()
+    p.go_on()
+    p.tend()
     p.show_shelf()
     p.bars.facts.name = p.seats[0].name.text.clone()
-    p.bars.facts.link = if p.net.away { .Away } else if p.seats.any({ s => s.owes() }) { .Sending } else { .Live }
+    p.bars.facts.saving = if p.full || p.waits || !p.keeps { .Failed } else if p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Going } else { .Done }
     if p.bars.tick(mut p.seats[0].desk) is .Some(b) { p.glass.soil_page(b) }
-    let covered = p.net.away && !p.seats[0].ready
-    if covered != p.covered {
-        Browser.cover(if covered { "This canvas can't be shown until the server is back." } else { "" })
-        p.covered = covered
-    }
     p.show_field()
     p.show_cursor()
     if p.seats[0].ready && p.seats[0].desk.shown.title != p.title {
         p.title = p.seats[0].desk.shown.title.clone()
         Browser.title(p.title)
     }
-    p.tend()
-    for i in 0..p.seats.len() { p.keep(i, !p.seen) }
-    p.clear_away()
 }
 
 priv fn Page.show_field(mut p: Page) needs { Browser } {
     let d = p.seats[0].desk
     let dpr = p.glass.density()
-    let f: Option<Field> = if p.covered { .None } else if p.bars.field() is .Some(b) { .Some(field_in_bar(b, p.glass.type.measure)) } else { field_on(d, p.glass.view_of(d), dpr, p.glass.plates.palette) }
+    let f: Option<Field> = if p.bars.field() is .Some(b) { .Some(field_in_bar(b, p.glass.type.measure)) } else { field_on(d, p.glass.view_of(d), dpr, p.glass.plates.palette) }
     let bare: Option<Field> = if f is .Some(x) { .Some(Field { text: "", ..x.clone() }) } else { .None }
     if bare == p.field { return }
     Browser.field(f)
@@ -346,15 +317,13 @@ pub fn Page.frame(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } 
     if p.seats[0].desk.is_busy() || p.bars.is_busy() || p.glass.whole { Browser.wake(0.0) } else { p.wait() }
 }
 
-priv fn Page.begin(mut p: Page, name: str, dark: bool, left: Vec<Found>) needs { Browser, std.sys.Clock, std.sys.Random } {
-    p.tab = "t${std.rand.below(1_000_000_000_000) ?? 0}"
-    Browser.hold(p.tab)
+priv fn Page.begin(mut p: Page, name: str, dark: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
     let light = Browser.kept("light")
     p.lit = !light.is_empty()
     p.light(if p.lit { light == "dark" } else { dark })
-    p.inherit(left)
     if !name.is_empty() { p.go(name, false) }
-    if p.seats[0].name.is_none() && Name.of(Browser.kept("last")) is .Some(last) { p.open(last, false) }
+    if !p.seats[0].name.is_none() { return }
+    if Name.of(Browser.kept("last")) is .Some(last) { p.open(last, false) } else { Browser.list() }
 }
 
 fn Page.light(mut p: Page, dark: bool) needs { Browser } {
@@ -373,22 +342,6 @@ fn Page.has_canvas(p: Page) -> bool needs { Browser } {
     let none = p.seats[0].name.is_none()
     if none { Browser.say("There is no canvas open to put that on.", false) }
     !none
-}
-
-fn Page.seat(p: Page, name: Name) -> Option<u64> { p.seats.find_index({ s => s.name == name }) }
-
-fn Page.fetch(mut p: Page, name: Name) needs { std.sys.Clock, std.sys.Random } { if p.seat(name) is .None { p.seats.push(p.new_seat(name)) } }
-
-fn Page.new_name(mut p: Page) -> str {
-    p.named += 1
-    "${p.tab}.${p.named}"
-}
-
-/// A new tray for each time a canvas is fetched: an older one may still be waiting for it.
-fn Page.new_seat(mut p: Page, name: Name) -> Seat needs { std.sys.Clock, std.sys.Random } {
-    let s = Seat.new(name, p.new_name(), p.glass.type.measure)
-    let _ = s.desk.feed(p.size())
-    move s
 }
 
 /// Open what an address or a link names. If that can't be a canvas's name, the address is the open canvas's again.
@@ -410,8 +363,9 @@ fn Page.open(mut p: Page, name: Name, push: bool) needs { Browser, std.sys.Clock
     p.keep_view()
     let had: Option<Seat> = if p.seat(name) is .Some(i) { p.seats.try_remove(i) } else { .None }
     p.sit(if had is .Some(s) { s.clone() } else { p.new_seat(name) })
-    let spare = [i for i in 1..p.seats.len() if !p.seats[i].name.is_shelf() && p.seats[i].is_even() && !p.net.needs(p.seats[i].name)]
-    if p.seats.len() > SEATS && spare.len() > 0 { let _ = p.seats.try_remove(spare[spare.len() - 1]) }
+    // Somebody may have taken it out of the trash.
+    if p.seats[0].trashed { p.seats[0].stale = true }
+    p.clear_seats()
     p.opened = desk.now_ms()
     let _ = p.seats[0].desk.feed(p.size())
     if !p.seats[0].ready { let _ = p.seats[0].look() }
@@ -427,9 +381,14 @@ fn Page.sit(mut p: Page, move s: Seat) {
     p.seats.append_move(move rest)
 }
 
-priv fn Page.settle_words(mut p: Page) {
+fn Page.settle_words(mut p: Page) {
     p.bars.shut(mut p.seats[0].desk)
     p.seats[0].desk.finish()
+}
+
+fn Page.keep_words(mut p: Page) {
+    p.typed = .None
+    p.seats[0].desk.keep_words()
 }
 
 priv fn Page.keep_view(p: Page) needs { Browser } {

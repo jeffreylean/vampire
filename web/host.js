@@ -5,11 +5,11 @@ import { listen } from './hand.js'
 import { field, typing } from './field.js'
 import * as store from './store.js'
 import { art, choose, copy, file, glyph, paste, snap } from './clip.js'
-import { picture, send, watch } from './pictures.js'
+import { picture, watch } from './pictures.js'
 
 const canvas = document.getElementById('canvas')
 const root = document.documentElement
-let paper, image, timer, due = 0, read
+let paper, image, timer, due = 0, read, told
 
 function show(at, n, w, h, x, y, wide, high) {
   // It is black from now on until something is drawn.
@@ -31,35 +31,6 @@ function wake(ms) {
   clearTimeout(timer)
   if (ms <= 0) due ||= requestAnimationFrame(frame)
   else if (ms < 1e9) timer = setTimeout(frame, ms)
-}
-
-let closing = false
-addEventListener('pagehide', () => { closing = true })
-addEventListener('pageshow', () => { closing = false })
-
-// What a request changes is kept first, but a page that is closing can't wait for that. A request with
-// `keepalive` outlives the page, but the browser takes only small ones.
-async function ask(id, url, body) {
-  if (body !== undefined && !closing) await store.kept()
-  let status = 0, text = new Uint8Array()
-  try {
-    const got = await fetch(url, body === undefined ? { signal: AbortSignal.timeout(20000) } : { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, keepalive: body.length < 20000, signal: AbortSignal.timeout(20000) })
-    text = new Uint8Array(await got.arrayBuffer())
-    status = got.status
-  } catch {}
-  call('answer', id, status, text)
-}
-
-let stream
-function follow(url) {
-  stream?.close()
-  stream = url ? new EventSource(url) : null
-  if (!stream) return
-  for (const event of ['at', 'entry', 'gone']) stream.addEventListener(event, e => tell({ Stream: { event, text: e.data } }))
-  stream.onerror = e => {
-    e.target.close()
-    if (e.target === stream) tell({ Stream: { event: 'shut', text: '' } })
-  }
 }
 
 // A browser may be set to keep nothing, and then even asking for this fails.
@@ -88,12 +59,6 @@ function say(text, quiet) {
 }
 
 const hidden = document.getElementById('buttons')
-const away = document.getElementById('away')
-function cover(why) {
-  away.textContent = why
-  away.hidden = !why
-  canvas.inert = hidden.inert = !!why
-}
 
 // Buttons and sliders of the browser's own over the drawn ones, for the keyboard and for those who
 // can't see. The page says which has the keys; what moves the focus here is only told to it.
@@ -143,17 +108,18 @@ const host = {
   host_chance: (at, n) => crypto.getRandomValues(bytes(at, n)),
   host_show: show,
   host_wake: wake,
-  host_ask: (id, u, un, b, bn, post) => void ask(id, words(u, un), post ? words(b, bn) : undefined),
-  host_follow: (u, un) => follow(words(u, un)),
   host_keep: (k, kn, v, vn) => keep(words(k, kn), words(v, vn)),
   host_kept: (k, kn) => (read = new TextEncoder().encode(kept?.getItem(words(k, kn)) ?? '')).length,
   host_read: (at, n) => bytes(at, n).set(read),
-  host_hold: (a, n) => void store.hold(words(a, n)),
-  host_store: (a, n) => store.change(JSON.parse(words(a, n))),
+  host_list: () => void store.list(),
+  host_read_canvas: (c, cn, after) => void store.read(words(c, cn), after),
+  host_append: (a, n) => store.append(JSON.parse(words(a, n))),
+  host_board: (c, cn, n, t, tn) => store.board(words(c, cn), n, words(t, tn)),
+  host_trash: (c, cn, on) => store.trash(words(c, cn), !!on),
+  host_told: (a, n) => { told = words(a, n) },
   host_address: (a, n, push) => address(words(a, n), push),
   host_title: (a, n) => { document.title = words(a, n) || 'Vampire' },
   host_say: (a, n, quiet) => say(words(a, n), quiet),
-  host_cover: (a, n) => cover(words(a, n)),
   host_cursor: (a, n) => { canvas.style.cursor = words(a, n) },
   host_light: dark => { root.dataset.light = dark ? 'dark' : 'day' },
   host_field: (a, n) => field(JSON.parse(words(a, n))),
@@ -163,10 +129,9 @@ const host = {
   host_visit: (a, n) => { const to = words(a, n); if (/^(https?|mailto):/.test(to)) window.open(to, to.startsWith('mailto:') ? '_self' : '_blank', 'noopener') },
   host_choose: choose,
   host_snap: snap,
-  host_own: (s, sn, b, bn) => store.pictures.set(words(s, sn), new Blob([bytes(b, bn).slice()])),
-  host_send: (id, c, cn, s, sn) => void send(id, words(c, cn), words(s, sn)),
-  host_picture: (c, cn, s, sn, side) => picture(words(c, cn), words(s, sn), side >>> 0),
-  host_glyph: (c, face, size, t, tn, wide, share) => glyph(c >>> 0, face, size, words(t, tn), wide, share),
+  host_own: (s, sn, b, bn) => store.own(words(s, sn), bytes(b, bn)),
+  host_picture: (s, sn, side) => picture(words(s, sn), side >>> 0),
+  host_glyph: (c, face, size, t, tn, wide) => glyph(c >>> 0, face, size, words(t, tn), wide),
   host_file: (n, nn, k, kn, b, bn) => file(words(n, nn), words(k, kn), bytes(b, bn).slice()),
   host_art: (n, nn, px, pn, w) => art(words(n, nn), new Uint8ClampedArray(memory(), px >>> 0, (pn >>> 0) * 4).slice(), w),
 }
@@ -183,20 +148,28 @@ async function begin() {
   // A function that adds four numbers at once: without such, nothing here runs.
   const four = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11)
   if (!globalThis.WebAssembly || !WebAssembly.validate(four)) return window.fail('This browser can’t run Vampire: it has no WebAssembly with SIMD. A newer one has.')
-  const [made, plain, bold, book, { keeps, left }] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf'), store.open()])
+  const [made, plain, bold, book, keeps] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf'), store.open()])
   open(made.instance)
   for (const f of [plain, bold, book]) call('font', new Uint8Array(f))
-  window.vampire = { do: what => tell({ Do: { what } }) }
+  // What it is asked to read it says during the call.
+  window.vampire = {
+    do: what => {
+      told = undefined
+      const did = tell({ Do: { what } })
+      return told ?? did
+    }
+  }
   listen(canvas)
   const motion = matchMedia('(prefers-reduced-motion: reduce)')
   const preference = () => tell({ Motion: { reduced: motion.matches } })
   preference()
   motion.addEventListener('change', preference)
-  tell({ Open: { name: named(), dark: night.matches, keeps, left } })
+  tell({ Open: { name: named(), dark: night.matches, keeps } })
+  store.tabs.onmessage = e => tell({ Stirred: e.data })
   night.addEventListener('change', () => tell({ Light: { dark: night.matches } }))
 }
 
 begin().catch(e => {
   console.error(e)
-  window.fail('Vampire couldn’t start. Check that it is running, then load the page again. What you did before is kept.')
+  window.fail('Vampire couldn’t start. Load the page again. What you did before is kept.')
 })

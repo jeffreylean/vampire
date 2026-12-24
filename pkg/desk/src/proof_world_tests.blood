@@ -1,107 +1,65 @@
 namespace desk
 
-struct Person { by: str, deeds: Vec<Vec<board.Op>>, presses: u64 = 0, reopens: bool = false }
+struct Person { by: str, deeds: Vec<Vec<board.Op>>, words: Vec<str> = [], presses: u64 = 0, reopens: u64 = 0 }
 
 struct Plan {
     start: board.Board
     people: Vec<Person>
     desks: Vec<Desk>
     laws: Vec<Law>
-    repeats_news: bool = false
-    loses_requests: bool = false
-    refuses: str = ""
+    fails: bool = false
     fault: Fault = .None
 }
 
 @derive(Copy, Eq, Show)
-enum Law { SameBoard, NothingLost, OthersSpared, GivesBack, ReopenedAsBefore }
+enum Law { SameBoard, OnceAndInOrder, OthersSpared, GivesBack }
 
 @derive(Copy, Eq)
-enum Fault { None, LogsRepeats, AnswersEarly, NewsWithoutOps, ForgetsUnsent, SameSaltAgain, NeverSendsAgain, SendsBeforeTheLog, KeepsItsFirstDeed, NoKnownGap }
+enum Fault { None, KeepsKeysTwice, KeepsWhatFollowsAFailure, ForgetsWhatFailed, ForgetsWhatIsLeft, TakesWhatIsNotAllowed, ForgetsTheTopLayer, KeepsItsFirstDeed, NoKnownGap }
 
 @derive(Copy, Eq)
 struct Step { who: u64, what: What }
 
 @derive(Copy, Eq)
-enum What { Do { deed: u64 }, Undo, Redo, Send, Arrive { at: u64 }, Lose { at: u64 }, Answer, GiveUp, Hear { n: u64 }, ReadLog, Reopen }
+enum What { Do { deed: u64 }, Say { word: u64 }, Undo, Redo, Keep, Fail, Read { to: u64 }, Reopen }
 
-struct Page { d: Desk, since: u64 = 0, did: u64 = 0, pressed: u64 = 0, undoing: Vec<UndoOf> = [], key: Vec<u8> = [] }
+struct Page { d: Desk, asked: Vec<board.Entry> = [], did: u64 = 0, said: u64 = 0, pressed: u64 = 0, opened: u64 = 0, undoes: Vec<UndoOf> = [], done: Vec<str> = [], key: Vec<u8> = [] }
 
-struct UndoOf { key: str, was: str }
+/// An undo by its key, the first entry of the turn it takes back, and the last entry its page knew of.
+struct UndoOf { key: str, was: str, knew: u64 }
 
-struct Letter { from: u64, e: board.Entry, undoes: Option<str>, knew: u64 }
-
-struct Line { e: board.Entry, undoes: bool, key: Vec<u8> }
-
-struct Moment {
-    pages: Vec<Page>
-    board: board.Board
-    log: Vec<Line>
-    sent: Vec<Letter>
-    refused: Vec<str>
-    opened: u64
-    broken: Vec<(Law, str)>
-    key: Vec<u8>
-}
+struct Moment { pages: Vec<Page>, board: board.Board, log: Vec<board.Entry>, undos: Vec<str>, broken: Vec<(Law, str)>, key: Vec<u8> }
 
 impl Eq for Moment { fn eq(a: Moment, b: Moment) -> bool { a.key == b.key } }
 
 impl std.Hash for Moment { fn hash(m: Moment) -> u64 { m.key.hash() } }
 
-fn Desk.next_after_the_wait(mut d: Desk) -> Option<board.Entry> {
-    provide { std.sys.Clock.Test } {
-        std.sys.Clock.Test.advance(std.time.seconds(3600))
-        .Some(d.next()?.entry().to_owned())
-    }
-}
-
-fn Desk.unanswered(mut d: Desk) { provide { std.sys.Clock.Fixed } { d.failed() } }
-
-fn entry_of(p: board.Checked) -> view board.Entry { p.entry() }
-
-fn Desk.holds(d: Desk, key: str) -> bool { d.sync.pending.any({ p => entry_of(p).key == key }) }
-
-fn Desk.is_new(d: Desk, n: u64) -> bool { n > d.sync.n && !d.sync.early.any({ e => e.n == n }) }
-
-fn Page.undoes(p: Page, key: str) -> Option<str> { .Some(p.undoing[p.undoing.find_index({ u => u.key == key })?].was.clone()) }
-
-fn Moment.place(m: Moment, key: str) -> Option<u64> { .Some(m.log.find_index({ l => l.e.key == key })? + 1) }
-
-fn Moment.is_answered(m: Moment, key: str) -> bool { m.place(key) is .Some(_) || m.refused.contains(key) }
+fn Moment.place(m: Moment, key: str) -> Option<u64> { m.log.find_index { e => e.key == key } }
 
 impl verify.Model<Moment, Step> for Plan {
     fn init(p: Plan, mut out: Vec<Moment>) {
-        let m = Moment { pages: [], board: p.start.clone(), log: [], sent: [], refused: [], opened: p.people.len(), broken: [], key: [] }
-        for d in p.desks { m.pages.push(Page { d: d.clone() }) }
+        let m = Moment { pages: [Page { d: d.clone() } for d in p.desks], board: p.start.clone(), log: [], undos: [], broken: [], key: [] }
         for who in 0..p.people.len() { m.name(who) }
         out.push(move m)
     }
 
     fn actions(p: Plan, m: Moment, mut out: Vec<Step>) {
         if m.broken.len() > 0 { return }
-        for at in 0..m.sent.len() {
-            out.push(Step { who: m.sent[at].from, what: .Arrive { at } })
-            if p.loses_requests { out.push(Step { who: m.sent[at].from, what: .Lose { at } }) }
-        }
         for who in 0..m.pages.len() {
             let page = m.pages[who]
-            let s = page.d.sync
-            if page.did < p.people[who].deeds.len() { out.push(Step { who, what: .Do { deed: page.did } }) }
-            if page.pressed < p.people[who].presses {
+            let person = p.people[who]
+            if page.did < person.deeds.len() { out.push(Step { who, what: .Do { deed: page.did } }) }
+            if page.said < person.words.len() { out.push(Step { who, what: .Say { word: page.said } }) }
+            if page.pressed < person.presses {
                 if page.d.can(.Undo) { out.push(Step { who, what: .Undo }) }
                 if page.d.can(.Redo) { out.push(Step { who, what: .Redo }) }
             }
-            match s.post {
-                .Out { tries: _ } => {
-                    if p.fault is .AnswersEarly || m.is_answered(s.asked) { out.push(Step { who, what: .Answer }) }
-                    out.push(Step { who, what: .GiveUp })
-                }
-                .Wait { tries: _, until: _ } if p.fault is .NeverSendsAgain => {}
-                _ => if s.pending.len() > 0 && page.d.wants() is .None { out.push(Step { who, what: .Send }) }
+            if page.asked.len() > 0 {
+                out.push(Step { who, what: .Keep })
+                if p.fails { out.push(Step { who, what: .Fail }) }
             }
-            if page.d.wants() is .Some(_) { out.push(Step { who, what: .ReadLog }) }
-            for n in 1..=m.log.len() { if p.repeats_news || page.d.is_new(n) { out.push(Step { who, what: .Hear { n } }) } }
-            if p.people[who].reopens { out.push(Step { who, what: .Reopen }) }
+            for to in page.d.sync.n + 1..=m.log.len() { out.push(Step { who, what: .Read { to } }) }
+            if page.opened < person.reopens { out.push(Step { who, what: .Reopen }) }
         }
     }
 
@@ -113,33 +71,39 @@ impl verify.Model<Moment, Step> for Plan {
                 m.pages[who].d.commit(p.people[who].deeds[deed].clone())
                 m.pages[who].did += 1
             }
+            .Say { word } => {
+                if word == 0 { m.pages[who].d.type_into("a") }
+                m.pages[who].d.words(p.people[who].words[word])
+                m.pages[who].d.keep_words()
+                m.pages[who].said += 1
+                if m.pages[who].said == p.people[who].words.len() { m.pages[who].d.finish() }
+            }
             .Undo => m.press(who, .Undo)
             .Redo => m.press(who, .Redo)
-            .Send => if m.pages[who].d.next_after_the_wait() is .Some(e) { m.post(p, who, e) }
-            .Arrive { at } => m.arrive(p, at)
-            .Lose { at } => { let _ = m.sent.try_remove(at) }
-            .Answer => {
-                let key = m.pages[who].d.sync.asked.clone()
-                if m.refused.contains(key) { m.pages[who].d.refused(key, "no") } else {
-                    let n = m.place(key) ?? m.log.len() + 1
-                    m.pages[who].d.taken(key, n, n)
-                }
+            .Keep => if m.pages[who].asked.try_remove(0) is .Some(e) { m.keep(p, who, e) }
+            .Fail => {
+                if p.fault is .KeepsWhatFollowsAFailure { let _ = m.pages[who].asked.try_remove(0) } else { m.pages[who].asked.clear() }
+                if !(p.fault is .ForgetsWhatFailed) { m.pages[who].d.unkept() }
             }
-            .GiveUp => m.pages[who].d.unanswered()
-            .Hear { n } => m.pages[who].d.heard(if p.fault is .NewsWithoutOps { board.Entry { ops: [], ..m.log[n - 1].e.clone() } } else { m.log[n - 1].e.clone() })
-            .ReadLog => if m.pages[who].d.wants() is .Some(n) { m.pages[who].d.caught_up(m.entries(n, m.log.len())) }
+            .Read { to } => {
+                let n = m.pages[who].d.sync.n
+                let log = m.log.slice(n, to)
+                if p.fault is .TakesWhatIsNotAllowed && who == 0 { for e in log { let _ = m.pages[who].d.sync.truth.apply(e.ops) } }
+                m.pages[who].d.heard(move log)
+                if p.fault is .KeepsItsFirstDeed { m.pages[who].d.keep_deeds_of(was.pages[who].d) }
+            }
             .Reopen => {
-                m.pages[who].since = m.log.len()
-                try { m.pages[who].d = m.reopened(p, who)? } catch { board.Bad { why } => m.broken.push((.NothingLost, "what ${p.people[who].by} hadn't sent can't be read back: $why")) }
-                m.opened += 1
+                for e in std.mem.take(mut m.pages[who].asked) { if !(p.fault is .ForgetsWhatIsLeft) { m.keep(p, who, e) } }
+                m.pages[who].opened += 1
+                m.pages[who].undoes = []
+                m.pages[who].d = m.opened(p, who) ?? return .None
             }
         }
-        if p.fault is .KeepsItsFirstDeed && a.what is .Answer | .Hear { .. } {
-            let first = was.pages[who].d.sync.deeds.clone()
-            for k in first.keys() { if m.pages[who].d.sync.deeds.contains(k) && !m.pages[who].d.holds(k) && first.index_of_opt(k) is .Some(i) { m.pages[who].d.sync.deeds.insert(k.clone(), first.values_view()[i].clone()) } }
+        for c in m.pages[who].d.next() {
+            let e = c.entry()
+            m.pages[who].asked.push(e.to_owned())
+            if !m.pages[who].done.contains(e.key) { m.pages[who].done.push(e.key.clone()) }
         }
-        if p.laws.contains(Law.NothingLost) { m.keeps_all_of(was, who) }
-        m.pages[who].undoing = [u.clone() for u in m.pages[who].undoing if m.pages[who].d.holds(u.key)]
         m.name(who)
         .Some(move m)
     }
@@ -147,10 +111,13 @@ impl verify.Model<Moment, Step> for Plan {
     fn check(p: Plan, m: Moment, mut broken: Vec<verify.FailureId>) {
         for b in m.broken { broken.push(b.0.broken(b.1)) }
         for who in 0..m.pages.len() {
-            for law in [Law.SameBoard, .ReopenedAsBefore] {
-                if !p.laws.contains(law) { continue }
-                let why = if law is .SameBoard { m.shows_the_board(who) } else { m.goes_on_as_before(p, who) }
-                if !why.is_empty() { broken.push(law.broken("${p.people[who].by} $why")) }
+            let s = m.pages[who].d.sync
+            let by = p.people[who].by
+            if p.laws.contains(.SameBoard) && s.n == m.log.len() && s.pending.len() == 0 && s.base != m.board { broken.push(Law.SameBoard.broken("$by has read all there is and shows something else")) }
+            if p.laws.contains(.OnceAndInOrder) {
+                let there = [e.key.clone() for e in m.log if e.by == by]
+                for c in s.pending { if m.place(c.entry().key) is .None { there.push(c.entry().key.clone()) } }
+                if there != m.pages[who].done { broken.push(Law.OnceAndInOrder.broken("what $by did isn't in the log or waiting, once and in the order it was done")) }
             }
         }
     }
@@ -158,160 +125,74 @@ impl verify.Model<Moment, Step> for Plan {
 
 fn Law.broken(law: Law, why: str) -> verify.FailureId { verify.FailureId.invariant(why, .Custom(std.text.show(law))) }
 
+fn Desk.keep_deeds_of(mut d: Desk, was: Desk) {
+    let deeds = was.sync.deeds
+    for i in 0..deeds.len() { if d.sync.deeds.contains(deeds.keys_view()[i]) { d.sync.deeds.insert(deeds.keys_view()[i].clone(), deeds.values_view()[i].clone()) } }
+}
+
 fn Moment.press(mut m: Moment, who: u64, a: Act) {
-    let page = std.mem.take(mut m.pages[who].undoing)
-    let had = m.pages[who].d.sync.pending.len()
+    let (redo, had) = (a is .Redo, m.pages[who].d.sync.clone())
     m.pages[who].d.act(a)
     m.pages[who].pressed += 1
-    for p in m.pages[who].d.sync.pending.view_of()[had..] {
-        let key = entry_of(p).key
-        page.push(UndoOf { key: key.clone(), was: m.pages[who].d.sync.undoes.lookup(key) ?? "" })
-    }
-    m.pages[who].undoing = move page
+    let now = m.pages[who].d.sync
+    let (before, after) = if redo { (had.redos.clone(), now.redos.len()) } else { (had.undos.clone(), now.undos.len()) }
+    for c in now.pending.slice(had.pending.len(), now.pending.len()) { m.pages[who].undoes.push(UndoOf { key: c.entry().key.clone(), was: before[after].keys[0].clone(), knew: now.n }) }
 }
 
-fn as_sent(e: board.Entry) -> Vec<u8> {
-    let out = std.bytes.Bytes.new()
-    e.write(mut out)
-    out.into_vec()
-}
-
-fn Sync.still_to_send(s: Sync) -> Vec<Vec<u8>> { [as_sent(entry_of(p)) for p in s.pending] }
-
-fn Moment.post(mut m: Moment, p: Plan, who: u64, e: board.Entry) {
-    let text = as_sent(e)
-    if m.is_answered(e.key) && !(p.fault is .LogsRepeats) || m.sent.any({ l => as_sent(l.e) == text }) { return }
-    m.sent.push(Letter { from: who, e: e.clone(), undoes: m.pages[who].undoes(e.key), knew: std.num.max(m.pages[who].d.sync.n, m.pages[who].since) })
-}
-
-fn Moment.arrive(mut m: Moment, p: Plan, at: u64) {
-    let .Some(l) = m.sent.try_remove(at) else { return }
-    if !(p.fault is .LogsRepeats) { m.sent.retain { o => o.e.key != l.e.key } }
-    if !p.refuses.is_empty() && names(l.e, p.refuses) {
-        m.refused.push(l.e.key.clone())
-        return
-    }
-    let e = board.Entry { n: m.log.len() + 1, t: m.log.len() + 1, ops: board.stamp(l.e.ops.clone(), l.e.by), ..l.e.clone() }
+fn Moment.keep(mut m: Moment, p: Plan, who: u64, e: board.Entry) {
+    if m.place(e.key) is .Some(_) && !(p.fault is .KeepsKeysTwice) { return }
     let before = m.board.clone()
-    let _ = m.board.apply(e.ops)
-    if p.laws.contains(Law.OthersSpared) { m.spares_others(p, before, l) }
-    if p.laws.contains(Law.GivesBack) { m.gives_back(p, before, l) }
-    let k = Key { out: std.bytes.Bytes.new(), names: [], items: [] }
-    k.out.push_byte(if l.undoes is .Some(_) { 'u' } else { 'd' })
-    k.ops(e.ops)
-    m.log.push(Line { e: move e, undoes: l.undoes is .Some(_), key: k.out.into_vec() })
-}
-
-fn Moment.entries(m: Moment, after: u64, to: u64) -> Vec<board.Entry> { [m.log[n].e.clone() for n in after..to] }
-
-fn Moment.reopened(m: Moment, p: Plan, who: u64) -> Desk fails { board.Bad } {
-    let kept = if p.fault is .ForgetsUnsent { "" } else { m.pages[who].d.unsent() }
-    let n = left_off_at(kept) ?? m.log.len()
-    let on = p.start.clone()
-    for e in m.entries(0, n) { let _ = on.apply(e.ops) }
-    let d = open_page(on, n, p.people[who].by, if p.fault is .SameSaltAgain { who } else { m.opened })?
-    d.resume(kept)?
-    if p.fault is .SendsBeforeTheLog { d.sync.behind = false }
-    move d
-}
-
-struct Key { out: std.bytes.Bytes, names: Vec<str>, items: Vec<board.Item> }
-
-fn Key.mark(mut k: Key, c: u8, i: u64) {
-    k.out.push_byte(c)
-    k.out.push_u64(i)
-}
-
-fn Key.name(mut k: Key, m: Moment, key: str) {
-    if m.place(key) is .Some(n) {
-        k.mark('@', n)
-        return
+    let _ = take(mut m.board, e)
+    if m.pages[who].undoes.find({ u => u.key == e.key }) is .Some(u) {
+        if p.laws.contains(.OthersSpared) { m.spares_others(p, before, u, e.by) }
+        if p.laws.contains(.GivesBack) { m.gives_back(p, before, u, e.by) }
+        m.undos.push(e.key.clone())
     }
-    let i = k.names.find_index({ n => n == key }) ?? k.names.len()
-    if i == k.names.len() { k.names.push(key.clone()) }
-    k.mark('#', i)
+    m.log.push(board.Entry { n: m.log.len() + 1, ..e.clone() })
 }
 
-fn Key.item(mut k: Key, i: board.Item) {
-    let at = k.items.find_index({ x => x == i }) ?? k.items.len()
-    k.mark('i', at)
-    if at < k.items.len() { return }
-    k.items.push(i.clone())
-    k.out.push_str(std.text.show(i))
+/// A page on the board as it is kept now.
+fn Moment.opened(m: Moment, p: Plan, who: u64) -> Desk fails { board.Bad } {
+    let (text, on) = (std.bytes.Bytes.new(), m.board.clone())
+    if p.fault is .ForgetsTheTopLayer { on.highest_ever = 0.0 }
+    on.write("c", m.log.len(), 0, mut text)
+    open_page(board.Board.of(board.Canvas.read(text)?, p.start.measure.clone()), m.log.len(), p.people[who].by, p.people.len() * m.pages[who].opened + who)?
 }
 
-fn Key.canvas(mut k: Key, b: board.Board) {
-    std.json.push_str(mut k.out, b.title)
-    for s in b.order { k.item(b.slots[s].item) }
-}
-
-fn Key.ops(mut k: Key, ops: Vec<board.Op>) { for o in ops { o.write(mut k.out) } }
-
-fn Key.deed(mut k: Key, m: Moment, s: Sync, key: str) {
-    k.name(m, key)
-    if s.deeds.index_of_opt(key) is .Some(i) { k.what(s.deeds.values_view()[i]) }
-}
-
-fn Key.what(mut k: Key, d: board.Deed) {
+fn write_deed(d: board.Deed, mut out: std.bytes.Bytes) {
     for w in d.was {
-        k.out.push_byte('w')
-        if w.before is .Some(i) { k.item(i) }
-        k.out.push_byte('>')
-        if w.after is .Some(i) { k.item(i) }
+        for i in [w.before.clone(), w.after.clone()] { if i is .Some(i) { i.write(false, mut out) } else { out.push_byte('-') } }
     }
-    d.beside.for_each { id, z => k.out.push_str("|$id@$z") }
-    std.json.push_str(mut k.out, d.title.0)
-    std.json.push_str(mut k.out, d.title.1)
+    d.beside.for_each { id, z => out.push_str("$id@$z ") }
+    std.json.push_str(mut out, d.title.0)
+    std.json.push_str(mut out, d.title.1)
 }
 
 fn Moment.name(mut m: Moment, who: u64) {
-    let k = Key { out: std.bytes.Bytes.new(), names: [], items: [] }
+    let out = std.bytes.Bytes.new()
     let page = m.pages[who]
     let s = page.d.sync
-    k.mark('\n', page.did)
-    k.mark(' ', page.pressed)
-    k.mark(if s.post is .Out { tries: _ } { 'o' } else { 'r' }, s.n)
-    if s.behind { k.out.push_byte('b') }
-    if page.since > s.n { k.mark('s', page.since) }
-    k.canvas(s.truth)
-    k.canvas(s.base)
-    for e in s.early { k.mark('e', e.n) }
+    for n in [page.did, page.said, page.pressed, page.opened, s.n, s.made, page.done.len()] {
+        out.push_u64(n)
+        out.push_byte(' ')
+    }
+    for b in [s.truth.clone(), s.base.clone()] { b.write("", b.highest_ever.to_u64(), 0, mut out) }
     for turns in [s.undos.view_of(), s.redos.view_of()] {
-        k.out.push_byte(';')
+        out.push_byte(';')
         for t in turns {
-            k.out.push_byte('(')
-            for key in t.keys { k.deed(m, s, key) }
+            for k in t.keys {
+                out.push_str("($k")
+                if s.deeds.index_of_opt(k) is .Some(i) { write_deed(s.deeds.values_view()[i], mut out) }
+            }
         }
     }
-    for p in s.pending {
-        let e = entry_of(p)
-        k.out.push_byte('p')
-        k.name(m, e.key)
-        k.name(m, e.turn)
-        if page.undoes(e.key) is .Some(was) { k.name(m, was) }
-        if e.key == s.asked { k.out.push_byte('!') }
-        if s.undoing.lookup(e.turn) is .Some(u) {
-            k.out.push_byte(if u.redo { 'R' } else { 'U' })
-            for key in u.turn.keys { k.deed(m, s, key) }
-        }
-        if m.refused.contains(e.key) { k.out.push_byte('x') }
-        k.ops(e.ops)
-        if s.undoes.lookup(e.key) is .Some(was) { k.deed(m, s, was) }
-    }
-    for l in m.sent {
-        if l.from != who { continue }
-        k.out.push_byte('~')
-        k.name(m, l.e.key)
-        if l.undoes is .Some(was) {
-            k.name(m, was)
-            k.mark('k', l.knew)
-        }
-        if !s.pending.any({ p => entry_of(p) == l.e }) { k.ops(l.e.ops) }
-    }
-    m.pages[who].key = k.out.into_vec()
-    let all: Vec<u8> = []
-    for b in m.broken { all.push_bytes(b.1) }
-    for l in m.log { all.push_bytes(l.key) }
+    for c in s.pending { c.entry().write(mut out) }
+    for e in page.asked { out.push_str(" ${e.key}") }
+    for u in page.undoes { out.push_str(" ${u.key}/${u.was}/${u.knew}") }
+    m.pages[who].key = out.into_vec()
+    let all = std.bytes.Bytes.new()
+    for b in m.broken { all.push_str(b.1) }
+    for e in m.log { e.write(mut all) }
     for q in m.pages { all.push_bytes(q.key) }
-    m.key = move all
+    m.key = all.into_vec()
 }

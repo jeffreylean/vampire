@@ -1,5 +1,5 @@
 /// Everything a person does on a canvas, without a page around it: tools, selection, handles,
-/// snapping, typing, undo, the camera, and keeping in step with the server.
+/// snapping, typing, undo, the camera, and keeping in step with the log.
 Package {
     name: "desk"
     version: "0.1.0"

@@ -17,23 +17,29 @@ fn long_log(n: u64) -> Vec<Entry> {
     move out
 }
 
+fn replayed(log: Vec<Entry>) -> Board {
+    let b = Board.new(pixel.Measure.even())
+    for e in log { let _ = b.apply(e.ops) }
+    move b
+}
+
 pub fn bench_replay_10k(mut b: std.perf.Bencher) -> u64 {
     let log = long_log(10_000)
     let sum: u64 = 0
-    while b.step() { sum += replay(log, 1_000_000, pixel.Measure.even()).len() }
+    while b.step() { sum += replayed(log).len() }
     sum
 }
 
 pub fn bench_read_10k(mut b: std.perf.Bencher) -> u64 {
     let out = std.bytes.Bytes.new()
-    replay(long_log(10_000), 1_000_000, pixel.Measure.even()).write("c", 1, 1, mut out)
+    replayed(long_log(10_000)).write("c", 1, 1, mut out)
     let sum: u64 = 0
     while b.step() { sum += (Canvas.read(out) ?? Canvas { name: "", title: "", n: 0, items: [] }).items.len() }
     sum
 }
 
 priv fn bench_set(mut b: std.perf.Bencher, n: u64) -> u64 {
-    let board = replay(long_log(n), 1_000_000, pixel.Measure.even())
+    let board = replayed(long_log(n))
     let moves: Vec<Vec<Op>> = []
     for x in [1.0f32, 2.0] {
         let i = Item.new("item-7", .Rect)
@@ -61,7 +67,7 @@ priv fn bench_undo(mut b: std.perf.Bencher, board: Board, mine: Vec<Op>) -> u64 
 }
 
 pub fn bench_undo_of_10k_taken_away(mut b: std.perf.Bencher) -> u64 {
-    let board = replay(long_log(10_000), 1_000_000, pixel.Measure.even())
+    let board = replayed(long_log(10_000))
     bench_undo(mut b, board, board.drop([s.item.id.clone() for s in board.slots]))
 }
 

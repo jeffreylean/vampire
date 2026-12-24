@@ -1,0 +1,11 @@
+{
+  "name": "vampire",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "./build.sh --release --opt 3",
+    "start": "node serve.mjs",
+    "check": "node pkg/page/check/store.mjs && node pkg/page/check/drive.mjs"
+  }
+}

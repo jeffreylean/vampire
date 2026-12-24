@@ -1,8 +1,8 @@
 /// What names a canvas.
 namespace page
 
-/// A name as the server makes them, or none yet. Only `of` makes one of a text from outside, so no
-/// other text gets into a request or is kept.
+/// A canvas's name, or none yet. Only `of` makes one of a text from outside, so no other text gets into
+/// an address or is kept under.
 @derive(Eq, Show)
 struct Name { priv text: str }
 
@@ -13,6 +13,22 @@ fn Name.of(text: str) -> Option<Name> {
 }
 
 fn Name.none() -> Name { Name { text: "" } }
+
+/// Of more than two million million, so that no two canvases get the same.
+fn Name.by_chance() -> Name needs { std.sys.Random } {
+    let out = Name.none()
+    for _ in 0..8u64 {
+        let k = std.rand.below(36) catch { std.os.Errno { .. } => no_chance() }
+        out.text.push(DIGITS[k..k + 1])
+    }
+    move out
+}
+
+priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+/// A browser always has chance to give, and without it two canvases could get one name, and two pages
+/// make the same ids.
+fn no_chance<T>() -> T requires false { no_chance() }
 
 fn Name.is_none(n: Name) -> bool { n.text.is_empty() }
 

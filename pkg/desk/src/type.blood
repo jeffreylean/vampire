@@ -29,26 +29,50 @@ fn Desk.words_at(d: Desk, p: pixel.Pt) -> Option<str> {
 fn Desk.type_into(mut d: Desk, id: str) {
     let .Some(i) = d.shown.copy_of(id) else { return }
     d.pick([id.clone()])
-    d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made: false, cut: false }
+    d.type_in(move i, false)
 }
+
+fn Desk.type_in(mut d: Desk, move i: board.Item, made: bool) { d.doing = .Type { opened: i.text.clone(), text: i.text.clone(), item: move i, made, cut: false, turn: d.sync.turn() } }
 
 fn Desk.write_at(mut d: Desk, p: pixel.Pt) {
     d.clear_picked()
     let i = d.styled(.Text)
     pin(mut i, 0.0, 0.5, p, d.shown.measure)
-    d.doing = .Type { item: move i, made: true, opened: "", text: "", cut: false }
+    d.type_in(move i, true)
     d.step()
 }
 
 fn Desk.words(mut d: Desk, now: str) {
-    if d.doing is .Type { item, made, opened, cut: told, .. } {
+    if d.doing is .Type { item, made, opened, cut: told, turn, .. } {
         let text = cut_at(now, board.TEXT_MAX.to_u64())
         let cut = text.len() < now.len()
         if cut && !told { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
-        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text, cut }
+        d.doing = .Type { item: item.clone(), made, opened: opened.clone(), text: move text, cut, turn: turn.clone() }
     }
     d.step()
 }
+
+/// Do what is typed so far for good and go on typing, so that a page that dies loses little. One undo
+/// takes back all of it.
+pub fn Desk.keep_words(mut d: Desk) { d.keep_typed([]) }
+
+/// The same, with some more ops in that turn. A text that is empty for now stays as it was, since arrows
+/// may hold on to it.
+fn Desk.keep_typed(mut d: Desk, more: Vec<board.Op>) {
+    // Without a style that is only being tried.
+    d.step()
+    let ops = d.typed_ops()
+    let .Type { item, made, opened, text, cut, turn } = d.doing.clone() else { return }
+    let blank = is_blank(item, text)
+    if blank { ops.clear() }
+    ops.append_cloned(more)
+    let ids = d.add(mut turn, ops)
+    if made && !blank { d.pick([item.id.clone()]) }
+    d.doing = .Type { item: move item, made, opened: if blank { opened } else { text.clone() }, text: move text, cut, turn: move turn }
+    d.follow(move ids)
+}
+
+priv fn is_blank(i: board.Item, text: str) -> bool { i.kind is .Text && text.trim().is_empty() }
 
 fn cut_at(text: str, most: u64) -> str { text[0..text.floor_char_boundary(pixel.least(text.len(), most))].clone() }
 
@@ -71,7 +95,7 @@ fn keep_side(was: board.Item, mut i: board.Item, m: pixel.Measure) {
 /// What typing does to the canvas if it ends now.
 fn Desk.typed_ops(d: Desk) -> Vec<board.Op> {
     let .Type { item, made, text, .. } = d.doing else { return [] }
-    if !(item.kind is .Text && text.trim().is_empty()) { return d.over.clone() }
+    if !is_blank(item, text) { return d.over.clone() }
     if made { [] } else { d.sync.base.drop([item.id.clone()]) }
 }
 

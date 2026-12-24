@@ -89,7 +89,7 @@ fn Seat.key(mut s: Seat, key: str, mods: desk.Mods) -> bool needs { std.sys.Cloc
 fn Seat.type(mut s: Seat, words: str) -> bool needs { std.sys.Clock, std.sys.Clock.TestControl } { s.tell(.Words { text: words.clone() }) }
 
 /// Someone else does something to the canvas as it was at first.
-fn Seat.hear(mut s: Seat, move op: board.Op) { s.d.heard(board.Entry { n: 1, t: 1, by: "you", turn: "t", key: "k", ops: [move op] }) }
+fn Seat.hear(mut s: Seat, move op: board.Op) { s.d.heard([board.Entry { n: s.d.sync.n + 1, t: 1, by: "you", turn: "t", key: "k", ops: [move op] }]) }
 
 fn Seat.over(s: Seat, id: str) -> pixel.Pt { if s.d.shown.box_of(id) is .Some(k) { s.d.on_page(board.center(k)) } else { pixel.pt(-50.0, -50.0) } }
 

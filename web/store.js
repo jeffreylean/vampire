@@ -1,174 +1,195 @@
-// The trays of `page.Browser.store` in IndexedDB: a record to each line, under its tray, canvas and name.
-// A line with the name of a picture has its bytes, if they are at hand.
-// What waits for the server goes from the page to its tray, and leaves both only when the server has it.
-import { tell } from './wasm.js'
+// The canvases, kept in IndexedDB. The log is one list for all of them, which the browser itself puts in
+// order, however many tabs write to it. What is kept is told to every tab.
+import { call, tell } from './wasm.js'
 
-const LINES = 'lines'
 let db
+export const tabs = new BroadcastChannel('vampire')
 
 const done = asked => new Promise((yes, no) => {
   asked.onsuccess = () => yes(asked.result)
   asked.onerror = () => no(asked.error)
 })
+const lost = () => window.fail('Vampire can’t get at your canvases any more. Load the page again to go on.')
 
-/** Answers whether this browser keeps anything, which it may be set not to, and what pages left that are gone. */
+/** Answers whether this browser keeps anything, which it may be set not to. */
 export async function open() {
   try {
-    const asked = indexedDB.open('vampire', 1)
-    asked.onupgradeneeded = () => asked.result.createObjectStore(LINES)
+    const asked = indexedDB.open('vampire', 2)
+    asked.onupgradeneeded = e => {
+      const made = asked.result
+      if (e.oldVersion) {
+        made.deleteObjectStore('lines')
+        for (const name of Object.keys(localStorage)) if (/^(light|last|view\/.*)$/.test(name)) localStorage.removeItem(name)
+      }
+      for (const name of ['canvases', 'trash', 'boards', 'pictures']) made.createObjectStore(name)
+      const log = made.createObjectStore('log', { keyPath: 'n', autoIncrement: true })
+      log.createIndex('of', ['canvas', 'n'])
+      log.createIndex('key', 'key', { unique: true })
+    }
+    asked.onblocked = () => window.fail('An older Vampire is open in another tab. Close that tab, then load this page again.')
     db = await done(asked)
-    const left = []
-    await Promise.all((await pages()).map(async page => {
-      const all = await take(page)
-      if (!all) return
-      known.add(page)
-      left.push(...all)
-    }))
-    return { keeps: true, left }
-  } catch {
-    db = undefined
-    return { keeps: false, left: [] }
+  } catch (e) {
+    // A newer Vampire has been here, and this page is an old one.
+    if (e.name === 'VersionError') throw e
+    return false
   }
+  db.onclose = db.onversionchange = () => {
+    db.close()
+    lost()
+  }
+  await take_up()
+  return true
 }
 
-// What is asked for in one go is kept in one go.
-let changes = [], last
-export function change(c) {
-  if (!db) return
-  if (!changes.length) last = Promise.resolve().then(keep)
-  changes.push(c)
-}
+// Of pictures, those that aren't in the database yet.
+const pictures = new Map()
+export const own = (src, bytes) => pictures.set(src, new Blob([bytes]))
+export const find = async src => pictures.get(src) ?? (db && done(db.transaction('pictures').objectStore('pictures').get(src)))
 
-/** When all that was given to `change` is kept, or can't be. */
-export const kept = () => last
-
-export const pictures = new Map()
-const PICTURE = 'picture/'
-const src_of = name => name.startsWith(PICTURE) && name.slice(PICTURE.length)
-
-const failed = new Set()
-const name_of = c => `${c.tray} ${c.canvas}`
-
-const keep = () => new Promise(yes => {
-  for (const c of changes) if (c.whole) failed.delete(name_of(c))
-  const now = changes.filter(c => !failed.has(name_of(c)))
-  changes = []
-  const fail = () => {
-    for (const { canvas, tray } of now) {
-      failed.add(name_of({ canvas, tray }))
-      tell({ Unkept: { canvas, tray } })
+// All of it is kept, or nothing. No `commit` here: after that, a key that is there already ends it all.
+const write = all => new Promise((yes, no) => {
+  const t = db.transaction(db.objectStoreNames, 'readwrite'), into = name => t.objectStore(name)
+  t.oncomplete = yes
+  t.onabort = () => no(t.error)
+  for (const [src, file] of pictures) into('pictures').put(file, src)
+  for (const { canvas, row, heard, entries, board, trash } of all) {
+    // A page that hasn't heard all there is can't be sure of the row.
+    if (row) into('log').index('of').getKey(IDBKeyRange.bound([canvas, heard], [canvas, Infinity], true)).onsuccess = e => {
+      into('canvases').put({ ...row, sure: e.target.result === undefined }, canvas)
     }
-    yes()
+    for (const { key, text } of entries ?? []) {
+      into('log').add({ canvas, key, text }).onerror = e => {
+        if (e.target.error.name !== 'ConstraintError') return
+        // It is there already.
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+    if (board) into('boards').put(board, canvas)
+    if (trash) into('trash').put(Date.now(), canvas)
+    if (trash === false) into('trash').delete(canvas)
   }
-  try {
-    const t = db.transaction(LINES, 'readwrite'), lines = t.objectStore(LINES)
-    t.oncomplete = yes
-    t.onabort = fail
-    for (const { canvas, tray, whole, add, drop } of now) {
-      if (whole) lines.delete(IDBKeyRange.bound([tray, canvas], [tray, canvas, []]))
-      for (const name of drop) lines.delete([tray, canvas, name])
-      for (const { name, text } of add) lines.put(pictures.get(src_of(name)) ?? text, [tray, canvas, name])
-    }
-    t.commit()
-    for (const { drop } of now) for (const name of drop) pictures.delete(src_of(name))
-  } catch { fail() }
 })
 
-// A page holds a lock with its name, which is let go when the page is gone, however that came about.
-// Then one of the others takes the lock, and the page's trays with it.
-const { locks } = navigator
-const for_life = () => new Promise(() => {})
-const known = new Set()
-let me
-
-export async function hold(page) {
-  me = page
-  if (!db) return
-  known.add(page)
-  const others = new BroadcastChannel('pages')
-  others.onmessage = e => inherit(e.data)
-  locks.request(page, () => {
-    others.postMessage(page)
-    return for_life()
-  })
-  for (const { name } of (await locks.query()).held) inherit(name)
-  for (const name of await pages()) inherit(name)
+// What is asked for in one go is kept in one go, and one after the other: what comes after an append that
+// fails must not get ahead of it.
+let asked = [], now = [], through
+function ask(change) {
+  asked.push(change)
+  through ??= keep_all()
 }
-
-// The same page loaded again asks at once, so the others leave it a while.
-const AGAIN = 2000
-
-async function inherit(page) {
-  if (known.has(page)) return
-  known.add(page)
-  let all
-  while (!(all = await take(page))) {
-    await locks.request(page, () => {})
-    await new Promise(r => setTimeout(r, AGAIN))
+async function keep_all() {
+  await null
+  while (asked.length) {
+    now = asked.filter(goes)
+    asked = []
+    if (now.length) await keep()
+    now = []
   }
-  if (all.length) tell({ Left: { all } })
+  through = undefined
 }
 
-// The trays of a page, or nothing while it isn't gone.
-const take = page => new Promise((yes, no) => locks.request(page, { ifAvailable: true }, async lock => {
-  const all = lock && await trays(page)
-  yes(all)
-  return all?.length && for_life()
-}).catch(no))
-
-const pages = async () => [...new Set((await done(db.transaction(LINES).objectStore(LINES).getAllKeys())).map(([tray]) => tray.split('.')[0]))]
-
-async function trays(page) {
-  const lines = db.transaction(LINES).objectStore(LINES), of = IDBKeyRange.bound([`${page}.`], [`${page}/`])
-  const [keys, texts] = await Promise.all([done(lines.getAllKeys(of)), done(lines.getAll(of))])
-  const out = []
-  keys.forEach(([tray, canvas, name], i) => {
-    if (out.at(-1)?.tray !== tray) out.push({ canvas, tray, lines: [] })
-    const text = typeof texts[i] === 'string' ? texts[i] : ''
-    if (texts[i] !== text) pictures.set(src_of(name), texts[i])
-    out.at(-1).lines.push({ name, text })
-  })
-  return out
+// After entries that couldn't be kept, the appends for their canvas wait for one that has all of them `again`.
+const failed = new Set()
+function goes({ canvas, row, again }) {
+  if (again) failed.delete(canvas)
+  return !row || !failed.has(canvas)
 }
 
-// A picture that couldn't be kept is only in the page it was put on, so each that is open is asked.
-const line = new BroadcastChannel('pictures'), waits = new Map()
-line.onmessage = ({ data: { id, src, ...said } }) => src ? line.postMessage({ id, page: me, file: pictures.get(src) }) : waits.get(id)?.(said)
-
-const ANSWER = 2000
-
-// An error when a page doesn't answer. Without locks nobody knows which there are, so then it is none.
-async function from_pages(src) {
-  const { held } = db ? await locks.query() : { held: [{}] }
-  const client = page => held.find(l => l.name === page)?.clientId
-  const left = new Set(held.map(l => l.clientId ?? 'any'))
-  left.delete(client(me))
-  if (!left.size) return
-  const id = crypto.randomUUID()
-  return new Promise((yes, no) => {
-    waits.set(id, ({ page, file }) => {
-      left.delete(client(page))
-      if (file || !left.size) yes(file)
-    })
-    line.postMessage({ id, src })
-    setTimeout(db ? no : yes, ANSWER)
-  }).finally(() => waits.delete(id))
-}
-
-async function from_trays(src) {
-  if (!db) return
-  const lines = db.transaction(LINES).objectStore(LINES)
-  for (const key of await done(lines.getAllKeys())) {
-    const file = src_of(key[2]) === src && await done(lines.get(key))
-    if (file instanceof Blob) return file
+// What pages that went have left goes in first, so nothing newer gets ahead of it. Answers what is new.
+async function put(all) {
+  const names = left(), whole = [...names.flatMap(left_in), ...all], pictured = pictures.size > 0
+  try { if (whole.length) await write(whole) } catch (e) {
+    if (names.length) wait_for_room(true)
+    throw e
   }
+  wait_for_room(false)
+  names.forEach(name => localStorage.removeItem(name))
+  const news = [...new Set(whole.filter(c => !c.board).map(c => c.canvas))].map(canvas => ({ canvas, pictured }))
+  news.forEach(n => tabs.postMessage(n))
+  return news
+}
+const nth = name => parseInt(name.slice(LEFT.length)) || 0
+const left = () => Object.keys(localStorage).filter(name => name.startsWith(LEFT)).sort((a, b) => nth(a) - nth(b))
+// What can't be kept as it is would be in the way of all that follows.
+const is_text = x => typeof x === 'string'
+const fits = c => is_text(c.canvas) && (!c.row || typeof c.heard === 'number') && (c.entries ?? []).every(e => is_text(e.key) && is_text(e.text))
+function left_in(name) {
+  try { return JSON.parse(localStorage.getItem(name)).filter(fits) } catch { return [] }
+}
+const tell_all = news => news.forEach(n => tell({ Stirred: n }))
+const take_up = () => put([]).then(tell_all, () => {})
+
+// What is left and finds no room is tried again until it does, and the page is told meanwhile.
+let waits = false, again
+function wait_for_room(on) {
+  clearTimeout(again)
+  if (on) again = setTimeout(take_up, 5000)
+  if (on !== waits) tell({ Waits: { on } })
+  waits = on
 }
 
-/** Have a picture at hand that waits for the server in some page or tray. Answers whether every page said
- * what it has: if so, and it isn't at hand now, only the server can have it. */
-export async function seek(src) {
-  let sure = true
-  const file = await from_pages(src).catch(() => { sure = false }) ?? await from_trays(src)
-  if (file) pictures.set(src, file)
-  return sure
+let lasts = false
+async function keep() {
+  const with_it = [...pictures.keys()]
+  let news
+  try { news = await put(now) } catch {
+    const lost = now.filter(c => c.row)
+    for (const c of lost) if (c.entries.length) failed.add(c.canvas)
+    for (const canvas of new Set(lost.map(c => c.canvas))) tell({ Unkept: { canvas } })
+    if (now.some(c => 'trash' in c)) tell({ Trouble: { why: 'This browser didn’t let the page change what is in the trash.' } })
+    return
+  }
+  for (const src of with_it) pictures.delete(src)
+  tell_all(news)
+  if (lasts || !now.some(c => c.entries?.length)) return
+  lasts = true
+  navigator.storage?.persist?.()
+}
+
+export const append = ({ canvas, title, changed, items, ...rest }) => ask({ canvas, row: { title, changed, items }, ...rest })
+export const board = (canvas, n, text) => ask({ canvas, board: { n, text } })
+export const trash = (canvas, on) => ask({ canvas, trash: on })
+
+// A page that goes can't wait for what isn't through yet, and the browser may drop it. So the others that
+// are open keep it, or the next one that opens. What did get there is passed over by its key.
+// `localStorage` takes about 5 million characters from all pages together, so five that go at once have room.
+const LEFT = 'left/', ROOM = 1e6
+const waiting = () => JSON.stringify([...now, ...asked].filter(c => !c.board))
+export function leave() {
+  const all = waiting()
+  // Counted, for a clock can be put back.
+  try { if (all !== '[]') localStorage.setItem(`${LEFT}${nth(left().at(-1) ?? LEFT) + 1}-${crypto.randomUUID()}`, all) } catch {}
+}
+addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) take_up() })
+
+/** Whether the page can go without losing anything. */
+export const can_leave = () => !failed.size && waiting().length < ROOM
+
+/** Tell the page of all canvases, once what was asked for before is through. */
+export async function list() {
+  await through
+  const all = [], trashed = []
+  if (db) try {
+    const t = db.transaction(['canvases', 'trash']), [rows, trash] = [t.objectStore('canvases'), t.objectStore('trash')]
+    const [names, kept, gone, when] = await Promise.all([rows.getAllKeys(), rows.getAll(), trash.getAllKeys(), trash.getAll()].map(done))
+    const thrown = new Map(gone.map((name, i) => [name, when[i]]))
+    names.forEach((name, i) => { if (name !== 'shelf') (thrown.has(name) ? trashed : all).push({ name, ...kept[i] }) })
+    all.sort((a, b) => b.changed - a.changed)
+    trashed.sort((a, b) => thrown.get(b.name) - thrown.get(a.name))
+  } catch { return lost() }
+  tell({ Canvases: { all, trashed } })
+}
+
+/** Give the page a canvas, whole or what came after entry `after`, once what was asked for before is through. */
+export async function read(canvas, after) {
+  await through
+  // Without a database every canvas is there and empty.
+  let row = { sure: true }, gone, kept, log = []
+  if (db) try {
+    const t = db.transaction(['canvases', 'trash', 'boards', 'log']), get = name => done(t.objectStore(name).get(canvas))
+    ;[row, gone, kept] = await Promise.all([get('canvases'), get('trash'), after < 0 ? get('boards') : undefined])
+    log = await done(t.objectStore('log').index('of').getAll(IDBKeyRange.bound([canvas, kept?.n ?? Math.max(after, 0)], [canvas, Infinity], true)))
+  } catch { return lost() }
+  call('read', canvas, gone ? 2 : row ? 1 : 0, +!!row?.sure, kept?.n ?? 0, kept?.text ?? '', log.map(e => `${e.n} ${e.text}`).join('\n'))
 }

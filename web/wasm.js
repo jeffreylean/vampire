@@ -14,9 +14,10 @@ export function open(instance) {
   page = wasm.canvas_open()
 }
 
-// What a call asks of the browser can set off events at once. Those wait until it is done.
+// What a call asks of the browser can set off events at once. Those wait until it is done, and what comes before
+// there is a page waits for that.
 export function call(name, ...args) {
-  if (inside) return void later.push([name, ...args])
+  if (inside || !wasm) return void later.push([name, ...args])
   const held = []
   const flat = args.flatMap(a => {
     if (typeof a === 'string') a = to.encode(a)

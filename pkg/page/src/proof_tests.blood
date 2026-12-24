@@ -3,25 +3,23 @@ namespace page
 impl verify.Named<Step> for Plan {
     fn action_name(p: Plan, a: Step) -> str {
         let tab = "page ${a.who + 1}"
-        let what = match a.what {
+        match a.what {
             .Open => "a page is opened"
-            .Die => "$tab is gone"
+            .OpenFull => "a page is opened without room for what was left"
+            .See => "$tab sees what another page left"
+            .TakeUp => "$tab puts that in"
+            .FailToTakeUp => "$tab has no room for that"
+            .List => "$tab gets the list of canvases"
             .Do => "something is done on $tab"
+            .Go => "$tab is told that it goes, and is gone"
+            .Keep => "the browser keeps what $tab asked for"
+            .Fail => "the browser has no room for what $tab asked for"
+            .Look { at } => "the browser looks up what $tab reads (${at + 1})"
+            .Give { at } => "$tab gets what it reads (${at + 1})"
+            .Hear => "$tab hears that something was kept"
             .Wake => "$tab has waited long enough"
-            .Seek { at } => "the browser looks for the picture of request ${at + 1} of $tab"
-            .Arrive { at } => "the server gets request ${at + 1} of $tab"
-            .Look { at } => "the server answers request ${at + 1} of $tab, which the page doesn't have yet"
-            .Answer { at } => "$tab gets the answer to request ${at + 1}"
-            .GiveUp { at } => "$tab gets no answer to request ${at + 1}"
-            .TakeOver { of: _ } => "$tab takes over the trays of a page that is gone"
-            .Stray { at: _ } => "the server gets a request late"
-            .Connect => "$tab gets its stream"
-            .Hear => "$tab hears from its stream"
-            .Shut => "$tab loses its stream"
-            .Other => "someone else moves the item"
-            .Replace => if p.fate is .Trashed { "the canvas is moved to the trash" } else { "another canvas comes in place of the one there was" }
+            .Straggler { at: _ } => "what a page that is gone had under way is kept after all"
         }
-        if a.full { "$what, and the browser is full" } else if a.cut is .Some(k) { "$what, and is gone after $k of what it asked for" } else { what }
     }
 }
 
@@ -36,7 +34,7 @@ fn told_of(p: Plan, v: verify.Proof<Step>) -> str {
         .Proved { stats: _ } => "proved"
         .Violated { id, detail: _, witness, secondary: _ } => match witness {
             .Trace { steps, root: _ } => "${id.op}${story(p, steps)}"
-            .Lasso { stem, cycle, root: _ } => "not everything is delivered${story(p, stem)}\nand then for ever${story(p, cycle)}"
+            .Lasso { stem, cycle, root: _ } => "it never comes to rest${story(p, stem)}\nand then for ever${story(p, cycle)}"
             _ => id.op.clone()
         }
         .Bounded { states, edges, depth, .. } => "stopped at $states states, $edges edges, depth $depth"
@@ -45,29 +43,32 @@ fn told_of(p: Plan, v: verify.Proof<Step>) -> str {
 }
 
 @derive(Copy)
-enum Goal { AllDelivered }
+enum Goal { Rest }
 
 @derive(Copy, Eq)
 struct Carrier { who: u64, what: u64 }
 
-const CARRIES: u64 = 7
+const CARRIES: u64 = 9
 
+/// Whatever happens by itself comes to an end, unless the browser has no room for ever.
 impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
     fn holds(p: Plan, _g: Goal, m: Moment) -> bool {
-        for k in 0..m.keys.len() { if !m.given_up.contains(k) && m.traces(p, k).any({ t => m.server.logs.contains(t.canvas()) && m.arrived(t) == 0 }) { return false } }
-        !m.store.trays.keys().any({ k => m.server.logs.contains(k.0) }) && (!p.seen || m.tabs.all({ t => t.p.seats[0].has_all(m.server.len("a")) }))
+        let next: Vec<Step> = []
+        m.to_come(p, mut next)
+        next.len() == 0
     }
 
     fn law(_p: Plan, a: Step) -> Option<Carrier> {
         let what: u64 = match a.what {
-            .Wake => 0
-            .Arrive { .. } => 1
-            .Answer { .. } => 2
-            .TakeOver { .. } => 3
-            .Hear | .Connect => 4
-            .Look { .. } => 5
-            .Seek { .. } => 6
-            .Open => return .Some(Carrier { who: 2, what: 0 })
+            .Keep => 0
+            .Look { .. } => 1
+            .Give { .. } => 2
+            .Hear => 3
+            .Wake => 4
+            .Straggler { .. } => 5
+            .TakeUp => 6
+            .See => 7
+            .List => 8
             _ => return .None
         }
         .Some(Carrier { who: a.who, what })
@@ -76,8 +77,7 @@ impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
     fn law_bit(_p: Plan, c: Carrier) -> u8 { (c.who * CARRIES + c.what).to_u8() }
 
     fn properties(p: Plan, mut props: Vec<verify.Property<Goal>>, mut fair: Vec<verify.Fairness<Carrier>>) {
-        props.push(.AlwaysEventually { pred: .AllDelivered })
-        fair.push(.Strong { law: Carrier { who: 2, what: 0 } })
+        props.push(.AlwaysEventually { pred: .Rest })
         for who in 0..p.at_once { for what in 0..CARRIES { fair.push(.Strong { law: Carrier { who, what } }) } }
     }
 }
@@ -85,114 +85,94 @@ impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
 fn proof(p: Plan) -> verify.Proof<Step> {
     let sp = verify.spec<Plan, Moment, Step>(p.clone())
     let found = sp.try_explore(.{ name: "kept" })
-    if found.verdict is .Proved { .. } { sp.try_liveness(found.space, .{ name: "delivered" }) } else { found.verdict.clone() }
+    if found.verdict is .Proved { .. } { sp.try_liveness(found.space, .{ name: "rest" }) } else { found.verdict.clone() }
 }
 
 fn verdict(p: Plan) -> str { told_of(p, proof(p)) }
 
-/// The same but for what goes on for ever, which takes as long again.
-fn safe(p: Plan) -> str { told_of(p, verify.spec<Plan, Moment, Step>(p.clone()).try_explore(.{ name: "kept" }).verdict) }
+fn does(ops: str) -> Deed { .Do { ops: ops.clone() } }
 
-fn words(text: str) -> Deed { .Words { text: text.clone() } }
+const CARD: str = r#"{"op":"put","item":{"id":"card"}}"#
+const NOTE: str = r#"{"op":"put","item":{"id":"note"}}"#
+const START: str = r#"{"op":"put","item":{"id":"start","text":"apple"}}"#
 
-test "something is done in one of two pages, which may close, and answers may be late or lost: it is kept until the server has it once, and it gets there" { assert verdict(Plan { deeds: [words("one")] }) == "proved" }
+/// The topmost is as high as a card can get by being put on top of others, and higher than any other may be put.
+const LAYERS: str = r#"{"op":"put","item":{"id":"high","z":8000000}},{"op":"put","item":{"id":"top"}},{"op":"put","item":{"id":"low","z":1}}"#
+const DELETE_TOP: str = r#"{"op":"del","id":"top"}"#
+const AS_HIGH: str = r#"{"op":"set","id":"low","to":{"z":8000001}}"#
 
-test "the browser may be full at any time: what was kept stays kept, and whoever did what isn't kept is told" { assert verdict(Plan { deeds: [words("one")], fills: true, loses: false }) == "proved" }
-
-test "three pages after one another, a browser that may be full, and answers that may be lost: nothing is lost, and all of it gets there" { assert verdict(Plan { deeds: [words("one")], pages: 3, at_once: 1, fills: true }) == "proved" }
-
-test "two things are done in either of two pages: each is kept until it gets there, and gets there once" { assert safe(Plan { deeds: [words("one"), words("two")], loses: false }) == "proved" }
-
-test "two things are done before and after a page closes, and answers may be lost: each gets there, and once" { assert verdict(Plan { deeds: [words("one"), words("two")], at_once: 1 }) == "proved" }
-
-test "a picture gets there with the item that shows it, though pages close and the browser is full" {
-    assert verdict(Plan { deeds: [Deed.Picture], loses: false }) == "proved"
-    assert verdict(Plan { deeds: [Deed.Picture], at_once: 1, fills: true, loses: false }) == "proved"
+test "each of two pages does something and may go at any time: it is kept once, or goes out with the next page, and both show all there is" {
+    assert verdict(Plan { pages: [[does(CARD)], [does(NOTE)]], goes: true }) == "proved"
 }
 
-test "a picture gets there with the item that shows it, though pages close and answers are lost" { assert verdict(Plan { deeds: [Deed.Picture], at_once: 1 }) == "proved" }
-
-const COPIED: Plan = Plan { deeds: [Deed.Picture, .Copy], open: 1, loses: false }
-
-test "a picture that is copied to a canvas on another page gets there too, whichever page is first and whenever one closes" {
-    assert verdict(COPIED) == "proved"
+test "three pages after one another, each from a board the one before kept: all make the same of it" {
+    assert verdict(Plan { pages: [[does(CARD)], [does(NOTE)], []], at_once: 1, goes: true, boards: true }) == "proved"
 }
 
-test "a picture that is copied gets there from the page that has it in a browser without room, or the person is told" {
-    assert verdict(Plan { full: true, ..COPIED }) == "proved"
-    assert verdict(Plan { open: 2, full: true, fate: .Trashed, ..COPIED }) == "proved"
+test "two pages at once keep boards while something is done: each board is what the log makes" { assert verdict(Plan { pages: [[does(CARD)], []], boards: true }) == "proved" }
+
+test "a page does two things in a browser that may have no room: they are kept in order and once, or the person is told" {
+    assert verdict(Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, goes: true, fills: true }) == "proved"
+    assert verdict(Plan { pages: [[does(CARD)], []], at_once: 1, goes: true, fills: true, boards: true }) == "proved"
 }
 
-test "a picture that is copied from a canvas that is then thrown away gets to the other, or the person is told" {
-    assert verdict(Plan { open: 2, fate: .Trashed, ..COPIED }) == "proved"
+test "a page goes while there is no room, and the next does something: what was left is kept before it" {
+    assert verdict(Plan { pages: [[does(CARD)], [does(NOTE)]], at_once: 1, goes: true, fills: true }) == "proved"
 }
 
-test "a picture that is copied on a page after the one it was put on, and from a canvas that is thrown away, gets there, or the person is told" {
-    assert verdict(Plan { at_once: 1, fate: .Trashed, ..COPIED }) == "proved"
+test "another page is open while there is no room: it has all that was kept, and what a page that went had left once there is room" {
+    assert verdict(Plan { pages: [[does(CARD)], []], goes: true, fills: true, lags: true }) == "proved"
 }
 
-test "what goes on the shelf before the shelf is read gets there once, though pages close, answers are lost and the browser is full" {
-    assert verdict(Plan { deeds: [Deed.Shelve], fills: true, loses: false }) == "proved"
-    assert verdict(Plan { deeds: [Deed.Shelve], at_once: 1, fills: true }) == "proved"
+test "another page throws a canvas away while there is no room for what was done on it: that is kept with it in the trash once there is" {
+    assert verdict(Plan { pages: [[does(CARD)], [Deed.Throw]], on: ["a", "a", "b"], fills: true }) == "proved"
 }
 
-test "a page may be gone between any two things it asks for, and what was kept gets there" {
-    assert verdict(Plan { deeds: [words("one"), words("two")], at_once: 1, loses: false, cuts: true }) == "proved"
-    assert verdict(Plan { deeds: [Deed.Picture], at_once: 1, loses: false, cuts: true }) == "proved"
-    assert verdict(Plan { deeds: [Deed.Shelve], at_once: 1, loses: false, cuts: true }) == "proved"
+test "a page lists a canvas that isn't open, whose row is of a page that knew less: the list says what is there once there is room" {
+    assert verdict(Plan { pages: [[Deed.List]], on: ["b"], start: [CARD], behind: true, goes: true, fills: true }) == "proved"
+    assert verdict(Plan { pages: [[Deed.List], []], on: ["b", "a"], start: [CARD], behind: true }) == "proved"
 }
 
-test "what is undone, also on a page that is opened again, leaves what someone else wrote, whenever pages close and requests get there" {
-    let undone = Plan { deeds: [Deed.Move, .Undo], others: true, loses: false }
-    assert verdict(undone) == "proved"
-    assert verdict(Plan { at_once: 1, loses: true, ..undone.clone() }) == "proved"
-    assert verdict(Plan { at_once: 1, cuts: true, ..undone.clone() }) == "proved"
+test "a card goes as high as one that another page deletes: whether that is allowed is the same for all" {
+    assert verdict(Plan { pages: [[does(AS_HIGH)], [does(DELETE_TOP)]], start: [LAYERS] }) == "proved"
+    assert verdict(Plan { pages: [[does(DELETE_TOP)], [does(AS_HIGH)], []], start: [LAYERS], at_once: 1, goes: true, boards: true }) == "proved"
 }
 
-test "a canvas that comes in place of another gets what the other hadn't, and once" {
-    for entries in [0u64, 1, 9] { assert verdict(Plan { deeds: [words("one")], at_once: 1, loses: false, cuts: true, fate: .Replaced { entries } }) == "proved" }
-    assert verdict(Plan { deeds: [words("one")], loses: false, fate: .Replaced { entries: 1 } }) == "proved"
+test "a canvas that is made gets into the list with what is on it, or stays open and the person is told" {
+    assert verdict(Plan { pages: [[Deed.Make, does(CARD), .Return], []], at_once: 1, goes: true, fills: true }) == "proved"
 }
 
-test "a page in sight hears what others write, before its canvas is read and after, and shows what the server has" {
-    assert verdict(Plan { deeds: [], others: true, seen: true, pages: 1, at_once: 1 }) == "proved"
-    assert verdict(Plan { deeds: [Deed.Move], others: true, seen: true, loses: false, pages: 1, at_once: 1 }) == "proved"
+test "what is put on the shelf before the shelf is read gets there once" {
+    assert verdict(Plan { pages: [[Deed.Stow], [Deed.Stow]], start: [START], at_once: 1, goes: true, fills: true }) == "proved"
 }
 
-test "a page in sight notices a canvas that comes in place of its own" {
-    assert safe(Plan { deeds: [words("one")], seen: true, loses: false, fate: .Replaced { entries: 1 }, pages: 1, at_once: 1 }) == "proved"
+fn Plan.catches(p: Plan, flaw: Flaw, law: Law) -> verify.BreakVerdict {
+    let worse = Plan { flaw, ..p.clone() }
+    verify.breaks(std.text.show(flaw), proof(worse), kind: .Some(.Custom(std.text.show(law))))
 }
 
-fn Plan.catches(p: Plan, flaw: Flaw, kind: verify.FailureKind) -> verify.BreakVerdict {
-    let worse = p.clone()
-    worse.flaw = flaw
-    verify.breaks(std.text.show(flaw), proof(worse), kind: .Some(kind.clone()))
-}
-
-fn Law.kind(law: Law) -> verify.FailureKind { .Custom(std.text.show(law)) }
-
-test "these checks catch a store that loses or moves trays, and a page that forgets, keeps too little, looks for a picture in too few places, keeps quiet, puts things there twice, looks for what is left only once, or opens in another order" {
-    let alone = Plan { deeds: [], pages: 1, at_once: 1, fills: true }
-    let two_words = Plan { deeds: [words("one"), words("two")], ..alone.clone() }
-    let picture = Plan { deeds: [.Picture], ..alone.clone() }
-    let shelf = Plan { deeds: [.Shelve], ..alone.clone() }
-    let undone = Plan { deeds: [.Move, .Undo], at_once: 1, loses: false, others: true }
+test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board, lets what is left lie, loses what is in the trash, takes a wrong row for a right one or warns for ever" {
+    let two = Plan { pages: [[does(CARD)], [does(NOTE)]] }
+    let goes = Plan { pages: [[does(CARD)], []], at_once: 1, goes: true }
+    let fills = Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, fills: true }
     verify.assert_all_break([
-        two_words.catches(.LosesWhenFull, Law.StaysKept.kind())
-        two_words.catches(.SaysNothing, Law.Kept.kind())
-        two_words.catches(.ForgetsWhatCameBefore, Law.StaysKept.kind())
-        Plan { pages: 2, ..two_words.clone() }.catches(.MovesTrays, Law.StaysKept.kind())
-        picture.catches(.KeepsNoPictures, Law.Kept.kind())
-        picture.catches(.TakesSilenceForYes, Law.StaysKept.kind())
-        COPIED.catches(.LooksOnlyAtHand, Law.Sought.kind())
-        Plan { open: 2, full: true, fate: .Trashed, ..COPIED }.catches(.LooksOnlyAtHand, Law.Sought.kind())
-        Plan { open: 2, fate: .Trashed, ..COPIED }.catches(.SaysNothing, Law.StaysKept.kind())
-        shelf.catches(.KeepsNoShelf, Law.Kept.kind())
-        Plan { pages: 2, ..shelf.clone() }.catches(.NamesTheShelfAnew, Law.Once.kind())
-        Plan { deeds: [words("one")] }.catches(.LooksOnlyOnce, Law.Delivered.kind())
-        Plan { fills: false, ..two_words.clone() }.catches(.NeverHearsBack, .Liveness)
-        undone.catches(.OpensOnTheNewest, Law.Undone.kind())
-        Plan { cuts: true, ..undone.clone() }.catches(.AsksBeforeItKeeps, Law.Same.kind())
-        Plan { deeds: [], seen: true, pages: 1, ..undone.clone() }.catches(.MissesWhatComesEarly, Law.Delivered.kind())
+        fills.catches(.SaysNothing, .Kept)
+        goes.catches(.ForgetsWhatIsLeft, .Kept)
+        goes.catches(.KeepsKeysTwice, .Once)
+        Plan { pages: [[does(CARD)], [does(NOTE)]], at_once: 1, goes: true, fills: true }.catches(.LetsNewerAhead, .Once)
+        fills.catches(.KeepsWhatFollowsAFailure, .Sure)
+        fills.catches(.HandsOverOnlyWhatIsNew, .Even)
+        two.catches(.MissesWhatComesWhileItReads, .Even)
+        two.catches(.LeavesTheRow, .Even)
+        Plan { boards: true, ..two.clone() }.catches(.KeepsWhatIsOnItsWay, .Whole)
+        Plan { pages: [[Deed.Stow]], start: [START], goes: true }.catches(.KeepsToItselfWhatWaits, .Kept)
+        Plan { pages: [[Deed.Make, does(CARD), .Return]], fills: true }.catches(.TakesItsNewCanvasForGone, .Kept)
+        Plan { pages: [[does(CARD)], [does(NOTE)], []], at_once: 1, goes: true, boards: true }.catches(.StartsWithoutTheRest, .Even)
+        Plan { pages: [[]], start: [CARD, NOTE] }.catches(.TakesOnlyTheLast, .Same)
+        Plan { pages: [[does(CARD)], []], at_once: 1, goes: true, fills: true }.catches(.ForgetsToTryAgain, .Even)
+        Plan { pages: [[does(CARD)], [Deed.Throw]], on: ["a", "a", "b"], fills: true }.catches(.DropsWhatIsInTheTrash, .Kept)
+        two.catches(.TrustsEveryRow, .Sure)
+        Plan { pages: [[Deed.List]], on: ["b"], start: [CARD], behind: true }.catches(.ListsWhatIsNotSure, .Even)
+        fills.catches(.WarnsForEver, .Even)
     ])
 }

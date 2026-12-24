@@ -1,8 +1,7 @@
 # Vampire
 
-An infinite canvas for you and your AI agents, on your own Mac. Draw boxes, cards, notes and arrows,
-write by hand, drop in pictures. An agent works on the same canvas through a small HTTP API, and you see
-what it does as it does it.
+An infinite canvas in your browser. Draw boxes, cards, notes and arrows, write by hand, drop in pictures.
+There is no account and nothing to log in to: your canvases stay in your own browser.
 
 Vampire is written in [Blood](https://github.com/anomalyco/blood), the renderer included. The page draws
 every pixel itself in WebAssembly.
@@ -11,27 +10,39 @@ every pixel itself in WebAssembly.
 
 ## Build and start
 
-You need Blood 0.0.19 and LLVM 19 or newer (`brew install llvm@20 lld@20`; `LLVM_VERSION` picks another).
+You need Blood 0.0.19, Node 22 or newer, and LLVM 19 or newer (`brew install llvm@20 lld@20`;
+`LLVM_VERSION` picks another).
 
 ```sh
-./build.sh --release --opt 3
-blood build vampire.main -o vampire
-./vampire
+npm run build
+npm start
 ```
 
-Then open <http://localhost:1897>. Only programs on your own computer can reach it. `--port` takes
-another port, and `--web` says where the `web` folder is when you start Vampire from somewhere else.
+Then open <http://localhost:1897>. Only browsers on your own computer can reach it. `PORT=1898 npm start`
+takes another port.
 
 You need a recent browser, for WebAssembly SIMD among other things. Vampire is tested in Chrome.
 
 ## Your canvases
 
-They are in `~/Library/Application Support/Vampire/canvases`, a folder for each, with every change in
-`log.jsonl` and the pictures in `assets`. `--data` or `$VAMPIRE_DATA` keeps them elsewhere. A canvas you
-throw away goes to the `trash` folder beside them.
+Your browser keeps them, in its own storage for the address you opened. So they are only in that browser,
+on that computer, and at that address: another browser, or another port, starts with none.
 
-Nothing waits for the server. If it stops, go on drawing: the page keeps what you did, also when you
-close it, and sends it when the server is back.
+- When you clear the browser's data for the page, your canvases are deleted.
+- Safari may clear a site's data when you haven't visited it for a week. The page asks the browser to keep
+  it, but a browser needn't agree.
+- In a private window they are gone when you close it.
+
+Every change is kept as you make it, and tabs with the same canvas stay the same. When the browser has no room
+left, the page says "Not saved" and tries again until there is.
+
+To have a canvas outside the browser, save it as PNG, SVG or PDF.
+
+## Put it online
+
+Build it, then upload the folder `web` as it is to any host for static files. The address has to begin with
+`https`, or browsers don't let the page use the clipboard and the camera. Everybody who opens it has
+canvases of their own, in their own browser.
 
 ## Keys
 
@@ -55,15 +66,18 @@ into line.
 
 ## For agents
 
-```sh
-curl localhost:1897/api/canvases
-curl localhost:1897/api/canvases/plan
-curl localhost:1897/api/canvases/plan/ops -d '{"by": "ai", "turn": "1", "key": "1",
-  "ops": [{"op": "put", "item": {"id": "a", "kind": "card", "x": 0, "y": 0, "w": 200, "text": "Hello"}}]}'
-curl "localhost:1897/api/canvases/plan/export?as=png" -o plan.png
+An agent that can run JavaScript in the page has `vampire.do`:
+
+```js
+vampire.do("read")               // what is kept of the open canvas, as JSON
+vampire.do("make Sign-in flow")  // a new canvas with this title
+vampire.do("act Undo")
 ```
 
-[docs/DESIGN.md](docs/DESIGN.md) has every request, kind of item and field.
+It also takes `open <name>`, `title <text>`, `double`, `trash`, `shelf`, `stow`, `save png|svg|pdf`,
+`picture`, `upload`, `snapshot`, `copy`, `cut`, `paste`, `link <address>`, `dark` and `day`. After `act` comes
+the name of a command, as in [act.blood](pkg/desk/src/act.blood). [docs/DESIGN.md](docs/DESIGN.md) has
+every kind of item and its fields.
 
 ## How it is laid out
 
@@ -72,20 +86,19 @@ curl "localhost:1897/api/canvases/plan/export?as=png" -o plan.png
 | `pkg/pixel` | shapes, letters and pictures, as pixels, SVG and PDF |
 | `pkg/board` | items, and the changes to them |
 | `pkg/look` | what each item looks like |
-| `pkg/desk` | tools, selection, undo, and keeping in step with the server |
+| `pkg/desk` | tools, selection, undo, and keeping tabs in step |
 | `pkg/bars` | the bars, panels, menus and sheets |
 | `pkg/page`, `web` | the page, and the JavaScript around it |
-| `pkg/server` | the program `vampire`: the API, the files, and pictures without a browser |
+| `serve.mjs` | serves the folder `web` to your own computer |
 | `pkg/scene` | meshes in 3D; not used yet |
 
 ```sh
 blood check
 blood test
-node pkg/server/check/drive.mjs ./vampire
-node pkg/page/check/drive.mjs ./vampire
+npm run check
 ```
 
-The last one drives the page in a Chrome of its own, without a window, and needs Node 22 or newer.
+The last one drives the built page in a Chrome of its own, without a window.
 
 The canvas uses [Inter](https://rsms.me/inter/). The titles use Eclipse Book, a subset of Linux Libertine
 G Bold, with Inter for missing letters. Both fonts use the SIL Open Font License 1.1

@@ -1,7 +1,8 @@
 # How Vampire is built
 
-Vampire is a canvas for a person and their agents, in the browser, written in Blood. This page is
-the contract between its packages. Change it in the same commit as the code that departs from it.
+Vampire is an infinite canvas in the browser, written in Blood. It is a page of static files, and everybody's
+canvases stay in their own browser. This page is the contract between its packages. Change it in the same commit
+as the code that departs from it.
 
 ## Packages
 
@@ -11,26 +12,21 @@ the contract between its packages. Change it in the same commit as the code that
 | `pkg/board` | What is on a canvas, the ops that change it, the timed log, geometry | `pixel` |
 | `pkg/look` | How each item looks: an item in, a `pixel.Plate` out; the colours | `pixel`, `board` |
 | `pkg/scene` | 3D | `pixel`, `math` |
-| `pkg/desk` | Editing without a page: tools, selection, handles, snapping, undo, sync | `pixel`, `board` |
+| `pkg/desk` | Editing without a page: tools, selection, handles, snapping, undo, keeping step with the log | `pixel`, `board` |
 | `pkg/bars` | Everything around the canvas: bars, panels, menus, sheets | `desk`, `look` |
 | `pkg/page` | The browser build: puts it all together, and the `canvas_*` exports | `desk`, `look`, `bars` |
-| `pkg/server` | The `vampire` program: keeps canvases on disk, serves the page and its API | `look`, `http` |
-| `web/` | The page's HTML, fonts and the little JavaScript that forwards events | |
-
-The page and the server run the same `board` and `look`, so an agent that asks for a picture sees
-what the person sees.
+| `web/` | The page's HTML, fonts and the JavaScript that forwards events and keeps what it is given | |
 
 ## Effects
 
 Anything outside the program is a service named in `needs`. Nothing passes a time, a seed or a
 callback along by hand.
 
-| Outside | Service | In the browser | In `vampire` | In tests |
-|---|---|---|---|---|
-| time | `std.sys.Clock` | a layer in `pkg/page` over `performance.now` and `Date.now` | `Clock.Live` | `Clock.Test`, moved by hand |
-| chance | `std.sys.Random` | a layer in `pkg/page` over `crypto.getRandomValues` | `Random.Live` | `Random.Fixed`, or a layer of its own for each desk where there are two, since their ids must differ |
-| disk | `std.sys.Fs` | none | `Fs.Live` | a temporary folder, or `MemFs` |
-| the browser: requests, clipboard, links, storage | `page.Browser` | `Browser.Live`, over an `extern service` | none | `Browser.Memory`, which keeps what it was asked |
+| Outside | Service | In the browser | In tests |
+|---|---|---|---|
+| time | `std.sys.Clock` | a layer in `pkg/page` over `performance.now` and `Date.now` | `Clock.Test`, moved by hand |
+| chance | `std.sys.Random` | a layer in `pkg/page` over `crypto.getRandomValues` | `Random.Fixed`, or a layer of its own for each desk where there are two, since their ids must differ |
+| the browser: what it keeps, clipboard, links, files | `page.Browser` | `Browser.Live`, over an `extern service` | `Browser.Memory`, which keeps what it was asked |
 
 - `pixel`, `board`, `look` and `scene` need nothing: values in, values out. `desk` and `bars` need
   time, and `desk` needs chance for its ids.
@@ -44,15 +40,15 @@ callback along by hand.
 Say what must hold in the strongest way that fits, in this order.
 
 1. **In a type, proved by the compiler.** A state that must not exist can't be written down. `board.Checked` is an
-   entry that the reader takes. Its field is `priv` and only `Entry.check` makes one, so an entry that can't be read
-   back can't be queued by a page or kept by the server. A number with a limit is a type with a rule, such as
+   entry that the reader takes. Its field is `priv` and only `Entry.check` makes one, so a page can't give out an
+   entry that can't be read back. A number with a limit is a type with a rule, such as
    `type Layer = u32 where self <= 1000000`. The compiler proves the rule wherever a value is made, or refuses. A
    value that must be dealt with exactly once is a `linear struct`.
 2. **In a contract, checked when it runs.** `requires` says what the caller must make sure of, and `ensures` what
    comes back. A broken one stops the program and names the caller.
-3. **In a model check, proved for a small world.** `pkg/verify` visits every order of events: late news, lost
-   answers, a page reloaded, a crash in the middle of a write. It runs the real code, not a copy, and `Proved` is the only answer that
-   counts. Give it at least one fault to catch, so that it is known to be able to fail.
+3. **In a model check, proved for a small world.** `pkg/verify` visits every order of events: late news, two
+   pages at once, a page that goes halfway, a browser without room. It runs the real code, not a copy, and `Proved`
+   is the only answer that counts. Give it at least one fault to catch, so that it is known to be able to fail.
 4. **In a test**, for what a person would see.
 
 Blood 0.0.19 can't put a rule on a list, and a text with a rule has no methods and no `check`. Use a sealed type
@@ -65,15 +61,15 @@ screen. An item's box is where it sits before it is turned about its middle.
 
 ## Items
 
-One flat record per thing. This JSON is what is on disk, on the wire and what agents write:
+One flat record per thing. This JSON is what the browser keeps:
 
 ```json
 {"id": "auth", "kind": "card", "x": 80, "y": 120, "w": 220, "text": "Auth\nChecks the token", "hue": "blue"}
 {"id": "a1", "kind": "arrow", "from": "auth", "to": "db", "text": "reads"}
 ```
 
-A field at its default is left out when written. Unknown fields are refused with an error that names
-them, so an agent's typo never passes silently.
+A field at its default is left out when written. Unknown fields are refused with an error that names them, so a
+typo never passes silently.
 
 | Field | Kinds | Values, default first |
 |---|---|---|
@@ -103,7 +99,7 @@ them, so an agent's typo never passes silently.
 | `tail` `head` | arrow | `none` `fang` `open` `dot` `ring` `bar`; `head` defaults to `fang` |
 | `pts` | ink | `[x, y, pressure, ...]`, from the item's own `x`, `y` |
 | `nib` | ink | `pen` `marker` |
-| `src` | image | a file in the canvas's `assets` |
+| `src` | image | the name of a picture, see "Pictures" |
 
 **Ends.** `"db"` holds on to an item and picks the best side itself. `{"id": "db", "u": 0, "v": 0.5}`
 holds a spot on its box, as a share of its width and height. `{"x": 10, "y": 20}` is loose. An end
@@ -135,42 +131,45 @@ writing, `set`, defaults and undo; there is no second list of fields anywhere.
 
 ## The log
 
-A canvas is a log of entries, one JSON object a line, in the order the server took them:
+A canvas is a log of entries, one JSON object each, in the order the browser took them:
 
 ```json
-{"n": 41, "t": 1766500000123, "by": "me", "turn": "k3-19", "key": "k3-19-0", "ops": [...]}
+{"n": 41, "t": 1766500000123, "by": "me", "turn": "k3-19", "key": "k3-19-1", "ops": [...]}
 ```
 
-`n` counts up by one. `t` is Unix milliseconds and never goes back. `turn` groups entries that undo
-together. `key` is unique to the request, so one sent twice is taken once. What a canvas showed at a
-time is its log replayed up to that time: replay, lectures and drawing timed to speech all stand on
-this, so nothing that shows may change without an entry.
+`n` is the entry's place among those of all canvases, so within one canvas it grows but skips numbers. `t` is
+Unix milliseconds. The clocks of two pages may be read in another order than their entries land, so the time of
+an entry is the latest there has been up to it. `turn` groups entries that undo together. `key` is the entry's
+own, so one that is given twice is there once. What a canvas showed at a time is its log replayed up to that
+time: replay, lectures and drawing timed to speech all stand on this, so nothing that shows may change without
+an entry.
 
-One gesture is one entry. A drag sends its result when it ends, not every step. A page sends only the
-fields that a gesture changed, so two people can change different things about one item at once. A text
-that is centred or lined up on the right, and as wide as its words, moves its `x` as it is typed, so there
-typing and someone else's move at the same moment still meet: the later one wins.
+An entry that can't be read, or that isn't allowed on the board it lands on, by `Entry.check`, is passed over.
+Everybody who reads the log passes over the same ones, so all have the same board. Whoever did it is told. For a
+page to keep what an older one can't read, the version of the database has to go up: that shuts out older pages.
+
+One gesture is one entry. A drag gives its result when it ends, not every step. Only words are kept while they
+are being typed, in several entries of one `turn`. An entry has only the fields that a gesture changed, so two
+pages can change different things about one item at once. A text that is centred or lined up on the right, and
+as wide as its words, moves its `x` as it is typed, so there typing and a move on another page at the same
+moment still meet: the later one wins.
 
 **Undo** is an entry too: the inverse of the ops being undone, worked out from the board they were
 applied to. An inverse `set` gives a field back only if it still holds the value being undone, so
 undoing never takes back what someone else did since. To undo a turn, take its entries latest first,
 and apply each inverse before working out the next.
 
-**Known gap.** An undo is worked out on the page. If someone else changes the same field while that
-undo is on its way to the server, the undo wins and their change is lost. One that got no answer counts as on
-its way, since the server may have it. `World.undos_on_their_way` in
-`pkg/desk/src/play_tests.blood` and `is_known_gap` in `pkg/desk/src/proof_tests.blood` leave these cases
-out, and the one world of the proof where requests are lost doesn't ask what an undo spares. Stage 2 moves
-the check to the server.
+**Known gap.** An undo is worked out on the page that does it. If another page changes the same field and this
+one hasn't heard of it yet, the undo wins and that change is lost. A page hears of another's changes within
+milliseconds, so it takes an undo in the same moment. Someone else's undo isn't spared either where it put your
+own change back: undoing that change takes it away again. `Moment.spares_others` in
+`pkg/desk/src/proof_tests.blood` leaves out what the page hadn't heard of, and undos of others.
 
-Someone else's undo isn't spared where it put your own change back: undoing that change takes it away again.
-`Moment.spares_others` leaves that out too.
+Numbers are kept to as many decimals as the log has (`FIELDS` in `board` says how many), in memory too, so two
+pages never differ by a rounding.
 
-Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
-too, so a page and the server never differ by a rounding.
-
-`drop`, `arrange` and `inverse` answer as many ops as it takes. That can be more than the 5,000 an
-entry may have. Whoever sends them splits them into several entries of one `turn`.
+`drop`, `arrange` and `inverse` answer as many ops as it takes. That can be more than the 5,000, or the 8 MB,
+that an entry may have. The desk splits them into several entries of one `turn`.
 
 **What an undo gives back.** For any board, any entry of yours and any entries of others after it, your
 undo changes nothing they wrote and puts back only what you changed. With nobody in between it brings the
@@ -227,89 +226,127 @@ histories, and they ask for different things:
 - All 8 noted on one side have been taken away or moved, and those beyond have other layers by now. Then the
   item may go back to the wrong side of those beyond.
 
-## The API
+## What the browser keeps
 
-The server listens on loopback only, port 1897. It refuses a request whose `Host` isn't
-`localhost`, `127.0.0.1` or `[::1]` with its port, or whose `Origin`, when there is one, isn't its own.
-What a browser marks as asked by another site (`Sec-Fetch-Site`) is refused too, but for a link to `/`.
+The database `vampire` in IndexedDB, version 2:
 
-| Request | Answer |
-|---|---|
-| `GET /` and page files | the page |
-| `GET /api/canvases` | `[{"name", "title", "changed", "items"}]`, newest first, without `shelf` |
-| `POST /api/canvases` `{"title"?}` | makes one: `{"name", "title"}` |
-| `POST /api/canvases/:name/trash` | moves its folder to `trash/`: `{}` |
-| `POST /api/canvases/:name/copy` | makes a copy: `{"name", "title"}` |
-| `GET /api/canvases/:name` | `{"name", "title", "n", "t", "items": [...]}`, with the `n` and `t` of the last entry |
-| `GET /api/canvases/:name?at=n` | the same as it was after entry `n`, with the `n` and `t` of that entry; 400 `{"error"}` if there has been no such entry |
-| `GET /api/canvases/:name/log?after=n` | the entries after `n`, a JSON array |
-| `POST /api/canvases/:name/ops` `{"by", "turn", "key", "ops"}` | `{"n", "t"}`, or 400 `{"error"}` naming the op and field |
-| `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n", "t"}`, the last entry the canvas has; then an `entry` event for each entry; `gone` when it goes to the trash |
-| `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP. A JPEG that a camera held on its side is measured and drawn upright |
-| `GET /api/canvases/:name/assets/:src` | the file |
-| `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture; `ids` bring their groups and what lies in their frames |
-| `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | `{}`; keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures. `c` is a code point, or what `pixel.letter` makes of an emoji of several. The first for each `c` and `face` stays |
+| Store | Key | Value |
+|---|---|---|
+| `canvases` | name | `{title, changed, items, sure}`, the canvas's row in the list |
+| `trash` | name | when it was thrown away, in milliseconds |
+| `log` | `n`, which the browser counts up | `{n, canvas, key, text}`, `text` as `Entry.write` writes it with an `n` of 0; no two have one `key` |
+| `boards` | name | `{n, text}`, the board after entry `n` as `Board.write` writes it |
+| `pictures` | `src` | the file, for all canvases |
 
-A page opens `live` first, then reads the canvas, then applies events with a higher `n`. When an event's
-`n` isn't the next one, or `at` is ahead of the page, it asks for `log?after=`.
+The browser puts the log in order. A page adds to its end at once, without reading it first or asking anybody,
+and every page reads what comes after the last entry it has. Transactions that write run one after the other
+across pages, so whoever reads on from there misses nothing.
 
-A browser holds at most six connections to one server over all its tabs, so it gets four live streams
-and a 503 for the next. A page closes its stream while its tab is hidden, and one that is refused asks
-for `log?after=` every couple of seconds instead.
+A canvas has a name of 8 letters and digits by chance, which never changes; the title does, by a `title` op. One
+that is thrown away stays whole, in the trash, and what a page did on it but couldn't keep before still goes there.
+The canvas called `shelf` is the page's shelf. It is there to read and fill like any other, and empty until
+something is put on it. It isn't in the list and can't be thrown away.
 
-An error is `{"error"}` with the status to match. Ops have at most 8 MB, pictures 30 MB. A picture that is
-too large to draw, over 32768 pixels wide or high or 67108864 in all, is refused. A canvas's name
-comes from its title when it is made and never changes; the title does, by a `title` op.
+`localStorage` has what is small and read before anything else: the camera of each canvas (`view/<name>`), the
+canvas used last (`last`), the light once it is chosen (`light`), and what a page that went had under way
+(`left/<nth>-<uuid>`).
 
-The canvas called `shelf` is the page's shelf. The server makes it when someone asks for it and it isn't there,
-as at first or once it was trashed, so it is always there to read and fill like any other. No other canvas gets
-its name.
+### Between the page and `web/store.js`
 
-**On disk:** `~/Library/Application Support/Vampire/canvases/<name>/` holds `log.jsonl` and `assets/`.
-Glyphs from pages are in `glyphs/` beside `canvases/`.
-`$VAMPIRE_DATA` or `--data` puts it elsewhere. An entry is on disk before it is answered or sent on, and
-so is all that is in a log when the server opens it, whoever wrote it. A last line that a crash cut
-short, or that has zeros where its bytes never came, is dropped on opening. From a line that is wrong in
-any other way on, the log is cut, and the whole of it is kept beside as `log.bad.jsonl`.
+Blood asks through the service `page.Browser`, and JavaScript answers with `page.News` or an export. Nothing
+waits.
+
+| Blood asks | What it does | What comes of it |
+|---|---|---|
+| `list()` | | `News.Canvases { all, trashed }`, rows with their name, the one changed or thrown away last first |
+| `read(canvas, after)` | reads the kept board and what follows it, or only what comes after an entry | `canvas_read` |
+| `append(Append)` | adds entries to the log and puts the row in place of the one before, all of it or nothing | `News.Stirred { canvas, pictured }` on every page, or `News.Unkept { canvas }` |
+| `board(canvas, n, text)` | keeps the board after entry `n` in place of the one before | |
+| `trash(canvas, on)` | puts a canvas in the trash, or takes it out | `News.Stirred` on every page |
+| `own(src, bytes)` | keeps a picture, together with the next append | |
+| `picture(src, side)` | loads a picture, at most `side` pixels long | `canvas_picture`, or `News.Lost { src, none }` |
+
+What is asked for in one go is one transaction, and one runs after the other. After entries that couldn't be
+kept, JavaScript drops all that come for that canvas until an append has `again`: that one has everything the page
+hasn't seen in the log. So an entry never gets there ahead of an earlier one.
+
+An append says which entry was the last its page had `heard`. When the log has more of that canvas by then, the
+page couldn't know what they make together, so the row isn't `sure`.
+
+`canvas_read(page, canvas, there, sure, n, board, log)` gives a canvas. `there` is 0 when there is none, and 2
+when it is in the trash. `sure` is its row's. `board` is the kept one, with its `n`, when the whole canvas was
+asked for. `log` has the entries that follow, one a line, each with its number before it: `<n> <text>`.
+
+When the browser keeps nothing at all, `News.Open` says so (`keeps`). Every canvas is then there and empty, and
+every append comes back as `Unkept`. The page works as always, and tells the person.
+
+### A page that goes
+
+A browser may drop what a page asks for in the moment it goes. So when `pagehide` comes, the page is told
+`Leave` and hands over all it has in that call: words that are being typed, what couldn't be kept before, and
+what waits for the shelf. JavaScript then writes every append that isn't through yet into `localStorage`, which
+is done at once, under `left/<nth>-<uuid>`. They are counted and go in by that count, since a clock can be put
+back. Other pages that are open hear of that and put it in the database, and so does each page that opens, before
+it reads anything. When there is no room for it then, the page tries again every 5 seconds, and `News.Waits` has it
+say so until it is in. Until then it also goes in with the next append that any page makes, and before it: so older
+work never comes after newer. What got there after all is passed over by its key.
+
+`localStorage` takes about 5 million characters from all pages together. When more than a million are under way in one,
+or something couldn't be kept, `beforeunload` has the browser ask the person whether to go. So up to five pages
+that go at once have room for what they leave.
 
 ## The page's copy
 
-The page keeps `truth`, the board as the server has it, and `pending`, its own entries not yet
-answered. What it shows is `truth` with `pending` applied, plus the gesture under way. Remote entries
-go into `truth` and `pending` is applied again on top. The page never waits for the server to show
-a change, and every page ends up the same as the log.
+A desk keeps `truth`, which is the log replayed up to its last entry, and `pending`, what was done here and
+isn't in `truth` yet. It shows `truth` with `pending` on top, plus the gesture under way, so nothing the person
+does ever waits. What is done before a canvas has been read is put on top of what is there as soon as it is.
 
-A page that closes before it has every answer leaves its queue as text (`Desk.unsent`), and the next one
-goes on with it as if the page had never closed: what is shown, what is sent, and what undo and redo do, back
-to the first change that waited. For that it starts from the same board as the old one. `left_off_at` says
-from the text which entry the old page had heard last. The new page asks for the canvas `?at=` that entry,
-makes its `Desk`, gives it the text (`Desk.resume`), and then what the log has after that entry
-(`Desk.wants`, `Desk.caught_up`). The desk sends nothing before it has had the log, so that an undo that
-waited leaves what others did while the page was closed.
+`Desk.next` answers what hasn't been given out yet, and the page appends it in the same step. When `Stirred`
+comes, the page reads on, and `Desk.heard` takes the entries in their order. A desk knows its own by their key,
+takes them out of `pending`, and works out what is left on top of the new `truth`. A page seen again reads all
+its canvases again. `Desk.unkept` makes all that isn't in `truth` come out of `next` once more. The page does
+that 5 seconds after an append came back, or with the next change, and until all of it is in `truth` the bars
+say "Not saved". A canvas that is thrown away meanwhile is closed, but stays at hand until then.
 
-So the text has more than the entries: the last entry heard, the turns to undo and redo that the waiting ones
-are part of, which entry each waiting undo undoes, which one the server was last asked for and may have, and
-what an entry did that can be undone but waits no more. An entry that can't be done any more is told to the
-person and costs none of the others. Words that are being typed are in it as if typing had ended, so they can
-be kept before they are done. Each line has a name (`Desk.unsent_lines`), so that whoever keeps the text
-writes only the lines that are new, however many wait.
+Words are kept while they are typed, by `Desk.keep_words`: once nothing was typed for a second, at least every
+five, and at once when the page is hidden. All entries of one typing are one turn. A new text that ends empty is
+as if it had never been.
 
-If the log doesn't go as far as that entry, `?at=` is refused: the canvas was thrown away and another made
-under its name, or its log was cut. The page then asks for the canvas as it is, and gives its desk the text all
-the same. What was made goes on this canvas, and so does what was done to things that it has. If something was
-done to things that it doesn't have, the person is told, also when another canvas under that name goes further
-than that entry. While there is no canvas under that name, the page keeps the text.
+Opening a canvas doesn't replay all of its log. Once a page has heard 200 entries since the board that is kept,
+it keeps a new one, from `truth` and never from what is only on its way. A kept board that can't be read costs
+nothing: the page then reads the whole log. Beside the items a board has the
+highest layer there ever was (`top`), if that is above the limit, since later entries may ask for a layer as
+high.
+
+Two pages that append at once each work out the row from what they know, and the one that knew less may come
+last. The same goes for what a page left when it went. Such a row isn't `sure`, and a page that reads the canvas
+and has nothing on its way for it puts the row right. A page that shows the list reads every canvas whose row
+isn't sure, since nobody else may have it open, and lists again whenever something is kept.
+
+`pkg/desk/src/proof_tests.blood` proves for two desks on one log, whatever the order in which they do things,
+hear and open again, and whatever couldn't be kept, that both show the same, and the same as the log replayed;
+that each entry is there once and in the order it was done; that one which isn't allowed is passed over by both;
+and that an undo takes back its turn and nothing of the other's but for the known gap.
+
+`pkg/page/src/proof_tests.blood` proves the rest with the real pages and a model of `web/store.js`, up to two at
+once and three after one another. A page may go at any time, and what it had under way may be kept before the
+next page puts in what was left, after it, or not at all. The browser may be without room at any time. What is
+done is in the log once and in its order, or on its way there, or the person has been told that it isn't kept.
+That holds for a canvas in the trash too. What a page left is in the log as well, once a page is open and there is
+room. A page has what the log makes up to where it has read, and so do every board that is kept and every row that
+is sure. Once nothing more is to come, every page has all there is, the list it shows says the same, and none
+warns any more. And that always comes, unless the browser never has room again.
 
 ## The page
 
-`page.Page` holds the bars and the canvases at hand, the open one first. The browser tells it things as
-`page.News`, through the `canvas_*` exports, and it asks for things of `page.Browser`. That service never
-waits: what comes of a thing asked is told later.
+`page.Page` holds the bars and the canvases at hand, each in a `Seat`, the open one first. The browser tells it
+things as `page.News`, through the `canvas_*` exports, and it asks for things of `page.Browser`.
 
-The JavaScript in `web/` is the other side of the service, and decides nothing that Blood could:
-`hand.js` has pointers, wheels and keys, `field.js` the text field, `clip.js` the clipboard, files,
-the camera and letters, `pictures.js` pictures, `store.js` what is kept for the server, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
-`vampire.do("…")` in the console, or in a script, asks for what `Page.order` lists.
+The JavaScript in `web/` is the other side of the service, and decides nothing that Blood could: `hand.js` has
+pointers, wheels and keys, `field.js` the text field, `clip.js` the clipboard, files, the camera and letters,
+`pictures.js` pictures, `store.js` what is kept, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
+`vampire.do("…")` in the console, or in a script, asks for what `Page.order` lists. `vampire.do("read")` answers
+the open canvas as it is kept, as JSON.
 
 **Events** go to `Bars.feed` first, then to `Desk.feed` if the bars leave them. What the desk asks
 (`take_asks`) goes to `Bars.ask`, and what only a browser can do comes out of `Bars.take_wishes`. While
@@ -352,70 +389,32 @@ The words under it are left out of the drawing, and it stands so that no letter 
 or ends. It is a `textarea`, but for a card, whose title and body have different sizes: there it is an
 editable element with a line in each `div`.
 
-**Letters.** The bars use a third face for titles. Both measurement and drawing fall back to bold Inter
-for letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks, and one large one
-of each goes to the server for its own pictures.
+**Letters.** The bars use a third face for titles. Both measurement and drawing fall back to bold Inter for
+letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks.
 
 **Files and pictures** are made of the board as it was when they were asked for, once its pictures and
 letters are in. A picture has two pixels to a unit, or fewer if a side would be over 32,767 or the whole over
 64 million, and then the person is told; under a quarter of a pixel nobody could read it, so none is made.
 Copied items go on the clipboard at once. A picture of them follows if four million pixels are enough for it.
 
-**The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens
-the canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first,
-as the server's names are: a text that can't be one goes into no request and isn't kept.
-A canvas that can't be read because the server is away is covered with words that say so, and takes nothing
-until it is here.
+**The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens the
+canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first: a
+text that can't be one is never asked for and isn't kept.
 
-**What the browser keeps.** The camera of each canvas (`view/<name>`), the canvas used last (`last`) and the
-light once it is chosen (`light`) are in `localStorage`. What waits for the server is in IndexedDB, which
-has room for days of it. There each page has a *tray* for each canvas it writes to, with a record to each line
-of `Desk.unsent_lines`, so a change writes only what is new. A change to a tray is made whole or not at all.
-When there is no room for one the tray stays as it was, the person is told, and all of it is written again
-at the next change or after a while.
-Words that are being typed go in once a second, and at once when the page is hidden.
+**Making a canvas** is `Page.open_new`, from a title and a list of items. It has its name at once and is open before
+anything of it is kept. A copy is made that way from what the other one shows.
 
-A page holds a Web Lock with its name for as long as it lives. When a page is gone one of the others gets the
-lock, whether it was open or is opened later, and goes on with the trays where they are. Nothing is moved, so
-there is no moment when the only copy is in a page. The first tray for a canvas that isn't here yet is what
-the canvas is opened with. Any other tray gets a desk of its own beside the one that is shown, opened in the
-same way, until the server has what it brought. So a page that is in use never jumps back to where another
-left off, and its own undo, tool and selection stay; what another page had done can't be undone there.
-A tray whose canvas isn't there stays, for when it is there again.
-What waits for a canvas that is copied goes into a tray of the copy too.
-What a request changes is kept before the request leaves, so that whoever goes on with a tray knows what the
-server may have. Without room it leaves all the same. If that was an undo, the page closes, and the request
-gets there only after another page has gone on with the tray, that page may show something else than the server
-has until it reads the canvas again.
-`pkg/page/src/proof_tests.blood` proves this for up to two pages at once and three after one another, and one or
-two things done. The browser may be full at any write, requests and answers may be lost or late, and pages may
-close at any time, also between two things that one step asks for. Meanwhile someone else may write, and another
-canvas may come in place of the one there was. A picture may be copied to a canvas on another page, and the
-canvas it came from may be thrown away. What is done is on the server or kept, or the person is told that
-it isn't; what was kept stays kept; nothing is there twice; and all of it gets there once some answers come
-through. An undo takes back what it is for and nothing that someone else wrote, but for the known gap. A page
-that has heard all there is shows what the server has, and one in sight hears it.
-The proof takes a change to a tray as made at once, and so a look into all pages and trays.
+**Pictures** are PNG, JPEG or WebP. The page names one by a hash of its bytes, so its item is put down at once
+and every canvas that shows it shares the file: copying an item or a canvas copies no picture. The bytes are
+kept in the same transaction as the item, or neither is. `pictures.js` draws other kinds anew as one of the
+three, and smaller what is over 30 MB, 32,768 pixels a side or 67,108,864 in all. One that isn't there is asked for
+again when anything is kept: its bytes may have waited for room in another tab.
 
-**Pictures** are put down at once, with the server there or not. The page names a picture as the server
-does, by a hash of its bytes, so its item needs no answer. Whatever puts a picture on a canvas (a file, a
-paste, the shelf, an undo) also owes it to that canvas. The debt is a line `picture/<src>` in the tray,
-with the bytes if they are at hand, written together with the entry and gone when the server has answered.
-An entry follows its pictures, but waits for no more than one try. A file the server wouldn't take is drawn
-anew first.
-The bytes go from the page to its tray and from there to the server, and leave each only when the server has
-them. So a picture whose bytes aren't at hand is looked for in that order, and can't slip past: in the other
-open pages, in the trays of all pages, and then in the canvases on the server, to be copied from there. A page
-that doesn't answer may have it, so it is asked for again. One that is nowhere can't come any more: the debt
-is dropped, and the person is told.
-
-**The shelf** is a canvas like any other, called `shelf`: each of its outermost groups, frames and loose
-items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,
-for as long as the shelf is open; `Wish.Shelve` has the ops for either. Agents can fill it as they fill any
-canvas. It isn't in the list. The page reads it when it is first wanted, asks for what is new while it is
-open on the page, and puts each thing kept there to the right of the others. What is kept there before it
-is read waits in its tray as the line `stow/<name>`. Its ids and keys come from that name, so that it is
-there once, also when a page closes halfway and another goes on.
+**The shelf** is a canvas like any other: each of its outermost groups, frames and loose items is one thing to
+put on a canvas. What is taken off it can be put back from the same place, as it was, for as long as the shelf
+is open; `Wish.Shelve` has the ops for either. The page reads it when it is first wanted, and puts each thing
+kept there to the right of the others. What is kept there before it is read waits at its seat (`stows`) until it
+is, or until the page goes.
 
 **Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
 ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The

@@ -11,7 +11,7 @@ pub struct Facts {
     canvases: Vec<Canvas> = []
     /// The things that can be put on a canvas ready made: see `Wish.Shelf`. None until it is read.
     shelf: Option<board.Board> = .None
-    link: Link = .Live
+    saving: Saving = .Done
     dark: bool = false
     reduced_motion: bool = false
     /// The last press was a finger’s. The bars set this after all pointers are up.
@@ -21,9 +21,9 @@ pub struct Facts {
 @derive(Eq, Show)
 pub struct Canvas { name: str, title: str, changed: u64, items: u64 }
 
-/// How it stands with the server: all is there, some is on its way, or it can't be reached.
+/// How it stands with what was done: all of it is kept, some is on its way, or the browser couldn't keep it.
 @derive(Copy, Eq, Show)
-pub enum Link { Live, Sending, Away }
+pub enum Saving { Done, Going, Failed }
 
 @derive(Copy, Eq, Show)
 pub enum File { Png, Svg, Pdf }
@@ -143,7 +143,7 @@ pub struct Bars {
 struct Seen {
     edits: u64, picked: Vec<str>, tool: desk.Tool, keep: bool, percent: u32, undo: bool, redo: bool
     offer: Option<pixel.Pt>, typing: bool, in_way: bool, grid: bool, snap: bool, grid_snap: bool
-    link: Link, dark: bool, touch: bool, name: str, title: str, minute: u64
+    saving: Saving, dark: bool, touch: bool, name: str, title: str, minute: u64
 }
 
 struct Note { text: str, until: f64 }
@@ -159,7 +159,7 @@ pub fn Bars.new() -> Bars {
     Bars {
         facts: Facts {}, wishes: [], page: pixel.pt(1280.0, 800.0), now: 0.0, rests: (pixel.pt(0.0, 0.0), 0.0), minute: 0, palette: look.Palette.of(false), measure: pixel.Measure.even()
         panes: [], laid: 0, stale: true
-        seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, in_way: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", title: "", minute: 0 }
+        seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, in_way: false, grid: false, snap: false, grid_snap: false, saving: .Done, dark: false, touch: false, name: "", title: "", minute: 0 }
         here: Here.new(""), shelf: false, low: false, style_at: .None
         file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], finger: false, over: .None, hover: .None, tip: .None
         rolls: [0.0; 4], panel_high: 0.0, other_samples: Samples.none(), samples: Samples.none(), things: Things.none(), listed: []
@@ -371,10 +371,10 @@ priv const REST: f64 = 140.0
 const TREMBLE: f32 = 3.0
 
 priv fn Bars.wait(mut b: Bars) {
-    if b.facts.link is .Sending {
+    if b.facts.saving is .Going {
         if b.late is .None { b.late = .Some(b.now) }
     } else { b.late = .None }
-    if b.is_late() != (b.seen.link is .Sending) { b.stale = true }
+    if b.is_late() != (b.seen.saving is .Going) { b.stale = true }
     if b.note is .Some(n) && b.now > n.until {
         b.note = .None
         b.stale = true
@@ -389,17 +389,18 @@ priv fn Bars.wait(mut b: Bars) {
 
 fn Bars.is_late(b: Bars) -> bool { b.late is .Some(since) && b.now - since >= LATE }
 
-fn Bars.standing(b: Bars) -> Link { if b.facts.link is .Away { .Away } else if b.is_late() { .Sending } else { .Live } }
+fn Bars.saving(b: Bars) -> Saving { if b.facts.saving is .Failed { .Failed } else if b.is_late() { .Going } else { .Done } }
 
 fn percent(d: desk.Desk) -> u32 { (d.view.k * 100.0).round().to_u32() }
 
 priv const MINUTE: i64 = 60_000_000_000
 
-priv fn Bars.lists(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Canvases | .Link }
+/// Whether the list of canvases is shown.
+pub fn Bars.lists(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Canvases | .Link }
 
 priv fn Bars.is_same(b: Bars, d: desk.Desk) -> bool {
     let s = b.seen
-    if s.tool != d.tool || s.keep != d.keep || s.percent != percent(d) || s.link != b.standing() || s.dark != b.facts.dark || s.touch != b.facts.touch || s.name != b.facts.name || s.title != d.shown.title { return false }
+    if s.tool != d.tool || s.keep != d.keep || s.percent != percent(d) || s.saving != b.saving() || s.dark != b.facts.dark || s.touch != b.facts.touch || s.name != b.facts.name || s.title != d.shown.title { return false }
     if s.undo != d.sync.undos.len() > 0 || s.redo != d.sync.redos.len() > 0 || s.grid != d.grid || s.snap != d.snap || s.grid_snap != d.grid_snap || s.minute != b.minute { return false }
     if s.offer != offered(d) || s.typing != (d.doing is .Type { .. }) || s.in_way != b.is_in_way(d) { return false }
     if !d.is_dragging() {
@@ -417,7 +418,7 @@ priv fn Bars.note_seen(mut b: Bars, d: desk.Desk) {
     b.seen = Seen {
         edits: d.edits, picked: d.picked.items(), tool: d.tool, keep: d.keep, percent: percent(d), undo: d.sync.undos.len() > 0, redo: d.sync.redos.len() > 0
         offer: offered(d), typing: d.doing is .Type { .. }, in_way: b.is_in_way(d), grid: d.grid, snap: d.snap, grid_snap: d.grid_snap
-        link: b.standing(), dark: b.facts.dark, touch: b.facts.touch, name: b.facts.name.clone(), title: d.shown.title.clone(), minute: b.minute
+        saving: b.saving(), dark: b.facts.dark, touch: b.facts.touch, name: b.facts.name.clone(), title: d.shown.title.clone(), minute: b.minute
     }
     if b.lists() { b.listed = b.facts.canvases.clone() }
     if b.shelf && !b.things.is_of(b.facts.shelf, b.facts.dark) { b.things.show(b.facts.shelf, b.facts.dark) }

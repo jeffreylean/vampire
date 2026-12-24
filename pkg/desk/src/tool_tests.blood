@@ -256,7 +256,7 @@ test "a stroke that is longer than one item holds goes on in the next, and is on
         h.d.doing = .Stroke { items: [move long] }
         h.go(400.0, 900.0, NONE)
         h.lift(NONE)
-        assert h.d.shown.len() == 2 && h.sent() == 1 && h.answers() == [""]
+        assert h.d.shown.len() == 2 && h.sent() == 1 && h.lands()? == 1
         let (one, two) = (h.d.shown.slots[h.d.shown.order[0]].item.clone(), h.d.shown.slots[h.d.shown.order[1]].item.clone())
         let (n, m) = (one.ink.pts.len(), two.ink.pts.len())
         assert n == board.INK_MAX * 3 && near(one.ink.pts[n - 3], two.x) && near(one.ink.pts[n - 2], two.y)
@@ -282,6 +282,6 @@ test "what is made while something is on the highest layer goes over it" {
         assert h.d.shown.len() == 4 && h.lowest() == "top"
         h.drag(50.0, 5.0, 60.0, 5.0, ALT)
         let _ = h.key("d", CMD)
-        assert h.d.shown.len() == 6 && h.answers().all({ why => why.is_empty() }) && h.d.shown == h.d.sync.truth
+        assert h.d.shown.len() == 6 && h.lands()? > 0 && h.d.shown == h.d.sync.truth
     }
 }

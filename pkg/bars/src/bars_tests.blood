@@ -24,9 +24,9 @@ test "a long hint takes as many lines as it needs to stay on the page" {
     provide { std.sys.Clock.Test } {
         for page in PAGES {
             let s = sit(PAIR, page.0, page.1)?
-            s.b.facts.link = .Away
+            s.b.facts.saving = .Failed
             let _ = s.frame(16)
-            let _ = s.point(s.at("The server can’t be reached. Your work is kept here and sent later"))
+            let _ = s.point(s.at("This browser has no room left for what you do here"))
             let _ = s.frame(1000)
             let _ = s.frame(16)
             let tip = s.b.panes[s.b.panes.len() - 1]
@@ -238,7 +238,7 @@ test "at every size the buttons are on the page and none is on another" {
                 for n in 0..3u64 {
                     let s = sit(PAIR, q.0, q.1)?
                     s.b.facts.touch = touch
-                    s.b.facts.link = .Away
+                    s.b.facts.saving = .Failed
                     if n > 0 { s.d.pick([if n == 1 { "a" } else { "w" }]) }
                     s.b.low = true
                     let _ = s.frame(16)
@@ -398,16 +398,16 @@ test "the name of a button shows after a moment, and at once on the next" {
     }
 }
 
-test "how it stands with the server is said late when sending, and bad news goes away by itself" {
+test "that something is being saved is said late, and bad news goes away by itself" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?
-        s.b.facts.link = .Sending
+        s.b.facts.saving = .Going
         let _ = s.frame(16)
         let _ = s.frame(900)
         assert s.button("Saving") is .None && s.b.is_busy()
         let _ = s.frame(200)
         assert s.button("Saving") is .Some(_)
-        s.b.facts.link = .Live
+        s.b.facts.saving = .Done
         let _ = s.frame(16)
         assert s.button("Saving") is .None
         s.b.ask(.Refused { why: "it is too large" }, mut s.d)

@@ -1,27 +1,86 @@
-// Drives the page in a real browser as a person does, and looks at what the server's log and the
-// pixels then say.
-//   node drive.mjs <the built vampire> [a folder for pictures] [names of parts]
-// The parts run side by side, each with a server of its own; the timed one runs after them, alone.
-// Only what is started here is stopped.
+// Drives the page in a real browser as a person does, and looks at what the browser then keeps and what
+// the pixels say.
+//   node drive.mjs [a folder for pictures] [names of parts]
+// The parts run side by side, each with an address and so a storage of its own; the timed one runs after
+// them, alone. Only what is started here is stopped.
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { ALT, browse, folder, META, serve, SHIFT, tab, tidy, until, wait } from "./chrome.mjs"
+import { browse, folder, META, serve, SHIFT, tab, tidy, until, wait } from "./chrome.mjs"
 
-const [program, out = mkdtempSync(join(tmpdir(), "vampire-pictures-")), ...only] = process.argv.slice(2)
+const [out = mkdtempSync(join(tmpdir(), "vampire-pictures-")), ...only] = process.argv.slice(2)
 mkdirSync(out, { recursive: true })
-const web = fileURLToPath(new URL("../../../web", import.meta.url))
 const shots = async (t, name, clip) => { const png = await t.shot(clip); writeFileSync(join(out, `${name}.png`), png); return png }
 const sample = fileURLToPath(new URL("../../../screenshot.png", import.meta.url))
 
-let nth = 0
-const post = (s, name, ...ops) => s.post(`/api/canvases/${name}/ops`, { by: "ai", turn: `a${++nth}`, key: `a${nth}`, ops })
+/** The page at an address of its own, and what its browser keeps, read and written from a tab that isn't the page. */
+async function site(b) {
+  const url = await serve(), raw = await tab(b), tabs = []
+  // All that is taken from the page is that it makes the database, in a tab that is gone by then.
+  for (const name of ["icon.svg", "page.css"]) {
+    await raw.send("Page.navigate", { url: `${url}/${name}` })
+    await until("the other tab", () => raw.eval(name => location.pathname === `/${name}` && document.readyState === "complete", name).catch(() => false))
+    if (name === "icon.svg") await raw.eval(async () => { await (await import("/store.js")).open() })
+  }
+  await raw.eval(async () => {
+    window.done = asked => new Promise((yes, no) => { asked.onsuccess = () => yes(asked.result); asked.onerror = () => no(asked.error) })
+    const db = await done(indexedDB.open("vampire")), others = new BroadcastChannel("vampire")
+    window.look = name => db.transaction(name).objectStore(name)
+    window.write = (canvas, puts, quiet) => new Promise((yes, no) => {
+      const t = db.transaction(db.objectStoreNames, "readwrite"), rows = t.objectStore("canvases")
+      for (const [store, ...given] of puts) t.objectStore(store).put(...given)
+      // This tab doesn't know what a canvas makes of its log.
+      rows.get(canvas).onsuccess = e => { if (e.target.result) rows.put({ ...e.target.result, sure: false }, canvas) }
+      t.oncomplete = () => { if (!quiet) others.postMessage({ canvas, pictured: puts.some(([store]) => store === "pictures") }); yes() }
+      t.onabort = () => no(t.error)
+    })
+  })
+  let nth = 0
+  const write = (name, puts, quiet) => raw.eval((...given) => write(...given), name, puts, quiet)
+  const entry = (canvas, ops) => { const key = `ai-${++nth}`; return ["log", { canvas, key, text: JSON.stringify({ n: 0, t: Date.now(), by: "ai", turn: key, key, ops }) }] }
+  const s = {
+    url, raw, tabs,
+    /** A tab with the page in it, at a canvas or where the page itself goes. */
+    tab: async (name, how) => {
+      const t = await tab(b, undefined, how)
+      tabs.push(t)
+      await t.go(name === undefined ? url : `${url}/#${name}`)
+      return t
+    },
+    make: async (title, name = `c${Date.now().toString(36)}${++nth}`) => {
+      await write(name, [["canvases", { title, changed: Date.now(), items: 0 }, name], entry(name, [{ op: "title", to: title }])])
+      return name
+    },
+    post: (name, ...ops) => write(name, [entry(name, ops)]),
+    /** The same without a word to the page. */
+    slip: (name, ...ops) => write(name, [entry(name, ops)], true),
+    trash: name => write(name, [["trash", Date.now(), name]]),
+    list: () => raw.eval(async () => {
+      const [names, rows, gone] = await Promise.all([look("canvases").getAllKeys(), look("canvases").getAll(), look("trash").getAllKeys()].map(done))
+      return names.map((name, i) => ({ name, ...rows[i] })).filter(c => !gone.includes(c.name))
+    }),
+    log: name => raw.eval(async name => (await done(look("log").index("of").getAll(IDBKeyRange.bound([name, 0], [name, Infinity])))).map(e => ({ ...JSON.parse(e.text), key: e.key, n: e.n })), name),
+    board: name => raw.eval(name => done(look("boards").get(name)), name),
+    pictures: () => raw.eval(() => done(look("pictures").getAllKeys())),
+    /** What is on a canvas, as a tab says that has it open. */
+    items: async name => {
+      for (const t of tabs) {
+        const c = await t.read().catch(() => {})
+        if (c?.name === name) return c.items
+      }
+      if (!(await s.list()).some(c => c.name === name)) return []
+      return (await (await s.tab(name)).read()).items
+    },
+  }
+  return s
+}
+
 const put = item => ({ op: "put", item: { x: 200, y: 200, w: 200, h: 120, ...item } })
 const near = (a, b, by = 1) => assert(Math.abs(a - b) <= by, `${a} is not ${b}`)
 
-/** Wait until the server has a canvas that passes. */
+/** Wait until a canvas passes. */
 async function has(s, name, test, what = test.toString()) {
   let items
   try { return await until(what, async () => { items = await s.items(name); return test(items) && items }) } catch (e) { throw new Error(`${e.message}; there is ${JSON.stringify(items)}`) }
@@ -29,17 +88,13 @@ async function has(s, name, test, what = test.toString()) {
 const one = (s, name, test, what) => has(s, name, all => all.length === 1 && test(all[0]), what ?? test.toString()).then(all => all[0])
 
 /** A canvas with these items on it, looked at so that places on the plane are the tab's. */
-async function canvas(s, b, items = [], how = {}) {
+async function canvas(s, items = [], how = {}) {
   const [left, top] = how.at ??= [250, 70]
-  const t = await tab(b, undefined, how)
-  const { name } = await s.post("/api/canvases", { title: how.title ?? "Check" })
-  if (items.length) await post(s, name, ...items.map(put))
-  await t.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.protocol === "http:") localStorage.getItem("view/${name}") ?? localStorage.setItem("view/${name}", "${-left} ${-top} 1")` })
-  await t.go(`${s.url}/#${name}`)
-  return { t, name }
+  const name = await s.make(how.title ?? "Check")
+  if (items.length) await s.post(name, ...items.map(put))
+  await s.raw.eval((...given) => localStorage.setItem(...given), `view/${name}`, `${-left} ${-top} 1`)
+  return { t: await s.tab(name, how), name }
 }
-
-const without_server = t => t.errors.filter(e => !/ERR_CONNECTION_REFUSED|ERR_INCOMPLETE_CHUNKED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE/.test(e))
 
 /** A file with a picture of one colour. */
 async function red(t, w, h) {
@@ -53,59 +108,28 @@ async function red(t, w, h) {
   return file
 }
 
-// A picture that is copied to a canvas in another tab without the server gets there, also when that tab asks
-// for it before the one it was put on has sent it, and when a `full` browser has it only in that one.
-async function copied(s, b, full) {
-  const { t, name } = await canvas(s, b), { t: u, name: other } = await canvas(s, b)
-  const third = await s.post("/api/canvases", { title: "Third" })
-  await s.kill()
-  await t.send("Fetch.enable", { patterns: [{ urlPattern: "*/assets" }] })
-  if (full) await t.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize: 1 })
-  await t.drop(300, 200, await red(t, 200, 100))
-  await until("the picture", async () => await t.pixel(300, 200) === "e03050")
-  const html = await t.eval(() => {
-    // The real clipboard is for the part `clipboard`, which runs meanwhile.
-    navigator.clipboard.write = async () => {}
-    const clipboardData = new DataTransfer()
-    document.dispatchEvent(new ClipboardEvent("copy", { clipboardData }))
-    return clipboardData.getData("text/html")
-  })
-  const paste = () => u.eval(html => {
-    const clipboardData = new DataTransfer()
-    clipboardData.setData("text/html", html)
-    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
-  }, html)
-  await u.move(300, 200)
-  await paste()
-  await u.still()
-  assert.equal((await t.kept()).length, full ? 0 : 2)
-
-  s = await serve(program, web, { data: s.data, port: s.port })
-  const { src } = await one(s, other, i => i.kind === "image")
-  const there = async name => (await fetch(`${s.url}/api/canvases/${name}/assets/${src}`)).ok
-  await until("the picture in the other folder", () => there(other))
-  assert(!await there(name), "the other tab was first")
-  await t.send("Fetch.disable")
-  await until("the picture in its own folder", () => there(name))
-  await until("the picture in the other tab", async () => await u.pixel(300, 200) === "e03050")
-  await until("nothing to be left", async () => !(await u.kept()).length)
-
-  // Once no canvas has it any more, the person is told. A browser without room leaves it in the first tab.
-  if (!full) {
-    for (const gone of [name, other]) await s.post(`/api/canvases/${gone}/trash`)
-    await until("the last canvas", async () => await u.name() === third.name)
-    await u.still()
-    await paste()
-    await until("the page to say so", () => u.eval(() => /couldn't be kept: it isn't on any canvas any more/.test(document.getElementById("say").textContent)))
-    await one(s, third.name, i => i.kind === "image")
+/** How much room the browser has for a site, and that there is none. */
+function quota(s) {
+  const room = quotaSize => s.raw.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize })
+  return {
+    room,
+    // Chrome looks for room anew only when more is asked for than it found the last time. So `room` comes first,
+    // before anything is written.
+    none: async () => {
+      await room(1)
+      await assert.rejects(s.raw.eval(() => write("", [["boards", crypto.getRandomValues(new Uint32Array(16384)).join("").repeat(20), ""]])))
+    }
   }
-  u.errors = [...without_server(t), ...without_server(u)].filter(e => !/404 .*\/api\/canvases\//.test(e))
-  return u
 }
+const warns = async t => /no room left/.test(await says(t))
+const box = async (t, x) => { await t.key("r"); await t.drag(x, 60, x + 60, 110) }
+
+/** What the page tells the person, on the screen or for those who have it read to them. */
+const says = t => t.eval(() => [document.getElementById("say").textContent, ...[...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel)].join("\n"))
 
 const parts = {
-  async tools(s, b) {
-    const { t, name } = await canvas(s, b)
+  async tools(s) {
+    const { t, name } = await canvas(s)
     const draws = async (key, kind, x, y, w = 120, h = 90) => {
       await t.key(key)
       await t.drag(x, y, x + w, y + h)
@@ -159,11 +183,10 @@ const parts = {
     await has(s, name, all => !all.some(i => i.nib === "marker"))
     assert((await s.log(name)).slice(1).every(e => e.by === "me"))
     assert.equal(await t.eval(() => getComputedStyle(document.getElementById("canvas")).cursor.startsWith("url(")), true, "the eraser has a cursor of its own")
-    return t
   },
 
-  async hands(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", x: 200, y: 200, fill: "solid" }, { id: "b", x: 600, y: 200, fill: "solid", hue: "blue" }])
+  async hands(s) {
+    const { t, name } = await canvas(s, [{ id: "a", x: 200, y: 200, fill: "solid" }, { id: "b", x: 600, y: 200, fill: "solid", hue: "blue" }])
     const item = async (id, test) => (await has(s, name, all => all.some(i => i.id === id && test(i)), `${id}: ${test}`)).find(i => i.id === id)
     await t.drag(300, 260, 340, 330)
     await item("a", i => i.x === 240 && i.y === 270)
@@ -228,11 +251,10 @@ const parts = {
     await has(s, name, all => all.length === 0)
     await t.key("z", META)
     await has(s, name, all => all.length === 5)
-    return t
   },
 
-  async words(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", x: 100, y: 100 }, { id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: "Title here\nA body that is long enough to go on to a second line" }, { id: "n", kind: "note", x: 760, y: 100, w: 180, h: 160, text: "A note, turned a little", turn: 0.3 }, { id: "p", kind: "text", x: 100, y: 360, w: undefined, h: undefined, text: "Plain words, 漢字 and 🙂 too" }, { id: "w", kind: "text", x: 760, y: 360, w: 186, h: undefined, text: "All  gaps  here  are  two  spaces  wide,  also  where  a  line  folds" }])
+  async words(s) {
+    const { t, name } = await canvas(s, [{ id: "a", x: 100, y: 100 }, { id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: "Title here\nA body that is long enough to go on to a second line" }, { id: "n", kind: "note", x: 760, y: 100, w: 180, h: 160, text: "A note, turned a little", turn: 0.3 }, { id: "p", kind: "text", x: 100, y: 360, w: undefined, h: undefined, text: "Plain words, 漢字 and 🙂 too" }, { id: "w", kind: "text", x: 760, y: 360, w: 186, h: undefined, text: "All  gaps  here  are  two  spaces  wide,  also  where  a  line  folds" }])
     const text = (id, want) => has(s, name, all => all.find(i => i.id === id).text === want, `${id} to say ${want}`)
     // How far a picture has to be moved to be most like another, in the pixels of the screen.
     const shift = (...two) => t.eval(async two => {
@@ -318,12 +340,11 @@ const parts = {
     await until("the letters of the system", async () => (await t.still(), true))
     await wait(300)
     await shots(t, "letters")
-    return t
   },
 
   // After a paste of many lines, what is typed next comes right after them.
-  async pastes(s, b) {
-    const was = "Title here\nA body\nand more", { t, name } = await canvas(s, b, [{ id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: was }])
+  async pastes(s) {
+    const was = "Title here\nA body\nand more", { t, name } = await canvas(s, [{ id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: was }])
     const many = Array.from({ length: 150 }, (_, i) => `line ${i}`).join("\n")
     // From and to are a line of the card and a place in it.
     const paste = async (from, to, text, want) => {
@@ -348,11 +369,10 @@ const parts = {
     await paste([0, 0], [2, 8], `${many}\n`, `${many}\n!`)
     // Where the title and the body meet, the browser would style the words itself, which the page forbids.
     t.errors = t.errors.filter(e => !/Applying inline style violates/.test(e))
-    return t
   },
 
   async clipboard(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", text: "Copy me" }])
+    const { t, name } = await canvas(s, [{ id: "a", text: "Copy me" }])
     await b.send("Browser.grantPermissions", { origin: s.url, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] })
     const kinds = () => t.eval(async () => (await navigator.clipboard.read()).flatMap(i => i.types))
     await t.key("a", META)
@@ -418,15 +438,13 @@ const parts = {
     await until("the dropped picture to show", async () => new Set(await Promise.all([[300, 600], [200, 500], [400, 550], [150, 450], [450, 650]].map(at => t.pixel(...at)))).size > 1)
     await t.still()
     await shots(t, "pictures")
-    // One that is larger than the server takes is made smaller.
+    // One that is larger than a canvas takes is made smaller.
     await t.drop(300, 100, await red(t, 33000, 400))
     await has(s, other, all => all.filter(i => i.kind === "image").length === 3)
-    t.errors = t.errors.filter(e => !/ 413 .*\/assets/.test(e))
-    return t
   },
 
-  async camera(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }])
+  async camera(s) {
+    const { t, name } = await canvas(s, [{ id: "a", fill: "solid" }])
     const paint = await t.pixel(300, 220), ground = await t.pixel(1000, 600)
     assert.notEqual(paint, ground)
     const at = async (x, y, want, what) => until(what, async () => (await t.still(), await t.pixel(x, y)) === want)
@@ -454,11 +472,10 @@ const parts = {
     assert.notEqual(await t.eval(k => localStorage.getItem(k), `view/${name}`), from)
     await at(550, 650, paint, "the same place after opening again")
     assert.equal(await t.eval(() => visualViewport.scale), 1)
-    return t
   },
 
-  async fingers(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", x: 100, y: 200, w: 180, h: 100, fill: "solid" }], { w: 390, h: 780, dpr: 3, touch: true, at: [0, 0] })
+  async fingers(s) {
+    const { t, name } = await canvas(s, [{ id: "a", x: 100, y: 200, w: 180, h: 100, fill: "solid" }], { w: 390, h: 780, dpr: 3, touch: true, at: [0, 0] })
     const paint = await t.pixel(190, 220)
     const swipe = async (...lines) => {
       const at = k => lines.map(([x, y, x2, y2]) => [x + (x2 - x) * k, y + (y2 - y) * k])
@@ -476,12 +493,12 @@ const parts = {
     near((await one(s, name, i => i.y !== 200)).y, 300, 2)
     await shots(t, "phone")
     assert.equal(await t.eval(() => visualViewport.scale), 1)
-    return t
   },
 
-  async sheets(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", x: 90, y: 200, text: "Bat" }, { id: "b", x: 2000, y: 900, w: 120, h: 80, fill: "solid", hue: "green", text: "Ball" }], { w: 390, h: 844, dpr: 2, touch: true, at: [0, 0] })
-    await post(s, "shelf", ...Array.from({ length: 12 }, (_, i) => put({ id: `t${i}`, x: i * 200, y: 0, w: 120, h: 80, fill: "solid", hue: "violet" })))
+  async sheets(s) {
+    const { t, name } = await canvas(s, [{ id: "a", x: 90, y: 200, text: "Bat" }, { id: "b", x: 2000, y: 900, w: 120, h: 80, fill: "solid", hue: "green", text: "Ball" }], { w: 390, h: 844, dpr: 2, touch: true, at: [0, 0] })
+    await s.make("Shelf", "shelf")
+    await s.post("shelf", ...Array.from({ length: 12 }, (_, i) => put({ id: `t${i}`, x: i * 200, y: 0, w: 120, h: 80, fill: "solid", hue: "violet" })))
     const tap = async (x, y) => { await t.touch("touchStart", [[x, y]]); await t.touch("touchEnd", []); await t.still() }
     const press = async label => tap(...await t.button(label))
     // How wide and high what is seen of a colour is, above a sheet.
@@ -519,11 +536,10 @@ const parts = {
     await t.insert("Moth")
     await press("Select")
     await has(s, name, all => all.some(i => i.id === "b" && i.text === "BallMoth"))
-    return t
   },
 
-  async drops(s, b) {
-    const { t, name } = await canvas(s, b, [], { w: 1280, h: 800, at: [0, 0] })
+  async drops(s) {
+    const { t, name } = await canvas(s, [], { w: 1280, h: 800, at: [0, 0] })
     const file = await red(t, 160, 120)
     // The style of the last one is open on the left. What is dropped on it can still be seen, and below it is free canvas.
     for (const [x, y, covered] of [[900, 300], [150, 250, true], [150, 640]]) {
@@ -536,12 +552,11 @@ const parts = {
       await t.still()
     }
     await shots(t, "dropped")
-    return t
   },
 
   // The first click opens the style over the item, and the second still is for the item.
-  async covered(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", x: 127, y: 173, w: 120, h: 60, text: "Bat" }], { w: 1280, h: 800, at: [0, 0] })
+  async covered(s) {
+    const { t, name } = await canvas(s, [{ id: "a", x: 127, y: 173, w: 120, h: 60, text: "Bat" }], { w: 1280, h: 800, at: [0, 0] })
     await t.eval(() => { window.downs = []; addEventListener("pointerdown", () => downs.push(performance.now()), true) })
     const opens = () => until("the item to be open", () => t.eval(() => document.activeElement.id === "area"), 1000).catch(() => false)
     for (const [i, gap] of [60, 200].entries()) {
@@ -572,12 +587,11 @@ const parts = {
     }
     const [a] = await has(s, name, all => all[0].text === "Bat01")
     assert.deepEqual([a.hue, a.fill], [undefined, undefined], "a double click changes no style")
-    return t
   },
 
   // What is pasted goes where the pointer is, and what "Paste" in a menu puts down where that was opened.
-  async pasted(s, b) {
-    const { t, name } = await canvas(s, b, [], { w: 500, h: 800, at: [0, 0] })
+  async pasted(s) {
+    const { t, name } = await canvas(s, [], { w: 500, h: 800, at: [0, 0] })
     // The real clipboard is for the part `clipboard`, which runs meanwhile. This one is slow.
     await t.eval(() => { navigator.clipboard.read = () => new Promise(yes => setTimeout(yes, 200, [new ClipboardItem({ "text/plain": new Blob(["Word"], { type: "text/plain" }) })])) })
     const lands = async (put, x, y) => {
@@ -624,20 +638,19 @@ const parts = {
       for (const type of ["dragEnter", "dragOver", "drop"]) await t.send("Input.dispatchDragEvent", { type, x: 800, y: 640, data: { items: [{ mimeType: "text/plain", data: "Word" }], dragOperationsMask: 1 } })
     }, 800, 640)
     await shots(t, "pasted")
-    return t
   },
 
-  async pages(s, b) {
-    const { t, name } = await canvas(s, b)
-    const u = await tab(b, `${s.url}/#${name}`)
+  async pages(s) {
+    const { t, name } = await canvas(s)
+    const u = await s.tab(name)
     await t.key("r")
     await t.drag(200, 200, 400, 320)
     await one(s, name, i => i.w === 200)
+    await until("the other page to have it", async () => (await u.read()).items.length === 1)
     await u.key("a", META)
-    await until("the other page to have it", async () => (await u.key("ArrowDown"), (await s.items(name))[0].y > 200))
-    const { y } = await one(s, name, i => i.y > 200)
-    assert(y)
-    await post(s, name, put({ id: "z", x: 700, y: 300, fill: "solid" }), { op: "title", to: "Named by an agent" })
+    await u.key("ArrowDown")
+    await one(s, name, i => i.y > 200)
+    await s.post(name, put({ id: "z", x: 700, y: 300, fill: "solid" }), { op: "title", to: "Named by an agent" })
     for (const p of [t, u]) {
       await until("the agent's words", async () => await p.eval(() => document.title) === "Named by an agent")
       const ground = await p.pixel(1200, 700)
@@ -647,122 +660,225 @@ const parts = {
     await t.key("Escape")
     await t.double(800, 360)
     await t.type("ab")
-    await post(s, name, { op: "set", id: "z", to: { x: 720 } })
+    await s.post(name, { op: "set", id: "z", to: { x: 720 } })
     await wait(100)
     await t.type("cd")
     await t.key("Escape")
     await has(s, name, all => all.some(i => i.id === "z" && i.text === "abcd" && i.x === 720))
-    await s.post(`/api/canvases/${name}/trash`)
+    await s.trash(name)
     for (const p of [t, u]) await until("another canvas", async () => await p.name() !== name && /trash/.test(await p.eval(() => document.getElementById("say").textContent)))
-    assert.deepEqual(u.errors, [])
-    return t
   },
 
-  async server(s, b) {
-    const { t, name } = await canvas(s, b)
-    const strokes = async (n, y) => {
-      for (let i = 0; i < n; i++) {
-        await t.key("r")
-        await t.drag(60 + i * 90, y, 120 + i * 90, y + 50)
-      }
-    }
-    await strokes(2, 60)
-    await has(s, name, all => all.length === 2)
-    await t.key("r")
-    await t.move(60, 200)
-    await t.down()
-    await t.move(100, 220)
-    await s.kill()
-    await t.move(120, 250)
-    await t.up()
-    await strokes(4, 300)
-    await wait(700)
-    assert.match(await t.eval(() => document.getElementById("say").textContent), /isn't answering/)
-    assert.equal((await t.kept()).length, 1)
-    const again = await serve(program, web, { data: s.data, port: s.port })
-    await has(again, name, all => all.length === 7)
-    // The first entry is the canvas's title.
-    const log = await again.log(name)
-    assert.equal(log.length, 8)
-    assert.equal(new Set(log.map(e => e.key)).size, 8)
-    // And what others do comes again.
-    await post(again, name, put({ id: "z", x: 700, y: 300, fill: "solid" }))
-    const ground = await t.pixel(1200, 700)
-    await until("the stream to come back", async () => await t.pixel(800, 320) !== ground)
-    await until("nothing to be left", async () => !(await t.kept()).length)
-
-    // The page closes with something unsent. It is sent from another tab once the server is back,
-    // whatever canvas that tab is on.
-    await again.kill()
-    await strokes(2, 450)
-    await wait(100)
-    await t.close()
-    const { child, ...rest } = await serve(program, web, { data: s.data, port: s.port })
-    const u = await tab(b, `${rest.url}/#${name}`), v = await tab(b, `${rest.url}/#${name}`)
-    await has(rest, name, all => all.length === 10)
-    await wait(300)
-    assert.equal((await rest.log(name)).length, 11)
-    await until("nothing to be left", async () => !(await v.kept()).length)
-    assert.deepEqual([...u.errors, ...v.errors], [])
-    t.errors = without_server(t)
-    return t
-  },
-
-  // A tab whose browser was full for a while leaves something to one that stays open.
-  async trays(s, b) {
-    const { t, name } = await canvas(s, b), u = await tab(b, `${s.url}/#${name}`)
-    const drawn = async () => (await t.kept()).flatMap(k => Object.keys(k.lines)).filter(name => /^\w+-\d+$/.test(name)).length
-    await s.kill()
-    await t.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize: 1 })
-    for (const y of [60, 160]) {
-      await t.key("r")
-      await t.drag(60, y, 160, y + 60)
-    }
-    await until("the page to say so", () => t.eval(() => /no room left/.test(document.getElementById("say").textContent)))
-    assert.equal(await drawn(), 0)
-    await t.send("Storage.overrideQuotaForOrigin", { origin: s.url })
-    await until("all to be kept", async () => await drawn() === 2)
-    await t.close()
-    const again = await serve(program, web, { data: s.data, port: s.port })
-    await has(again, name, all => all.length === 2)
-    await until("nothing to be left", async () => !(await u.kept()).length)
-    u.errors = without_server(u)
-    return u
-  },
-
-  // A page that is opened again goes on as the one before it: what is undone leaves what others wrote.
-  async again(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }, { id: "b", x: 600, fill: "solid" }])
+  // Others write to a canvas that is open, also when the page isn't told or writes at the same time.
+  async meanwhile(s) {
+    const { t, name } = await canvas(s, [{ id: "a", fill: "solid" }]), u = await s.tab(name)
     const now = async id => { const { x, y, text } = (await s.items(name)).find(i => i.id === id); return [x, y, text] }
-    // The server gets what is done, and the page hears nothing of that.
-    await t.send("Fetch.enable", { patterns: [{ urlPattern: "*/ops", requestStage: "Response" }, { urlPattern: "*/live" }, { urlPattern: "*/log*" }] })
-    await t.send("Page.reload")
-    await t.ready()
     await t.drag(300, 260, 400, 320)
-    await until("the server to have it", async () => (await now("a"))[1] === 260)
-    await post(s, name, { op: "set", id: "a", to: { x: 500, text: "theirs" } })
-    await t.send("Page.navigate", { url: "about:blank" })
-    await until("the page to be gone", () => t.eval(() => location.href === "about:blank"))
-    await t.send("Fetch.disable")
-    await t.go(`${s.url}/#${name}`)
-    await until("the page to go on", async () => !(await t.kept()).length)
+    await until("the drag to be kept", async () => (await now("a"))[1] === 260)
+    await s.post(name, { op: "set", id: "a", to: { x: 500, text: "theirs" } })
+    await until("what they wrote", async () => (await now("a"))[2] === "theirs")
     await t.key("z", META)
     await until("what was undone", async () => (await now("a"))[1] === 200)
-    assert.deepEqual(await now("a"), [500, 200, "theirs"])
+    assert.deepEqual(await now("a"), [500, 200, "theirs"], "an undo leaves what others wrote")
 
-    await s.kill()
-    await t.drag(700, 260, 800, 320)
-    await until("it to be kept", async () => (await t.kept()).length)
+    // An entry that isn't allowed is passed over, and one the page wasn't told of comes with the next.
+    await s.slip(name, { op: "set", id: "a", to: { wings: 2 } })
+    await s.slip(name, put({ id: "b", x: 200, y: 500 }))
+    await s.post(name, put({ id: "c", x: 500, y: 500 }))
+    for (const x of [t, u]) await until("both", async () => (await x.read()).items.map(i => i.id).join() === "a,b,c")
+
+    const rows = async (t, x) => { for (let i = 0; i < 4; i++) { await t.key("r"); await t.drag(x + i * 70, 20, x + 50 + i * 70, 70) } }
+    await Promise.all([rows(t, 60), rows(u, 380), ...Array.from({ length: 8 }, (_, i) => s.post(name, put({ id: `z${i}`, x: i * 70, y: 400, w: 50, h: 50 })))])
+    await has(s, name, all => all.length === 19)
+    const same = async () => { const [a, b] = await Promise.all([t, u].map(t => t.read())); return JSON.stringify(a) === JSON.stringify(b) && a }
+    await until("both to show the same", same)
+    const log = await s.log(name)
+    assert.equal(new Set(log.map(e => e.key)).size, log.length)
+
+    // A long log needn't be read anew each time, and what the list says of a canvas is put right.
+    for (let i = 0; i < 220; i++) await s.slip(name, { op: "set", id: "c", to: { x: 500 + i } })
+    await s.post(name, { op: "title", to: "Named by an agent" })
+    const { n } = await until("the board to be kept", () => s.board(name))
+    assert(n >= 220, `it is kept as it was after ${n}`)
+    await until("the list to be put right", async () => (await s.list()).some(c => c.title === "Named by an agent" && c.items === 19))
+    const { items } = await until("both to show the same", same), v = await s.tab(name)
+    assert.deepEqual((await v.read()).items, items)
+  },
+
+  // The page writes until the moment it goes. The next one has all of it once and in order, words that were
+  // being typed too.
+  async leaves(s) {
+    const ways = { reload: t => t.send("Page.reload"), close: t => t.close(), away: t => t.send("Page.navigate", { url: "about:blank" }), at_once: () => {} }
+    const one = async (way, k) => {
+      const { t, name } = await canvas(s), texts = Array.from({ length: 1 + k }, (_, i) => `${way} ${i}`)
+      // All of it in one step, so that nothing is through when the page goes.
+      const write = (texts, more, goes) => t.eval((texts, more, goes) => {
+        for (const text of texts) {
+          const clipboardData = new DataTransfer()
+          clipboardData.setData("text/plain", text)
+          document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+        }
+        if (more) {
+          document.activeElement.value += more
+          document.activeElement.dispatchEvent(new Event("input", { bubbles: true }))
+        }
+        if (goes) location.reload()
+      }, texts, more, goes)
+      const words = k % 2 > 0
+      if (words) {
+        await write(texts)
+        await t.key("Escape")
+        await t.key("t")
+        await t.click(300, 500)
+        await t.type("half")
+        await write([], " a wor", way === "at_once")
+      } else await write(texts, "", way === "at_once")
+      await ways[way](t)
+      await wait(300)
+      const u = await s.tab(name), want = words ? [...texts, "half a wor"] : texts
+      let there
+      // On a busy computer the page may still be going when this one has read all there is. Then it hears of the rest.
+      await until("all of it", async () => { there = (await u.read()).items.map(i => i.text); return there.length === want.length }).catch(() => {})
+      assert.deepEqual(there, want, `${way} ${k}`)
+      const keys = (await s.log(name)).map(e => e.key)
+      assert.equal(new Set(keys).size, keys.length)
+      for (const x of [t, u]) await x.close().catch(() => {})
+    }
+    for (let k = 0; k < 6; k++) await Promise.all(Object.keys(ways).map(way => one(way, k)))
+  },
+
+  // The browser has no room for a while, and then again.
+  async full(s) {
+    const { room, none } = quota(s)
+    await room(2e6)
+    const { t, name } = await canvas(s), file = await red(t, 200, 100), u = await s.tab(name)
+    const strokes = async (x, n) => { for (let i = 0; i < n; i++) await box(t, x + i * 90) }
+    await strokes(60, 2)
+    await has(s, name, all => all.length === 2)
+    await none()
+    await strokes(200, 3)
+    await t.drop(300, 300, file)
+    await until("the picture", async () => await t.pixel(300, 300) === "e03050")
+    await until("the page to say so", () => warns(t))
+    await shots(t, "full")
+    await strokes(500, 1)
+    assert.equal((await s.items(name)).length, 2)
+    await room(2e6)
+    await has(s, name, all => all.length === 7)
+    await until("the page to be at ease", async () => !await warns(t))
+    await until("the picture in the other tab", async () => await u.pixel(300, 300) === "e03050")
+    const log = await s.log(name), at = log.flatMap(e => e.ops).map(o => o.item?.x)
+    assert.equal(new Set(log.map(e => e.key)).size, log.length)
+    assert.deepEqual(at.slice(1).map(x => Math.round(x)), [60, 150, 200, 290, 380, 200, 500], "in the order it was done")
+
+    // What couldn't be kept before the page was closed is there once there is room, and before what is done on a
+    // page that was opened meanwhile. Until then every page with that canvas says so.
+    await none()
+    await strokes(600, 2)
     await t.close()
-    s = await serve(program, web, { data: s.data, port: s.port })
-    await post(s, name, { op: "set", id: "b", to: { y: 400, text: "theirs" } })
-    const u = await tab(b, `${s.url}/#${name}`)
-    await until("the page to go on", async () => (await now("b"))[0] === 700 && !(await u.kept()).length)
-    await u.key("z", META)
-    await until("what was undone", async () => (await now("b"))[0] === 600)
-    assert.deepEqual(await now("b"), [600, 400, "theirs"])
-    u.errors.push(...without_server(t))
-    return u
+    const v = await s.tab(name)
+    assert.equal((await v.read()).items.length, 7)
+    for (const x of [u, v]) await until("the page to say so", () => warns(x))
+    await room(2e6)
+    for (const x of [u, v]) {
+      await until("what was left", async () => (await x.read()).items.length === 9)
+      await until("the page to be at ease", async () => !await warns(x))
+    }
+    await box(v, 800)
+    await until("all of it", async () => (await v.read()).items.length === 10)
+    assert.deepEqual((await s.log(name)).slice(-3).flatMap(e => e.ops).map(o => Math.round(o.item.x)), [600, 690, 800])
+  },
+
+  // What was done without room on a canvas that somebody then throws away goes to the trash with it.
+  async thrown(s) {
+    const { room, none } = quota(s)
+    await room(2e6)
+    const after = await s.make("After"), one = async elsewhere => {
+      const { t, name } = await canvas(s)
+      await t.read()
+      await none()
+      await box(t, 200)
+      await until("the page to say so", () => warns(t))
+      if (elsewhere) {
+        await t.do(`open ${after}`)
+        await until("the other canvas", async () => (await t.read())?.title === "After")
+      }
+      await room(2e6)
+      await s.trash(name)
+      await until("another canvas", async () => ![name, ""].includes(await t.name()))
+      await until("the box to be in the trash", async () => (await s.log(name)).some(e => Math.round(e.ops[0].item?.x) === 200))
+      await until("the page to be at ease", async () => !await warns(t))
+      assert(!(await s.list()).some(c => c.name === name))
+      await t.close()
+    }
+    await one(false)
+    await one(true)
+  },
+
+  // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:
+  // the list is right all the same. A row that can't be put right is no reason to warn.
+  async listed(s) {
+    const { room, none } = quota(s)
+    await room(2e6)
+    const other = await s.make("Other"), { t, name } = await canvas(s, [], { title: "Old" }), u = await s.tab(name), row = async () => (await s.list()).find(c => c.name === name)
+    for (const x of [t, u]) await until("the canvas", async () => (await x.read())?.title === "Old")
+    await none()
+    await box(t, 200)
+    await t.do("title New")
+    await box(u, 400)
+    for (const x of [t, u]) await until("the page to say so", () => warns(x))
+    for (const [k, x] of [t, u].entries()) {
+      await x.close()
+      await until("what it left", () => s.raw.eval(k => Object.keys(localStorage).filter(name => name.startsWith("left/")).length === k + 1, k))
+    }
+    await room(2e6)
+    const v = await s.tab(other)
+    await until("what was left", async () => (await s.log(name)).length === 4)
+    await v.press("Canvases")
+    await v.button("New")
+    await until("the row", async () => (await row()).sure)
+    assert.deepEqual([(await row()).title, (await row()).items], ["New", 2])
+    await shots(v, "listed")
+    await v.close()
+
+    await s.raw.eval((name, row) => write(name, [["canvases", row, name]], true), name, { title: "Wrong", changed: 1, items: 9 })
+    await none()
+    const w = await s.tab(name)
+    await until("the canvas", async () => (await w.read())?.items.length === 2)
+    await wait(1000)
+    assert.equal((await row()).title, "Wrong")
+    assert(!await warns(w))
+    await room(2e6)
+    await until("the row to be put right", async () => (await row()).sure)
+    assert.deepEqual([(await row()).title, (await row()).items], ["New", 2])
+  },
+
+  // More than a page can leave behind when it goes: the browser asks first, and has it kept by then.
+  async much(s) {
+    const { t, name } = await canvas(s), pts = Array.from({ length: 400 }, (_, k) => [k * 1.37, 90 + 80 * Math.sin(k / 9), 0.5].map(v => Math.round(v * 100) / 100)).flat()
+    for (let k = 0; k < 6; k++) await s.post(name, ...Array.from({ length: 200 }, (_, i) => put({ id: `s${k}-${i}`, kind: "ink", w: undefined, h: undefined, x: i * 3, y: k * 60, pts })))
+    const there = async n => { await until(`${n} strokes`, async () => (await t.read())?.items.length === n) }
+    await there(1200)
+    await t.key("a", META)
+    await t.key("Delete")
+    await there(0)
+    const asks = []
+    t.on = d => {
+      if (d.method !== "Page.javascriptDialogOpening") return
+      asks.push(d.params.type)
+      t.send("Page.handleJavaScriptDialog", { accept: false })
+    }
+    // The page is busy with the undo when it is to be loaded again.
+    const undone = t.key("z", META)
+    await wait(20)
+    await t.send("Page.reload").catch(() => {})
+    await undone
+    await until("the browser to ask", () => asks.length)
+    assert.deepEqual(asks, ["beforeunload"])
+    await there(1200)
+    await t.reload()
+    await there(1200)
+    assert.equal(asks.length, 1, "it asks only when something would be lost")
   },
 
   // A browser that is set to keep nothing for any site.
@@ -770,106 +886,102 @@ const parts = {
     const profile = folder()
     mkdirSync(join(profile, "Default"))
     writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ profile: { default_content_setting_values: { cookies: 2 } } }))
-    const t = await tab(await browse(`--user-data-dir=${profile}`), s.url)
+    const t = await tab(await browse(`--user-data-dir=${profile}`))
+    await t.go(s.url)
     assert(await t.eval(() => { try { return !localStorage } catch { return true } }))
-    await until("the page to say so", () => t.eval(() => /lets the page keep nothing/.test(document.getElementById("say").textContent)))
-    await t.key("r")
-    await t.drag(100, 100, 200, 200)
-    await one(s, await t.name(), i => i.kind === "rect")
-    return t
+    await until("the page to say so", async () => /keep nothing/.test(await says(t)))
+    const ground = await t.pixel(300, 200)
+    await t.key("n")
+    await t.drag(200, 100, 400, 300)
+    await until("a note", async () => await t.pixel(300, 200) !== ground)
+    assert.deepEqual(t.errors, [])
   },
 
-  // A canvas that isn't at hand can't be read without the server, and says so.
-  async away(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }]), other = await s.post("/api/canvases", { title: "Other" })
-    const covered = () => t.eval(() => { const p = document.getElementById("away"); return !p.hidden && document.elementFromPoint(400, 400) === p && document.getElementById("buttons").inert && p.textContent })
-    await s.kill()
-    await t.do(`open ${other.name}`)
-    await until("the page to say so", async () => /can't be shown until the server is back/.test(await covered()))
-    await shots(t, "away")
-    await t.key("r")
-    await t.drag(100, 100, 200, 200)
-    await t.eval(() => history.back())
-    await until("the first canvas", async () => await t.name() === name && await covered() === false)
-    await t.eval(() => history.forward())
-    await until("the page to say so", covered)
-    const again = await serve(program, web, { data: s.data, port: s.port })
-    await until("the other canvas", async () => await covered() === false && await t.eval(() => document.title) === "Other")
-    assert.deepEqual(await again.items(other.name), [])
-    t.errors = without_server(t)
-    return t
+  // A picture that isn't there yet shows once another page has kept it, whatever that did.
+  async late(s) {
+    const { t } = await canvas(s, [{ id: "p", kind: "image", src: "late.png", w: 200, h: 100 }]), other = await s.make("Other")
+    await t.still()
+    assert.notEqual(await t.pixel(300, 250), "e03050")
+    const bytes = readFileSync(await red(t, 200, 100)).toString("base64")
+    await s.raw.eval(async (canvas, bytes) => write(canvas, [["pictures", await (await fetch(`data:image/png;base64,${bytes}`)).blob(), "late.png"]]), other, bytes)
+    await until("the picture", async () => await t.pixel(300, 250) === "e03050")
   },
 
-  // Pictures that are put down without the server are on the canvas at once, and there for good.
-  async owed(s, b) {
-    const { t, name } = await canvas(s, b), file = await red(t, 200, 100)
-    await s.kill()
-    await t.drop(300, 200, file)
-    await until("the picture", async () => await t.pixel(300, 200) === "e03050")
-    await t.key("t")
-    await t.click(700, 400)
-    await t.type("words")
-    await t.drop(720, 400, file)
-    await until("both to be kept", async () => (await t.kept()).some(k => Object.keys(k.lines).filter(n => n.startsWith("picture/")).length === 1 && Object.keys(k.lines).filter(n => /^\w+-\d+$/.test(n)).length === 3))
-    await t.close()
-    const again = await serve(program, web, { data: s.data, port: s.port })
-    const u = await tab(b, `${again.url}/#${name}`)
-    const all = await has(again, name, all => all.length === 3)
-    assert.deepEqual(all.map(i => i.text ?? i.kind).sort(), ["image", "image", "words"])
-    assert.deepEqual(all.filter(i => i.kind === "image").map(i => [i.w, i.h]), [[200, 100], [200, 100]])
-    assert.equal((await fetch(`${again.url}/api/canvases/${name}/assets/${all.find(i => i.src).src}`)).status, 200)
-    await until("the picture", async () => await u.pixel(300, 200) === "e03050")
-    await until("nothing to be left", async () => !(await u.kept()).length)
-    return u
+  // A picture is there after a reload, and on another canvas in another tab, also once the first is gone.
+  async pictures(s) {
+    const { t, name } = await canvas(s), { t: u, name: other } = await canvas(s)
+    const shows = t => until("the picture", async () => await t.pixel(300, 200) === "e03050")
+    await t.drop(300, 200, await red(t, 200, 100))
+    await shows(t)
+    const { src, w, h } = await one(s, name, i => i.kind === "image")
+    assert.deepEqual([w, h], [200, 100])
+    await t.reload()
+    await shows(t)
+    await t.key("a", META)
+    const html = await t.eval(() => {
+      // The real clipboard is for the part `clipboard`, which runs meanwhile.
+      navigator.clipboard.write = async () => {}
+      const clipboardData = new DataTransfer()
+      document.dispatchEvent(new ClipboardEvent("copy", { clipboardData }))
+      return clipboardData.getData("text/html")
+    })
+    await u.move(300, 200)
+    await u.eval(html => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text/html", html)
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+    }, html)
+    await shows(u)
+    await one(s, other, i => i.src === src)
+    assert.deepEqual(await s.pictures(), [src], "it is kept once")
+    await s.trash(name)
+    await u.reload()
+    await shows(u)
   },
 
-  copied: (s, b) => copied(s, b, false),
-  copied_full: (s, b) => copied(s, b, true),
-
-  async canvases(s, b) {
-    const t = await tab(b, s.url)
+  async canvases(s) {
+    const t = await s.tab()
     const first = await t.name()
     await t.key("r")
     await t.drag(200, 200, 400, 320)
     const { id } = await one(s, first, i => i.w === 200)
-    const second = await s.post("/api/canvases", { title: "Second" })
-    await post(s, second.name, put({ id: "z" }))
-    await post(s, first, { op: "set", id, to: { link: `canvas:${second.name}` } })
-    await until("the link", async () => { await t.click(300, 202); await t.do("act Open the link"); await wait(50); return await t.name() === second.name })
+    const second = await s.make("Second")
+    await s.post(second, put({ id: "z" }))
+    await s.post(first, { op: "set", id, to: { link: `canvas:${second}` } })
+    await until("the link", async () => { await t.click(300, 202); await t.do("act Open the link"); await wait(50); return await t.name() === second })
     await until("the title", async () => await t.eval(() => document.title) === "Second")
     await t.eval(() => history.back())
     await until("Back", async () => await t.name() === first)
     await t.eval(() => history.forward())
-    await until("Forward", async () => await t.name() === second.name)
+    await until("Forward", async () => await t.name() === second)
     await t.eval(() => { location.hash = "../../x" })
-    await until("the address of the open canvas", async () => await t.name() === second.name)
+    await until("the address of the open canvas", async () => await t.name() === second)
     assert.match(await t.eval(() => document.getElementById("say").textContent), /There is no canvas called/)
     await t.do("title Renamed")
-    await until("the name", async () => (await s.get("/api/canvases")).some(c => c.title === "Renamed"))
+    await until("the name", async () => (await s.list()).some(c => c.title === "Renamed"))
     await t.do("double")
-    await until("the copy", async () => ![first, second.name].includes(await t.name()))
+    await until("the copy", async () => ![first, second].includes(await t.name()))
     const copy = await t.name()
     await has(s, copy, all => all.length === 1)
     await t.do("trash")
     await until("another one", async () => await t.name() !== copy)
-    assert(!(await s.get("/api/canvases")).some(c => c.name === copy))
+    assert(!(await s.list()).some(c => c.name === copy))
 
     // With no name the page opens the one used last.
     const now = await t.name()
-    const u = await tab(b, s.url)
+    const u = await s.tab()
     assert.equal(await u.name(), now)
 
     // The shelf holds copies.
-    await t.go(`${s.url}/#${second.name}`)
+    await t.go(`${s.url}/#${second}`)
     await t.key("a", META)
     await t.do("stow")
-    await until("the shelf", async () => (await s.items("shelf"))?.length === 1)
-    return t
+    await until("the shelf", async () => (await s.items("shelf")).length === 1)
   },
 
   // What the browser itself does with its focus, which the bars are only told of.
-  async focus(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", text: "One", fill: "solid", link: "mailto:me@example.com" }], { title: "Plan" })
+  async focus(s) {
+    const { t, name } = await canvas(s, [{ id: "a", text: "One", fill: "solid", link: "mailto:me@example.com" }], { title: "Plan" })
     const on = () => t.eval(() => { const e = document.activeElement; return e.ariaLabel ?? e.id })
     const key = async (...k) => { await t.key(...k); await t.still(); return on() }
     const to = async (label, ...k) => { for (let i = 0; i < 60; i++) if (await key(...k) === label) return; throw new Error(`no key ${k} leads to ${label}, only to ${await on()}`) }
@@ -966,13 +1078,12 @@ const parts = {
     await t.press("Rename")
     await t.type("Owls")
     await t.click(900, 600)
-    await until("the new name", async () => (await s.get(`/api/canvases/${name}`)).title === "Owls")
-    return t
+    await until("the new name", async () => (await s.list()).some(c => c.title === "Owls"))
   },
 
   // The first tap of a finger after a mouse, and the other way round, each on a button that another size of the bars puts elsewhere.
-  async taps(s, b) {
-    const { t } = await canvas(s, b, [], { w: 1024, h: 768, dpr: 2, touch: true, at: [0, 0] })
+  async taps(s) {
+    const { t } = await canvas(s, [], { w: 1024, h: 768, dpr: 2, touch: true, at: [0, 0] })
     const taps = [["finger", "Pen"], ["mouse", "Arrow"], ["finger", "Note"], ["mouse", "Card"], ["finger", "Ellipse"]], tools = taps.map(([, label]) => label)
     const held = () => t.eval(tools => [...document.querySelectorAll("#buttons > *")].filter(b => b.ariaPressed && tools.includes(b.ariaLabel)).map(b => b.ariaLabel).join(), tools)
     for (const [how, label] of taps) {
@@ -1009,12 +1120,11 @@ const parts = {
     assert.equal(await t.eval(() => getComputedStyle(document.getElementById("say")).transitionDuration), "0s")
     await t.press("Switch to night colours")
     assert.equal(await t.eval(() => document.documentElement.dataset.light), "dark")
-    return t
   },
 
-  async bars(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", text: "Find this", fill: "soft" }, { id: "f", kind: "frame", x: 500, w: 260, h: 220, text: "Corner" }, { id: "c", kind: "card", x: 540, y: 260, w: 160, h: undefined, text: "Inside" }], { title: "Plan" })
-    const second = await s.post("/api/canvases", { title: "Second" })
+  async bars(s) {
+    const { t, name } = await canvas(s, [{ id: "a", text: "Find this", fill: "soft" }, { id: "f", kind: "frame", x: 500, w: 260, h: 220, text: "Corner" }, { id: "c", kind: "card", x: 540, y: 260, w: 160, h: undefined, text: "Inside" }], { title: "Plan" })
+    const second = await s.make("Second")
     const focus = () => t.eval(() => document.activeElement.id)
 
     await t.press("Rectangle")
@@ -1066,12 +1176,11 @@ const parts = {
     await shots(t, "shelf")
     await t.press("Canvases")
     await t.press("Second")
-    await until("the other canvas", async () => await t.name() === second.name)
+    await until("the other canvas", async () => await t.name() === second)
     await t.press("Put “Corner” on the canvas")
-    await has(s, second.name, all => all.length === 2 && all.some(i => i.text === "Inside"))
+    await has(s, second, all => all.length === 2 && all.some(i => i.text === "Inside"))
     await t.press("Put a drawing on the canvas")
-    const { src } = (await has(s, second.name, all => all.length === 3)).find(i => i.kind === "image")
-    await until("the picture in its folder", async () => (await fetch(`${s.url}/api/canvases/${second.name}/assets/${src}`)).ok)
+    await has(s, second, all => all.length === 3 && all.some(i => i.kind === "image"))
     await t.move(...await t.button("Put “Corner” on the canvas"))
     const kept = await s.items("shelf")
     await t.press("Take “Corner” off the shelf")
@@ -1090,7 +1199,7 @@ const parts = {
     await t.still()
     await shots(t, "canvases")
     await t.key("Enter")
-    await until("the name", async () => (await s.get("/api/canvases")).some(c => c.title === "Bats & owls"))
+    await until("the name", async () => (await s.list()).some(c => c.title === "Bats & owls"))
     await until("the name on the tab", async () => await t.eval(() => document.title) === "Bats & owls")
     await t.key("Escape")
     await t.eval(() => history.back())
@@ -1113,13 +1222,10 @@ const parts = {
     await t.press("Stop looking")
     await t.key("Delete")
     await has(s, name, all => !all.some(i => i.id === "a") && all.some(i => i.id === "f"))
-    // The browser notes it when a canvas lacks a picture, which is then copied from another.
-    t.errors = t.errors.filter(e => !/404 .*\/assets\//.test(e))
-    return t
   },
 
   async files(s, b) {
-    const { t } = await canvas(s, b, [{ id: "a", fill: "solid", text: "Export 漢 🙂" }, { id: "b", kind: "card", x: 500, h: undefined, text: "Card\nbody" }, { id: "w", kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: "a", to: "b" }], { title: "Three kinds" })
+    const { t } = await canvas(s, [{ id: "a", fill: "solid", text: "Export 漢 🙂" }, { id: "b", kind: "card", x: 500, h: undefined, text: "Card\nbody" }, { id: "w", kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: "a", to: "b" }], { title: "Three kinds" })
     const to = folder()
     await b.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: to })
     for (const [kind, head] of [["png", "\x89PNG"], ["svg", "<svg"], ["pdf", "%PDF"]]) {
@@ -1130,12 +1236,11 @@ const parts = {
       assert.equal(bytes.subarray(0, 4).toString("latin1"), head)
       writeFileSync(join(out, `export.${kind}`), bytes)
     }
-    return t
   },
 
-  async lights(s, b) {
+  async lights(s) {
     const items = [{ id: "a", fill: "soft", hue: "blue", text: "Rectangle" }, { id: "b", kind: "card", x: 500, h: undefined, text: "Card\nbody" }, { id: "n", kind: "note", x: 800, w: 160, h: 140, text: "Note" }, { id: "w", kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: "a", to: "b" }]
-    const { t, name } = await canvas(s, b, items, { dark: true })
+    const { t, name } = await canvas(s, items, { dark: true })
     const dark = await t.pixel(100, 600)
     assert(parseInt(dark, 16) < 0x404040)
     await t.click(300, 260)
@@ -1158,7 +1263,6 @@ const parts = {
     await until("the new size", () => t.eval(() => document.getElementById("canvas").width === 3840))
     await t.still()
     await shots(t, "wide")
-    return t
   },
 
   async trouble(s, b) {
@@ -1173,8 +1277,6 @@ const parts = {
       return [...g.getImageData(0, 0, 1, 1).data].join()
     }, corner.toString("base64")), "246,245,242,255", "the ground is there before anything is drawn")
     await shots(t, "failed")
-    t.errors = []
-    return t
   },
 }
 
@@ -1207,13 +1309,13 @@ const clock = `{
   }
 }`
 
-async function speed(s) {
-  const b = await browse()
+async function speed(s, b) {
   const t = await tab(b, undefined, { w: 1360, h: 820, at: [0, 0] })
+  s.tabs.push(t)
   await t.send("Page.addScriptToEvaluateOnNewDocument", { source: clock })
-  const { name } = await s.post("/api/canvases", { title: "Many" })
-  await post(s, name, ...crowd().map(put))
-  await t.send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("view/${name}", "0 0 1")` })
+  const name = await s.make("Many")
+  await s.post(name, ...crowd().map(put))
+  await s.raw.eval(name => localStorage.setItem(`view/${name}`, "0 0 1"), name)
   const from = Date.now()
   await t.go(`${s.url}/#${name}`)
   console.log(`  open, with 300 items: ${Date.now() - from} ms`)
@@ -1245,7 +1347,7 @@ async function speed(s) {
   await time("drawing a stroke", () => wave(300, 400, 1000, 60))
   await t.up()
   await t.key("v")
-  await post(s, name, put({ id: "log", kind: "card", x: 500, y: 300, h: undefined, text: "Log" }))
+  await s.post(name, put({ id: "log", kind: "card", x: 500, y: 300, h: undefined, text: "Log" }))
   await until("the card to be open", async () => { await t.double(600, 324); return t.eval(() => document.activeElement.id === "card") })
   const log = Array.from({ length: 6000 }, (_, i) => i % 7 ? `line ${i} of a log` : "").join("\n")
   const [held, back] = await t.eval(log => {
@@ -1266,14 +1368,13 @@ async function speed(s) {
   await t.key("Escape")
   await until("all that was pasted", async () => (await s.items(name)).find(i => i.id === "log").text === `Lo${log}g`)
   console.log(`  6,000 lines pasted in a card: ${held.toFixed(0)} ms`)
-  await post(s, name, { op: "del", id: "log" })
+  await s.post(name, { op: "del", id: "log" })
   await time("panning", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, i % 20 < 10 ? 9 : -9, 7) })
   await time("zooming, a whole new frame", async () => { for (let i = 0; i < 60; i++) await t.wheel(680, 400, 0, i % 20 < 10 ? 12 : -12, META) })
   await wait(600)
   await t.eval(() => { window.spent.length = 0 })
   await wait(700)
   assert.equal(await t.eval(() => window.spent.length), 0, "nothing runs while nothing happens")
-  assert.deepEqual(t.errors, [])
   for (const what of ["dragging an item", "drawing a stroke", "panning"]) assert(rows[what] < 6, `${what} takes ${rows[what]} ms`)
   assert(rows["zooming, a whole new frame"] < 20)
   assert(held < 1000, `pasting takes ${held} ms`)
@@ -1281,13 +1382,12 @@ async function speed(s) {
 
 const began = Date.now()
 let failed = 0
-const run = async (name, does) => {
+const run = async (name, part, b) => {
   const from = Date.now()
-  let t
   try {
-    const s = await serve(resolve(program), web)
-    t = await does(s)
-    assert.deepEqual(t?.errors ?? [], [], "errors in the console")
+    const s = await site(b)
+    await part(s, b)
+    assert.deepEqual(s.tabs.flatMap(t => t.errors), [], "errors in the console")
     console.log(`ok   ${name} (${((Date.now() - from) / 1000).toFixed(1)} s)`)
   } catch (e) {
     failed++
@@ -1297,8 +1397,8 @@ const run = async (name, does) => {
 try {
   const b = await browse()
   const wanted = name => !only.length || only.includes(name)
-  await Promise.all(Object.entries(parts).filter(([name]) => wanted(name)).map(([name, part]) => run(name, s => part(s, b))))
-  if (wanted("speed")) await run("speed", speed)
+  await Promise.all(Object.entries(parts).filter(([name]) => wanted(name)).map(([name, part]) => run(name, part, b)))
+  if (wanted("speed")) await run("speed", speed, await browse())
 } finally { await tidy() }
 console.log(`${failed ? `${failed} failed` : "all well"} in ${((Date.now() - began) / 1000).toFixed(1)} s; pictures in ${out}`)
 process.exit(failed ? 1 : 0)
