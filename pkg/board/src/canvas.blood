@@ -1,17 +1,19 @@
 namespace board
 
-/// A whole canvas as it is sent: every item, lowest first, and the last entry's `n` and `t`.
-pub struct Canvas { name: str, title: str, n: u64, t: u64 = 0, items: Vec<Item> }
+/// A whole canvas: every item, lowest first, the last entry's `n` and `t`, and the highest layer there
+/// ever was, which says what entries are allowed on it.
+pub struct Canvas { name: str, title: str, n: u64, t: u64 = 0, top: f32 = 0.0, items: Vec<Item> }
 
 pub fn Canvas.read(text: [u8]) -> Canvas fails { Bad } {
     let d = parse(text)?
     let n = d.root()
-    only(n, "a canvas", ["name", "title", "n", "t", "items"])?
+    only(n, "a canvas", ["name", "title", "n", "t", "top", "items"])?
     let items: Vec<Item> = []
     let list = list_in(n, "items")?
     let it = list.elems()
     while it.next(list) is .Some(i) { items.push(read_whole(i)?) }
-    let c = Canvas { name: small(n, "name", NAME_MAX)?, title: small(n, "title", TITLE_MAX)?, n: count(n, "n")?, t: count(n, "t")?, items: move items }
+    let top: f32 = if n.get("top") is .Some(v) && v.as_f64() is .Some(z) && z <= LAYER_TOP { z.to_f32() } else { 0.0 }
+    let c = Canvas { name: small(n, "name", NAME_MAX)?, title: small(n, "title", TITLE_MAX)?, n: count(n, "n")?, t: count(n, "t")?, top, items: move items }
     check_length("name", c.name, NAME_MAX)?
     check_length("title", c.title, TITLE_MAX)?
     c
@@ -19,8 +21,9 @@ pub fn Canvas.read(text: [u8]) -> Canvas fails { Bad } {
 
 pub fn Board.of(move c: Canvas, move measure: pixel.Measure) -> Board {
     let b = Board.new(move measure)
-    let Canvas { title, items, .. } = move c
+    let Canvas { title, top, items, .. } = move c
     b.title = move title
+    b.highest_ever = top
     let ops: Vec<Op> = []
     for i in move items { ops.push(.Put { item: move i, top: false }) }
     let _ = b.apply(ops)
@@ -36,6 +39,10 @@ pub fn Board.write(b: Board, name: str, n: u64, t: u64, mut out: std.bytes.Bytes
     out.push_u64(n)
     out.push_str(",\"t\":")
     out.push_u64(t)
+    if b.highest_ever.to_f64() > LAYER_MAX {
+        out.push_str(",\"top\":")
+        push_num(mut out, b.highest_ever, FIELDS[std.EnumTag.tag(Field.Z)].places)
+    }
     out.push_str(",\"items\":[")
     for i in 0..b.order.len() {
         if i > 0 { out.push_byte(',') }

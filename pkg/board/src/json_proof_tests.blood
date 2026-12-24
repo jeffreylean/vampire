@@ -159,7 +159,7 @@ test "any entry a board takes can be written and read back, and does the same" {
 test "a canvas can be opened again after any entry it takes" {
     verify.property(seed: 2, trials: 2000, shrink_replays: 4000) { mut t =>
         let b = any_board(mut t)
-        opened_again(b) == .Some(b.clone())
+        opened_again(b) is .Some(again) && again == b && again.layer_max() == b.layer_max()
     }
 }
 

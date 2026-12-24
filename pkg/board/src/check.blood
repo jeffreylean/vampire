@@ -5,7 +5,7 @@ namespace board
 pub struct Bad { why: str }
 
 pub const OPS_MAX: u64 = 5000
-/// The most a request may measure as JSON; the server reads no more than this.
+/// The most an entry may measure as JSON.
 pub const ENTRY_BYTES: u64 = 8 * 1024 * 1024
 pub const TITLE_MAX: u64 = 200
 const NAME_MAX: u64 = 64

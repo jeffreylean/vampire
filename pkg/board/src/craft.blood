@@ -97,8 +97,8 @@ fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {
     b.vouch(move out)
 }
 
-/// Put a maker's name on the new items that have none. The page does this before it shows its own
-/// ops and the server before it logs anyone's, so both have the same items.
+/// Put a maker's name on the new items that have none. It is done before the ops are shown or logged, so
+/// that everyone who reads the log has the same items.
 pub fn stamp(move ops: Vec<Op>, by: str) -> Vec<Op> {
     let out: Vec<Op> = []
     for o in move ops {

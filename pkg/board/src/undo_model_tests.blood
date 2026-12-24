@@ -74,7 +74,12 @@ impl verify.Model<Moment, Step> for Scene {
         if a.mine {
             m.key.mine.append_cloned(was.key.now)
             let out = std.bytes.Bytes.new()
-            deed.write(mut out)
+            for w in deed.was {
+                for i in [w.before.clone(), w.after.clone()] { if i is .Some(i) { i.write(false, mut out) } else { out.push_byte('-') } }
+            }
+            deed.beside.for_each { id, z => out.push_str("$id@$z ") }
+            std.json.push_str(mut out, deed.title.0)
+            std.json.push_str(mut out, deed.title.1)
             m.key.mine.append_cloned(out.into_vec())
             m.mine.push(Did { before: was.now.clone(), after: m.now.clone(), deed: move deed })
             m.key.others = 0

@@ -52,13 +52,12 @@ test "numbers are written short" {
     assert trip_put(r#"{"id":"a","x":0.1234,"y":-0.001,"w":1e2,"h":7.999,"turn":0.12346,"z":1000000}"#) == r#"{"op":"put","item":{"id":"a","kind":"rect","x":0.12,"w":100,"h":8,"turn":0.1235,"z":1000000}}"#
 }
 
-test "an entry comes back, and one without a number is a request" {
+test "an entry comes back, and one that isn't in the log yet has no number" {
     let text = r#"{"n":41,"t":1766500000123,"by":"me","turn":"k3-19","key":"k3-19-0","ops":[{"op":"del","id":"a"},{"op":"title","to":"T"}]}"#
     let e = Entry.read(text)?
     let out = std.bytes.Bytes.new()
     e.write(mut out)
     assert out.to_str()? == text
-    assert Entry.read_all("[$text,$text]")?.len() == 2
     let asked = Entry.read(r#"{"by":"me","turn":"a","key":"b","ops":[]}"#)?
     assert asked.n == 0 && asked.t == 0 && asked.key == "b"
 }
@@ -132,62 +131,13 @@ fn canvas_error(text: str) -> str {
     } catch { Bad { why } => why }
 }
 
-fn deed_error(text: str) -> str {
-    try {
-        let _ = Deed.read(text)?
-        "taken"
-    } catch { Bad { why } => why }
-}
-
 test "a list that is missing or isn't one is refused, not taken as empty" {
     for x in ["5", "\"x\"", "{\"a\":1}", "null", "true"] {
         assert refused("{\"ops\":$x}") == "\"ops\" is $x; it must be a list"
         assert canvas_error("{\"items\":$x}") == "\"items\" is $x; it must be a list"
-        assert deed_error("{\"title\":[\"\",\"\"],\"was\":$x}") == "\"was\" is $x; it must be a list"
-        assert deed_error("{\"title\":$x,\"was\":[]}") == "\"title\" is $x; it must be a list"
     }
-    for x in ["[]", "[\"a\"]", "[\"a\",\"b\",\"c\"]", "[1,2]", "[\"a\",null]"] { assert deed_error("{\"title\":$x,\"was\":[]}") == "\"title\" is $x; it must be two texts" }
-    assert canvas_error("{}") == "\"items\" is missing" && deed_error("{\"title\":[\"\",\"\"]}") == "\"was\" is missing" && deed_error("{\"was\":[]}") == "\"title\" is missing"
-    assert canvas_error("{\"items\":[]}") == "taken" && deed_error("{\"title\":[\"a\",\"b\"],\"was\":[]}") == "taken"
-}
-
-test "a deed says which other items lay beside those it moved or took away, and on what layer" {
-    let del = "{\"before\":{\"id\":\"a\",\"kind\":\"rect\"},\"then\":{\"op\":\"del\",\"id\":\"a\"}}"
-    for (beside, why) in [
-        ("{\"b\":1,\"c\":2.5}", "taken"), ("5", "\"beside\" is 5; it must be an object of layers by id")
-        ("{\"b c\":1}", "\"id\" is \"b c\"; it must be 1 to 64 of a-z A-Z 0-9 _ - ."), ("{\"a\":1}", "\"beside\" has item \"a\", which the deed already has")
-        ("{\"b\":\"top\"}", "\"beside\" has item \"b\": \"z\" is \"top\"; it can be a number from -1000000 to 8000000")
-    ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[$del],\"beside\":$beside}") == why }
-}
-
-test "what it takes to undo one item doesn't grow with the canvas" {
-    let b = blank()
-    let _ = b.apply([.Put { item: Item.new("item-$k", .Rect), top: true } for k in 0..2000u64])
-    for ops in [b.drop(["item-1000"]), b.arrange(["item-1000"], .Front)] {
-        let (now, out) = (b.clone(), std.bytes.Bytes.new())
-        now.perform(ops).write(mut out)
-        assert out.len() < 1000
-    }
-}
-
-test "a deed says of each item once what became of it" {
-    let a = "\"before\":{\"id\":\"a\",\"kind\":\"rect\",\"z\":9000000}"
-    let gone = "{$a,\"then\":{\"op\":\"del\",\"id\":\"a\"}}"
-    for (was, why) in [
-        (gone.clone(), "taken"), ("$gone,$gone", "\"was\" has item \"a\" twice")
-        ("{$a,\"then\":{\"op\":\"del\",\"id\":\"b\"}}", "\"then\" is about item \"b\", \"before\" about \"a\"")
-        ("{$a,\"then\":{\"op\":\"set\",\"id\":\"b\",\"to\":{\"x\":1}}}", "\"then\" is about item \"b\", \"before\" about \"a\"")
-    ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[$was]}") == why }
-}
-
-test "a deed holds only a title that a canvas can have" {
-    let long = "x".repeat(TITLE_MAX + 1)
-    for t in ["[\"$long\",\"\"]", "[\"\",\"$long\"]"] { assert deed_error("{\"title\":$t,\"was\":[]}").ends_with("it can be a text of at most $TITLE_MAX bytes") }
-}
-
-test "a deed holds only items that keep the rules" {
-    let r = "{\"id\":\"a\",\"kind\":\"rect\",\"link\":\"javascript:x\"}"
-    assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"before\":$r,\"then\":{\"op\":\"del\",\"id\":\"a\"}}]}").starts_with("item \"a\": \"link\" is \"javascript:x\"; it can be ")
+    assert canvas_error("{}") == "\"items\" is missing"
+    assert canvas_error("{\"items\":[]}") == "taken"
 }
 
 test "an error stays short, however long the name or the id it is about" {
@@ -211,8 +161,7 @@ test "an error stays short, however long the name or the id it is about" {
         refused("{\"ops\":[],\"$long\":1}"),
         refused("{\"ops\":[],\"$long\":1,\"$long\":1}"),
         refused("{\"ops\":[],\"by\":\"$long\"}"),
-        canvas_error("{\"items\":[{\"id\":\"$long\",\"kind\":\"rect\",\"x\":\"no\"}]}"),
-        deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"$long\":1}]}")
+        canvas_error("{\"items\":[{\"id\":\"$long\",\"kind\":\"rect\",\"x\":\"no\"}]}")
     ]
     for why in more { assert why != "taken" && why.len() < 700 }
 }

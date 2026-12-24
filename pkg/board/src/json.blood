@@ -119,15 +119,6 @@ fn list_in(n: std.json.DocNode, key: str) -> std.json.DocNode fails { Bad } {
     v
 }
 
-priv fn two_texts(n: std.json.DocNode, key: str) -> (str, str) fails { Bad } {
-    let list = list_in(n, key)?
-    let out: Vec<str> = []
-    let it = list.elems()
-    while it.next(list) is .Some(v) { if v.as_str() is .Some(s) { out.push(move s) } }
-    if out.len() != 2 || list.len() != 2 { fail Bad { why: "\"$key\" is ${shown(list)}; it must be two texts" } }
-    (out[0].clone(), out[1].clone())
-}
-
 priv fn count(n: std.json.DocNode, key: str) -> u64 fails { Bad } {
     let .Some(v) = n.get(key) else { return 0 }
     if v.as_u64() is .Some(c) { return c }
@@ -145,21 +136,10 @@ priv fn read_entry(n: std.json.DocNode) -> Entry fails { Bad } {
     e
 }
 
-/// An entry of the log, or a request to make one, which has no `n` or `t` yet.
+/// An entry of the log, or one for it, which has no `n` yet.
 pub fn Entry.read(text: [u8]) -> Entry fails { Bad } {
     let d = parse(text)?
     read_entry(d.root())?
-}
-
-/// A JSON array of entries.
-pub fn Entry.read_all(text: [u8]) -> Vec<Entry> fails { Bad } {
-    let d = parse(text)?
-    let n = d.root()
-    if !n.is_array() { fail Bad { why: "it is ${shown(n)}; it must be a list of entries" } }
-    let out: Vec<Entry> = []
-    let it = n.elems()
-    while it.next(n) is .Some(e) { out.push(read_entry(e)?) }
-    move out
 }
 
 pub fn Entry.write(e: Entry, mut out: std.bytes.Bytes) {
@@ -179,97 +159,6 @@ pub fn Entry.write(e: Entry, mut out: std.bytes.Bytes) {
         e.ops[i].write(mut out)
     }
     out.push_str("]}")
-}
-
-/// What some ops did, so that they can still be undone after the program has started again.
-pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
-    let d = parse(text)?
-    let n = d.root()
-    only(n, "a deed", ["title", "was", "beside"])?
-    let title = two_texts(n, "title")?
-    check_length("title", title.0, TITLE_MAX)?
-    check_length("title", title.1, TITLE_MAX)?
-    let (changed, was): (Vec<str>, Vec<Was>) = ([], [])
-    let named: Set<str> = Set.new()
-    let list = list_in(n, "was")?
-    let it = list.elems()
-    while it.next(list) is .Some(w) {
-        only(w, "an item of a deed", ["before", "then"])?
-        let before: Option<Item> = if w.get("before") is .Some(v) { .Some(read_whole(v)?) } else { .None }
-        let .Some(v) = w.get("then") else { fail Bad { why: "\"then\" is missing" } }
-        let then = read_op(v)?
-        then.keeps_rules()?
-        let (id, after): (str, Option<Item>) = match then {
-            .Put { item, top: _ } => (item.id.clone(), .Some(item.clone()))
-            .Set { to } => {
-                let i = before.clone() ?? fail Bad { why: "\"before\" is missing" }
-                let _ = i.patch(to)
-                (to.item.id.clone(), .Some(i))
-            }
-            .Del { id } => (id.clone(), .None)
-            .Title { to: _ } => fail Bad { why: "\"then\" is a title" }
-        }
-        if before is .Some(i) && i.id != id { fail Bad { why: "\"then\" is about item \"$id\", \"before\" about \"${i.id}\"" } }
-        if !named.insert(id.clone()) { fail Bad { why: "\"was\" has item \"$id\" twice" } }
-        changed.push(id.clone())
-        was.push(Was { id: move id, before: move before, after: move after })
-    }
-    let beside: Map<str, f32> = Map.new()
-    if n.get("beside") is .Some(layers) {
-        if !layers.is_object() { fail Bad { why: "\"beside\" is ${shown(layers)}; it must be an object of layers by id" } }
-        let it = layers.fields()
-        while it.next(layers) is .Some(f) {
-            let i = Item.new(f.key_str(), .Rect)
-            check_id(i.id)?
-            if !named.insert(i.id.clone()) { fail Bad { why: "\"beside\" has item \"${i.id}\", which the deed already has" } }
-            let p = Pass.new(.Read, f.value)
-            p.field(.Z, mut i, Item.new("", .Rect))
-            if !p.why.is_empty() { fail Bad { why: "\"beside\" has item \"${i.id}\": ${p.why}" } }
-            beside.insert(i.id.clone(), i.z)
-        }
-    }
-    Deed { changed: move changed, was: move was, beside: move beside, title: move title }
-}
-
-pub fn Deed.write(d: Deed, mut out: std.bytes.Bytes) {
-    out.push_str("{\"title\":[")
-    std.json.push_str(mut out, d.title.0)
-    out.push_byte(',')
-    std.json.push_str(mut out, d.title.1)
-    out.push_str("],\"was\":[")
-    let first = true
-    for w in d.was {
-        if w.before is .None && w.after is .None { continue }
-        out.push_str(if first { "{" } else { ",{" })
-        first = false
-        if w.before is .Some(i) {
-            out.push_str("\"before\":")
-            i.write(false, mut out)
-            out.push_byte(',')
-        }
-        out.push_str("\"then\":")
-        w.then().write(mut out)
-        out.push_byte('}')
-    }
-    out.push_byte(']')
-    let row = FIELDS[std.EnumTag.tag(Field.Z)]
-    for i in 0..d.beside.len() {
-        out.push_str(if i == 0 { ",\"beside\":{" } else { "," })
-        std.json.push_str(mut out, d.beside.keys_view()[i])
-        out.push_byte(':')
-        push_num(mut out, d.beside.values_view()[i], row.places)
-    }
-    if d.beside.len() > 0 { out.push_byte('}') }
-    out.push_byte('}')
-}
-
-priv fn Was.then(w: Was) -> Op {
-    let .Some(after) = w.after else { return .Del { id: w.id.clone() } }
-    if w.before is .Some(before) {
-        let has = after.differs(before)
-        if !has.has(.Kind) { return .Set { to: Patch { item: after.clone(), has, clear: Fields.none() } } }
-    }
-    .Put { item: after.clone(), top: false }
 }
 
 pub fn Op.write(o: Op, mut out: std.bytes.Bytes) {
