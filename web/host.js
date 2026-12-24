@@ -196,6 +196,10 @@ async function begin() {
   for (const f of fonts) call('font', new Uint8Array(f))
   window.vampire = { do: what => tell({ Do: { what } }) }
   listen(canvas)
+  const motion = matchMedia('(prefers-reduced-motion: reduce)')
+  const preference = () => tell({ Motion: { reduced: motion.matches } })
+  preference()
+  motion.addEventListener('change', preference)
   tell({ Open: { name: named(), dark: night.matches } })
   night.addEventListener('change', () => tell({ Light: { dark: night.matches } }))
 }

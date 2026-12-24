@@ -50,6 +50,7 @@ pub enum News {
     /// The page may be about to close.
     Leave
     Light { dark: bool }
+    Motion { reduced: bool }
     /// In CSS pixels, and the frame in the browser's own.
     Size { w: f32, h: f32, wide: u64, high: u64, dpr: f32 }
     /// `mods` is 1 for Shift, 2 for Option and 4 for Command, added up. `trail` has the points the
@@ -153,6 +154,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             p.keep_view()
         }
         .Light { dark } => if !p.lit { p.light(dark) }
+        .Motion { reduced } => p.bars.facts.reduced_motion = reduced
         .Size { w, h, wide, high, dpr } => {
             p.w = w
             p.h = h
