@@ -181,8 +181,8 @@ fn Seat.board(s: Seat) -> str {
 
 /// Something was kept for a canvas, here or by another page.
 fn Page.stirred(mut p: Page, canvas: str) {
-    p.full = false
     for s in mut p.seats { if s.name.text == canvas { s.stale = true } }
+    p.full = p.seats.any({ s => s.again is .Some(_) })
 }
 
 /// The browser couldn't keep something for a canvas, and takes no more for it until all of it comes again.

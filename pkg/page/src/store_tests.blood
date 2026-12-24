@@ -7,21 +7,22 @@ struct Logged { n: u64, canvas: str, key: str, text: str }
 
 enum Change { Append { a: Append }, Board { canvas: str, n: u64, text: str }, Trash { canvas: str, on: bool } }
 
-/// What one page has asked for that isn't through yet. All of it is kept in one go, and `own` with it.
-/// `failed` are the canvases it takes nothing for until all of it comes again.
-struct Way { changes: Vec<Change>, reads: Vec<str>, lists: bool, own: Set<str>, failed: Set<str> }
+/// What one page has asked for that isn't through yet. `now` is being kept in one go, with the pictures
+/// it was given, and `next` is once that is over. `failed` are the canvases it takes nothing for until
+/// all of it comes again.
+struct Way { now: Vec<Change>, next: Vec<Change>, reads: Vec<str>, lists: bool, own: Set<str>, failed: Set<str> }
 
 fn Store.new() -> Store { Store { log: [], rows: Map.new(), trash: Set.new(), boards: Map.new(), pics: Set.new() } }
 
-fn Way.new() -> Way { Way { changes: [], reads: [], lists: false, own: Set.new(), failed: Set.new() } }
+fn Way.new() -> Way { Way { now: [], next: [], reads: [], lists: false, own: Set.new(), failed: Set.new() } }
 
 /// Take a line of `Asked` if it is for the store.
 fn Way.take(mut w: Way, line: str) -> bool {
     let word = line.split(" ")
     match word[0] {
-        "append" => w.changes.push(.Append { a: std.json.decode<Append>(line["append ".len()..]) catch { std.json.Bad { .. } => return false } })
-        "board" => w.changes.push(.Board { canvas: word[1].clone(), n: std.num.parse_u64(word[2]) ?? 0, text: line["board ${word[1]} ${word[2]} ".len()..].clone() })
-        "trash" => w.changes.push(.Trash { canvas: word[1].clone(), on: word[2] == "true" })
+        "append" => w.next.push(.Append { a: std.json.decode<Append>(line["append ".len()..]) catch { std.json.Bad { .. } => return false } })
+        "board" => w.next.push(.Board { canvas: word[1].clone(), n: std.num.parse_u64(word[2]) ?? 0, text: line["board ${word[1]} ${word[2]} ".len()..].clone() })
+        "trash" => w.next.push(.Trash { canvas: word[1].clone(), on: word[2] == "true" })
         "own" => { w.own.insert(word[1].clone()) }
         "read" => w.reads.push(line["read ".len()..].clone())
         "list" => w.lists = true
@@ -30,22 +31,33 @@ fn Way.take(mut w: Way, line: str) -> bool {
     true
 }
 
-/// Keep all that was asked for, or with `full` on nothing. Answers what every page is told of it, or only this one.
-fn Way.keep(mut w: Way, mut s: Store, full: bool) -> Vec<News> {
-    let all: Vec<Change> = []
-    for c in std.mem.take(mut w.changes) {
+fn Way.go_on(mut w: Way) {
+    if w.now.len() > 0 { return }
+    for c in std.mem.take(mut w.next) {
         if c is .Append { a } {
             if a.again { let _ = w.failed.remove(a.canvas) } else if w.failed.contains(a.canvas) { continue }
         }
-        all.push(c.clone())
+        w.now.push(c.clone())
     }
+}
+
+/// What is under way is kept, or when there is no room nothing of it. Answers what the page is told.
+fn Way.keep(mut w: Way, mut s: Store, full: bool) -> Vec<News> {
+    let all = std.mem.take(mut w.now)
     if full {
-        for c in all { if c is .Append { a } { w.failed.insert(a.canvas.clone()) } }
-        return [News.Unkept { canvas: name.clone() } for name in named([a.canvas.clone() for c in all if c is .Append { a }])]
+        let lost = named([a.canvas.clone() for c in all if c is .Append { a }])
+        for name in lost { w.failed.insert(name.clone()) }
+        return [News.Unkept { canvas: name.clone() } for name in lost]
     }
-    if all.len() > 0 { for src in w.own.items() { s.pics.insert(src.clone()) } }
-    if all.len() > 0 { w.own.clear() }
+    if all.len() > 0 { for src in std.mem.replace(mut w.own, Set.new()).items() { s.pics.insert(src.clone()) } }
     [News.Stirred { canvas: name.clone() } for name in s.keep(all)]
+}
+
+/// What a page that goes leaves for the next one: `web/store.js` puts it in `left/<uuid>`.
+fn Way.left(w: Way) -> Vec<Change> {
+    let out = [c.clone() for c in w.now if !(c is .Board { .. })]
+    for c in w.next { if !(c is .Board { .. }) { out.push(c.clone()) } }
+    move out
 }
 
 fn named(all: Vec<str>) -> Vec<str> {

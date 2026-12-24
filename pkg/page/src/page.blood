@@ -13,7 +13,7 @@ pub struct Page {
     due: f64
     /// Words that are being typed and aren't kept yet.
     typed: Option<Typed>
-    /// The browser couldn't keep something, and has kept nothing since.
+    /// The browser couldn't keep something, and it still isn't kept.
     full: bool
     pics: Map<str, Loaded>
     jobs: Vec<Job>
