@@ -2,7 +2,7 @@ namespace board
 
 const NOTED_ON_EACH_SIDE: u64 = 8
 
-priv fn is_lower(z: f32, id: str, than: f32, other: str) -> bool { z < than || z == than && id < other }
+fn is_lower(z: f32, id: str, than: f32, other: str) -> bool { z < than || z == than && id < other }
 
 fn Board.rank_in(b: Board, order: Vec<u64>, z: f32, id: str) -> u64 {
     std.slice.partition_point(order, { s => is_lower(b.slots[s].item.z, b.slots[s].item.id, z, id) })
@@ -109,7 +109,8 @@ priv fn unmoved(mut spots: Vec<Spot>) -> Set<str> {
     move out
 }
 
-priv struct Moves { by_nobody: Vec<Spot>, by_me_alone: Set<str> }
+/// Who moved what. `by_me_alone` has the layer that my step gave, `by_others` those before it and after it.
+priv struct Moves { by_nobody: Vec<Spot>, by_me_alone: Map<str, f32>, by_others: Map<str, Spot> }
 
 priv fn Board.moves(b: Board, d: Deed) -> Moves {
     let (mine, since): (Vec<Spot>, Vec<Spot>) = ([], [])
@@ -119,20 +120,35 @@ priv fn Board.moves(b: Board, d: Deed) -> Moves {
     for s in mine { if b.layer_of(s.id) is .Some(now) { since.push(Spot { id: s.id.clone(), old: s.now, now, mine: !not_by_me.contains(s.id) }) } }
     for w in d.was { if w.before is .None && w.after is .Some(after) && b.layer_of(w.id) is .Some(now) { since.push(Spot { id: w.id.clone(), old: after.z, now }) } }
     let not_since = unmoved(mut since)
-    let out = Moves { by_nobody: [], by_me_alone: Set.new() }
+    let out = Moves { by_nobody: [], by_me_alone: Map.new(), by_others: Map.new() }
     for s in mine {
         let .Some(now) = b.layer_of(s.id) else { continue }
-        if !not_since.contains(s.id) { continue }
-        if not_by_me.contains(s.id) { out.by_nobody.push(Spot { now, ..s.clone() }) } else { out.by_me_alone.insert(s.id.clone()) }
+        if !not_since.contains(s.id) {
+            out.by_others.insert(s.id.clone(), s.clone())
+        } else if not_by_me.contains(s.id) { out.by_nobody.push(Spot { now, ..s.clone() }) } else { out.by_me_alone.insert(s.id.clone(), s.now) }
     }
     move out
 }
 
-priv fn Board.seat(b: Board, rest: Vec<u64>, by_nobody: Vec<Spot>, i: Spot) -> u64 {
-    let over = std.slice.partition_point(by_nobody, { s => is_lower(s.old, s.id, i.old, i.id) })
-    let out = b.rank_in(rest, i.old, i.id)
-    if over > 0 { out = std.num.max(out, b.rank_in(rest, by_nobody[over - 1].now, by_nobody[over - 1].id) + 1) }
-    if over < by_nobody.len() { out = std.num.min(out, b.rank_in(rest, by_nobody[over].now, by_nobody[over].id)) }
+/// Whether an item belongs under `i`, once that goes back: as it did before my step, unless others have
+/// changed since which of the two is over the other.
+priv fn Moves.is_under(m: Moves, other: Item, i: Spot) -> Option<bool> {
+    let .Some(o) = m.by_others.get_view(other.id) else { return .None }
+    let was = is_lower(o.old, o.id, i.old, i.id)
+    let .Some(left) = m.by_me_alone.lookup(i.id) else { return .Some(was) }
+    let now = is_lower(other.z, o.id, i.now, i.id)
+    .Some(if now == is_lower(o.now, o.id, left, i.id) { was } else { now })
+}
+
+priv fn Board.seat(b: Board, rest: Vec<u64>, m: Moves, i: Spot, seat_below: u64) -> u64 {
+    let over = std.slice.partition_point(m.by_nobody, { s => is_lower(s.old, s.id, i.old, i.id) })
+    let low = std.num.max(seat_below, if over > 0 { b.rank_in(rest, m.by_nobody[over - 1].now, m.by_nobody[over - 1].id) + 1 } else { 0 })
+    let high = if over < m.by_nobody.len() { b.rank_in(rest, m.by_nobody[over].now, m.by_nobody[over].id) } else { rest.len() }
+    let by_layer = std.num.min(std.num.max(b.rank_in(rest, i.old, i.id), low), high)
+    let out = by_layer
+    while out < high && m.is_under(b.slots[rest[out]].item, i) is .Some(true) { out += 1 }
+    if out > by_layer { return out }
+    while out > low && m.is_under(b.slots[rest[out - 1]].item, i) is .Some(false) { out -= 1 }
     out
 }
 
@@ -158,9 +174,13 @@ fn Board.layers_back(b: Board, d: Deed) -> Map<str, f32> {
     lowest_first(mut back)
     let rest = [s for s in b.order if !is_lifted[s]]
     let (all, needs, next): (Vec<Spot>, Vec<Option<Push>>, u64) = ([], [], 0)
-    let seats = [b.seat(rest, moves.by_nobody, i) for i in back]
+    let (seats, highest): (Vec<u64>, u64) = ([], 0)
+    for i in back {
+        highest = b.seat(rest, moves, i, highest)
+        seats.push(highest)
+    }
     for r in 0..=rest.len() {
-        while next < back.len() && seats[next] == r {
+        while next < back.len() && seats[next] <= r {
             all.push(back[next].clone())
             needs.push(.Some(if b.rank_in(rest, back[next].now, back[next].id) > r { .Below } else { .Above }))
             next += 1

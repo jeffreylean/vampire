@@ -27,6 +27,27 @@ fn Moment.spares_others(mut m: Moment, p: Plan, before: board.Board, undo: Lette
     }
 }
 
+/// What the undone entry changed, and what still is as it left it, is again as it was just before that entry. Left
+/// out are the layer, which the laws of `board` are about, and the maker, whom `stamp` adds where there was none.
+fn Moment.gives_back(mut m: Moment, p: Plan, before: board.Board, undo: Letter) {
+    let .Some(was) = undo.undoes else { return }
+    let .Some(k) = m.place(was) else { return }
+    if undo.knew < m.log.len() { return }
+    let old = p.start.clone()
+    for e in m.entries(0, k - 1) { let _ = old.apply(e.ops) }
+    let new = old.clone()
+    let _ = new.apply(m.log[k - 1].e.ops)
+    for s in new.slots { if old.find(s.item.id) is .None && before.copy_of(s.item.id) == new.copy_of(s.item.id) && m.board.find(s.item.id) is .Some(_) { m.broken.push((.GivesBack, "an undo by ${undo.e.by} left what was made")) } }
+    for s in old.slots {
+        for was in by_field(.Put { item: s.item.clone(), top: false }) {
+            let .Set { to } = was else { continue }
+            if to.has.has(.Z) || to.has.has(.By) || stands(new, was) { continue }
+            let still = if new.copy_of(s.item.id) is .Some(i) { stands(before, .Set { to: board.Patch { item: move i, ..to.clone() } }) } else { before.find(s.item.id) is .None }
+            if still && !stands(m.board, was) { m.broken.push((.GivesBack, "an undo by ${undo.e.by} gave back something else than there was")) }
+        }
+    }
+}
+
 fn is_known_gap(n: u64, undo: Letter) -> bool { n > undo.knew }
 
 fn stands(b: board.Board, o: board.Op) -> bool {
@@ -192,11 +213,11 @@ test "ann moves a card twice and bob once, and news comes again: all pages end u
 }
 
 test "ann makes a card, bob moves it, both undo or redo once: all pages end up the same, nothing is lost, what the other did since stays, and a reloaded page goes on as one that never was" {
-    assert proof(plan(person("ann", [MAKE], 1, false)?, person("bob", [MOVE_MADE], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared, .ReopenedAsBefore])?) == "proved"
+    assert proof(plan(person("ann", [MAKE], 1, false)?, person("bob", [MOVE_MADE], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared, .GivesBack, .ReopenedAsBefore])?) == "proved"
 }
 
 test "both move one card and undo or redo once: all pages end up the same, nothing is lost, what the other did since stays, and a reloaded page goes on as one that never was" {
-    assert proof(plan(person("ann", [MOVE], 1, false)?, person("bob", [MOVE_AWAY], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared, .ReopenedAsBefore])?) == "proved"
+    assert proof(plan(person("ann", [MOVE], 1, false)?, person("bob", [MOVE_AWAY], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared, .GivesBack, .ReopenedAsBefore])?) == "proved"
 }
 
 test "the server refuses a move but takes a new card, and ann undoes or redoes twice: all pages end up the same, the card isn't lost, and a reloaded page goes on as one that never was" {
@@ -206,11 +227,11 @@ test "the server refuses a move but takes a new card, and ann undoes or redoes t
 }
 
 test "ann deletes a card without a maker, undoes and redoes, and bob moves it: all pages end up the same, nothing is lost, what bob did since stays, and a reloaded page goes on as one that never was" {
-    assert proof(plan(person("ann", [DELETE], 2, false)?, person("bob", [MOVE_AWAY], 0, false)?, [.SameBoard, .NothingLost, .OthersSpared, .ReopenedAsBefore])?) == "proved"
+    assert proof(plan(person("ann", [DELETE], 2, false)?, person("bob", [MOVE_AWAY], 0, false)?, [.SameBoard, .NothingLost, .OthersSpared, .GivesBack, .ReopenedAsBefore])?) == "proved"
 }
 
-test "ann moves a card, undoes and may reload at any time: what bob did since stays" {
-    assert proof(plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [.OthersSpared])?) == "proved"
+test "ann moves a card, undoes and may reload at any time: she gets back what was there before, and what bob did since stays" {
+    assert proof(plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [.OthersSpared, .GivesBack])?) == "proved"
 }
 
 test "both move one card and ann undoes or redoes once: a page reloaded at any time goes on as one that never was" {
@@ -236,7 +257,7 @@ fn catches(p: Plan, fault: Fault, law: Law) -> verify.BreakVerdict {
     verify.breaks(std.text.show(law), explored(worse), kind: .Some(.Custom(std.text.show(law))))
 }
 
-test "these checks catch a server that logs twice, answers early or sends empty news, and a page that forgets, repeats its keys, stops sending or sends before it has read the log" {
+test "these checks catch a server that logs twice, answers early or sends empty news, and a page that forgets, repeats its keys, stops sending, sends before it has read the log or never learns what it undoes" {
     let ann = plan(person("ann", [MOVE, MOVE_ON], 0, true)?, idle(), [])?
     let both = plan(person("ann", [MOVE], 1, false)?, person("bob", [MOVE_AWAY], 0, false)?, [])?
     let reloads = plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [])?
@@ -247,6 +268,7 @@ test "these checks catch a server that logs twice, answers early or sends empty 
         catches(ann, .ForgetsUnsent, .ReopenedAsBefore)
         catches(ann, .SameSaltAgain, .NothingLost)
         catches(both, .NewsWithoutOps, .SameBoard)
+        catches(both, .KeepsItsFirstDeed, .GivesBack)
         catches(both, .NoKnownGap, .OthersSpared)
         catches(reloads, .SendsBeforeTheLog, .OthersSpared)
     ])

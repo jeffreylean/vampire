@@ -14,10 +14,10 @@ struct Plan {
 }
 
 @derive(Copy, Eq, Show)
-enum Law { SameBoard, NothingLost, OthersSpared, ReopenedAsBefore }
+enum Law { SameBoard, NothingLost, OthersSpared, GivesBack, ReopenedAsBefore }
 
 @derive(Copy, Eq)
-enum Fault { None, LogsRepeats, AnswersEarly, NewsWithoutOps, ForgetsUnsent, SameSaltAgain, NeverSendsAgain, SendsBeforeTheLog, NoKnownGap }
+enum Fault { None, LogsRepeats, AnswersEarly, NewsWithoutOps, ForgetsUnsent, SameSaltAgain, NeverSendsAgain, SendsBeforeTheLog, KeepsItsFirstDeed, NoKnownGap }
 
 @derive(Copy, Eq)
 struct Step { who: u64, what: What }
@@ -134,6 +134,10 @@ impl verify.Model<Moment, Step> for Plan {
                 m.opened += 1
             }
         }
+        if p.fault is .KeepsItsFirstDeed && a.what is .Answer | .Hear { .. } {
+            let first = was.pages[who].d.sync.deeds.clone()
+            for k in first.keys() { if m.pages[who].d.sync.deeds.contains(k) && !m.pages[who].d.holds(k) && first.index_of_opt(k) is .Some(i) { m.pages[who].d.sync.deeds.insert(k.clone(), first.values_view()[i].clone()) } }
+        }
         if p.laws.contains(Law.NothingLost) { m.keeps_all_of(was, who) }
         m.pages[who].undoing = [u.clone() for u in m.pages[who].undoing if m.pages[who].d.holds(u.key)]
         m.name(who)
@@ -191,6 +195,7 @@ fn Moment.arrive(mut m: Moment, p: Plan, at: u64) {
     let before = m.board.clone()
     let _ = m.board.apply(e.ops)
     if p.laws.contains(Law.OthersSpared) { m.spares_others(p, before, l) }
+    if p.laws.contains(Law.GivesBack) { m.gives_back(p, before, l) }
     let k = Key { out: std.bytes.Bytes.new(), names: [], items: [] }
     k.out.push_byte(if l.undoes is .Some(_) { 'u' } else { 'd' })
     k.ops(e.ops)

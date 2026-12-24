@@ -75,7 +75,7 @@ test "what is wrong is said in words to act on" {
         (r#"{"id":"a","turn":45}"#, r#"op 1: item "a": "turn" is 45; it can be a number from -6.2832 to 6.2832"#)
         (r#"{"id":"a","bold":1}"#, r#"op 1: item "a": "bold" is 1; it can be true or false"#)
         (r#"{"id":"a","text":["b"]}"#, r#"op 1: item "a": "text" is ["b"]; it can be a text, at most 100000 bytes"#)
-        (r#"{"id":"a","link":"javascript:x"}"#, r#"op 1: item "a": "link" is "javascript:x"; it can be "", an address that starts with https://, http:// or mailto:, or canvas:<name>, at most 2000 bytes"#)
+        (r#"{"id":"a","link":"javascript:x"}"#, r#"op 1: item "a": "link" is "javascript:x"; it can be "", an address without spaces that starts with https://, http:// or mailto:, or canvas:<name>, at most 2000 bytes"#)
         (r#"{"id":"a","group":"a//b"}"#, r#"op 1: item "a": "group" is "a//b"; it can be names of a-z A-Z 0-9 _ - . with / between them, at most 256 bytes"#)
         (r#"{"id":"a","kind":"image","src":"../x"}"#, r#"op 1: item "a": "src" is "../x"; it can be a file's name of a-z A-Z 0-9 _ - . that doesn't start with a dot, at most 128 bytes"#)
         (r#"{"id":"a","kind":"image","colour":1}"#, r#"op 1: item "a": an item of kind "image" has no "colour"; it has kind, x, y, w, h, turn, z, hue, alpha, group, link, lock, by, src"#)

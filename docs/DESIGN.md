@@ -160,7 +160,11 @@ and apply each inverse before working out the next.
 undo is on its way to the server, the undo wins and their change is lost. One that got no answer counts as on
 its way, since the server may have it. `World.undos_on_their_way` in
 `pkg/desk/src/play_tests.blood` and `is_known_gap` in `pkg/desk/src/proof_tests.blood` leave these cases
-out. Stage 2 moves the check to the server.
+out, and the one world of the proof where requests are lost doesn't ask what an undo spares. Stage 2 moves
+the check to the server.
+
+Someone else's undo isn't spared where it put your own change back: undoing that change takes it away again.
+`Moment.spares_others` leaves that out too.
 
 Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
 too, so a page and the server never differ by a rounding.
@@ -182,19 +186,23 @@ somebody makes room next to it.
 **Where a layer goes back to.** What counts is which items lie over and under which. A number is only how a
 place is written down. So of all items that nobody else has moved, made or taken away since, an undo puts
 those you moved or took away over and under the same ones as before. The order of all items that you didn't
-move stays as others left it.
+move stays as others left it. An item that your deed knows and that somebody else moved stays on the side of
+yours that it was on all along, unless something comes between them that nobody else moved or that is newer
+than your step.
 
 A `Deed` has the items its ops named, as they were before and after. If they moved or took away an item, it
 also has the 8 nearest others on each side of the places the item lay at before and after, by id with their
-layer (`beside`). For one item that is less than 1 kB of JSON, however big the canvas. When all items
-of a canvas are on one layer, though, one step forward gives another layer to all that lie above, and then
-the deed has all of those.
+layer (`beside`). For one item that is 32 others at most, less than 3 kB of JSON, however big the canvas.
+When all items of a canvas are on one layer, though, one step forward gives another layer to all that lie
+above, and then the deed has all of those.
 
 From these the undo works out who was moved, first by you and then since. An item with the layer it had
 wasn't moved. Of the others, as few were moved as explain the order now. An item that goes back goes over all
 that lay under it and under all that lay over it, of those that nobody moved, and between them where its old
-layer says. The old layers come back if they give that order. Otherwise only the items that go back get other
-ones, and where there is no room for them their neighbours do.
+layer says. From there it passes the items next to it that others moved, as far as it lies on another side of
+them than before. An item that others have since taken from one side of it to the other stays there. The old
+layers come back if they give that order. Otherwise only the items that go back get other ones, and where
+there is no room for them their neighbours do.
 
 This works because an item that is passed keeps its layer. `arrange` and `inverse` give other layers only to
 what they move and, if there is no room, to what lies next to that on the far side. Keep to this in anything
@@ -208,8 +216,14 @@ histories, and they ask for different things:
   up, and `a` should go back under `b`. It goes back: an undo that does nothing, without a word, is worse than
   one that moves your own item once more. Between two items of others, either may be taken for the moved one.
   `arrange` alone never leads here in one step, since it leaves a layer to all but those it moves and pushes.
-- You bring `a` over `b`, somebody puts a new `n` on top and lifts `a` over that. To all that your deed knows,
-  `a` lies where you left it, so it goes back under `b`.
+- You bring `a` over `b`, and somebody moves `a` too, but among the others it lies as you left it. Say they put
+  a new `n` on top and lift `a` over that, or lift `a` over `c` and then take `c` away. To all that your deed
+  knows, nobody moved `a`, so it goes back under `b`.
+- You take away the item on top and somebody makes another, which gets the same layer. Or your item leaves its
+  layer, and somebody moves one there from further away than the 8 noted. Your deed doesn't know that other one,
+  so after an undo the id decides which of the two is on top.
+- One entry of yours makes `n` and moves `a`, and somebody moves `n`. The two never lay together before that
+  entry, so `a` goes by its old layer.
 - All 8 noted on one side have been taken away or moved, and those beyond have other layers by now. Then the
   item may go back to the wrong side of those beyond.
 

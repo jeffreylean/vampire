@@ -66,7 +66,26 @@ fn Story.places_go_back(s: Story, mine: Vec<str>, theirs: Vec<str>) -> bool {
     let others = [q.item.id.clone() for q in s.start.slots if !has(s.mine, q.item.id) && has(s.now, q.item.id)]
     others.append_cloned(theirs)
     let back = [id.clone() for id in mine if !theirs.contains(id)]
-    agree(s.start, s.undone, others) && agree(s.now, s.undone, back)
+    agree(s.start, s.undone, others) && agree(s.now, s.undone, back) && s.keeps_sides(theirs, back)
+}
+
+fn lies_under(b: Board, one: str, other: str) -> Option<bool> {
+    let z = b.slots[b.find(other)?].item.z
+    .Some(is_lower(b.slots[b.find(one)?].item.z, one, z, other))
+}
+
+/// Next to one that others moved, an item that goes back lies on the side it was on before my step, unless
+/// others have changed since which of the two is over the other.
+fn Story.keeps_sides(s: Story, theirs: Vec<str>, back: Vec<str>) -> bool {
+    for r in 1..s.undone.len() {
+        let (under, over) = (s.undone.slots[s.undone.order[r - 1]].item.id.clone(), s.undone.slots[s.undone.order[r]].item.id.clone())
+        let mine = if theirs.contains(under) { over.clone() } else if theirs.contains(over) { under.clone() } else { continue }
+        if !back.contains(mine) && has(s.now, mine) { continue }
+        let .Some(was) = lies_under(s.start, under, over) else { continue }
+        let (left, now) = (lies_under(s.mine, under, over), lies_under(s.now, under, over))
+        if !(if left == now { was } else { now ?? was }) { return false }
+    }
+    true
 }
 
 fn Story.mine_goes(s: Story) -> bool {
