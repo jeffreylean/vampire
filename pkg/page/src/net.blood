@@ -130,16 +130,21 @@ priv fn Page.hear(mut p: Page, i: u64, text: str) needs { Browser } {
 priv fn Seat.compare(mut s: Seat) { if s.ready && s.told != s.last { s.behind = true } }
 
 priv fn Seat.hear(mut s: Seat, e: board.Entry) {
-    let known = s.times(Taken { n: e.n, t: e.t })
+    let known = s.times([Taken { n: e.n, t: e.t }])
     s.desk.heard(e)
     s.move_on(known)
 }
 
+priv fn Seat.catch_up(mut s: Seat, move log: Vec<board.Entry>) {
+    let known = s.times([Taken { n: e.n, t: e.t } for e in log])
+    s.desk.caught_up(move log)
+    s.move_on(known)
+}
+
 /// Entries that came early are taken in with the one that was missing.
-priv fn Seat.times(s: Seat, now: Taken) -> Vec<Taken> {
-    let out = [Taken { n: e.n, t: e.t } for e in s.desk.sync.early]
-    out.push(now)
-    move out
+priv fn Seat.times(s: Seat, move now: Vec<Taken>) -> Vec<Taken> {
+    for e in s.desk.sync.early { now.push(Taken { n: e.n, t: e.t }) }
+    move now
 }
 
 priv fn Seat.move_on(mut s: Seat, known: Vec<Taken>) { if s.desk.sync.n > s.last.n && known.find({ x => x.n == s.desk.sync.n }) is .Some(x) { s.last = x } }
@@ -182,11 +187,11 @@ fn Page.answered(mut p: Page, id: u32, status: u32, text: str) needs { Browser, 
             p.seats[i].behind = false
             let all = board.Entry.read_all(text) ?? []
             let same = from.n == 0 || all.len() > 0 && Taken { n: all[0].n, t: all[0].t } == from
-            if same { for e in all { p.seats[i].hear(e) } } else { p.seats[i].strange = true }
+            if same { p.seats[i].catch_up(move all) } else { p.seats[i].strange = true }
         }
         .Ops { key } => if status == 404 { p.gone(seat) } else if p.seat(seat) is .Some(i) {
             if ok && told<Taken>(text) is .Some(it) {
-                let known = p.seats[i].times(it)
+                let known = p.seats[i].times([it])
                 p.seats[i].desk.taken(key, it.n, it.t)
                 p.seats[i].move_on(known)
             } else { p.seats[i].desk.refused(key, why) }
