@@ -162,6 +162,27 @@ test "the keys change a slider step by step, as one change until the key is let 
     }
 }
 
+test "the menu opens from the keyboard, says where it is, and opens a link" {
+    provide { std.sys.Clock.Test } {
+        for q in [("ContextMenu", false), ("F10", true)] {
+            for lock in [false, true] {
+                let s = sit(PAIR, 1280.0, 800.0)?
+                s.d.pick(["a"])
+                s.d.set_link("https://example.com", "")
+                if lock { s.d.act(.Lock) }
+                assert s.key(q.0, desk.Mods { shift: q.1, alt: false, cmd: false }) && s.front() is .Some(.List(.Thing)) && s.lit() is .Some(_)
+                for _ in 0..20u64 { if s.lit_name() != "Link" && s.lit_name() != "Open the link" { assert s.key("ArrowDown", NONE) && s.lit() is .Some(_) } }
+                if !lock { assert s.lit_name() == "Link" && s.key("Enter", NONE) }
+                assert s.lit_name() == "Open the link" && s.key("Enter", NONE) && s.wishes.contains(.Follow { link: "https://example.com" }) && s.front() is .None
+            }
+        }
+        let s = sit(PAIR, 1280.0, 800.0)?
+        assert s.key("F10", desk.Mods { shift: true, alt: false, cmd: false }) && s.front() is .Some(.List(.Thing)) && s.lit() is .Some(_)
+        s.d.pick(["a"])
+        assert s.key("Escape", NONE) && s.lit() is .None && !s.key("Enter", NONE) && s.d.editing() is .Some(_) && !s.key("ContextMenu", NONE) && s.front() is .None
+    }
+}
+
 test "Tab leaves the search for the buttons beside it, and what is found stays" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?

@@ -19,6 +19,10 @@ fn Bars.key(mut b: Bars, key: str, code: str, mods: desk.Mods, mut d: desk.Desk)
     if b.here.front is .Some(_) { return b.key_in_front(key, mods, mut d) || is_for_canvas(key, code, mods, b.typing() is .Some(_)) }
     if b.here.keys is .Search { return b.key_in_search(key, mods, mut d) || is_for_canvas(key, code, mods, true) }
     if d.doing is .Type { .. } { return false }
+    if key == "ContextMenu" || key == "F10" && mods.shift {
+        b.open_menu(mut d)
+        return true
+    }
     if (key == "Enter" || key == " ") && !mods.cmd && !mods.alt && b.lit() is .Some(s) {
         b.push(s, mut d)
         return true
@@ -97,6 +101,13 @@ fn Bars.end_turn(mut b: Bars, keep: bool, mut d: desk.Desk) {
     let .Some(t) = b.here.turn.take() else { return }
     b.stale = true
     if keep { d.restyle(styled(t.field, t.to), true) } else { d.drop_restyle() }
+}
+
+priv fn Bars.open_menu(mut b: Bars, mut d: desk.Desk) {
+    let at = if d.shown.bounds_of(d.picked.items()) is .Some(k) { d.on_page(board.center(k)) } else { board.center(d.clear) }
+    b.show(.List(.Thing), mut d)
+    b.in_front() { mut f => f.at = .Some(at) }
+    b.light_first(mut d)
 }
 
 fn Bars.find(b: Bars, s: Spot) -> Option<(u64, u64)> {

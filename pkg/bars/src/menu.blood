@@ -75,7 +75,7 @@ priv fn Bars.entries(b: Bars, d: desk.Desk, m: Menu) -> Vec<Entry> {
     let out: Vec<Entry> = []
     match m {
         .Thing => if some {
-            if locked { out.append_move(lines(d, [.Lock, .Copy])) } else { out.push(.Quick { all: [act(d, .Cut), act(d, .Copy), act(d, .Duplicate), act(d, .Delete)] }) }
+            if locked { out.append_move(lines(d, [.OpenLink, .Lock, .Copy])) } else { out.push(.Quick { all: [act(d, .Cut), act(d, .Copy), act(d, .Duplicate), act(d, .Delete)] }) }
             out.append_move(lines(d, [.Paste, .Edit, .ZoomPicked]))
             out.push(.Rule)
             if !locked {
