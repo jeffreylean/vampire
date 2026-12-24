@@ -23,7 +23,8 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
             let thing = p.seats[0].desk.copy_text()
             if thing.is_empty() { return }
             p.fetch(Name.shelf())
-            if p.seat(Name.shelf()) is .Some(i) { p.seats[i].stows.push(move thing) }
+            let name = p.new_name()
+            if p.seat(Name.shelf()) is .Some(i) { p.seats[i].stows.push(Kept { name: move name, text: move thing }) }
         }
         .Shelve { ops } => if p.seat(Name.shelf()) is .Some(i) && p.seats[i].ready { p.seats[i].desk.commit(ops.clone()) }
         .Follow { link } => if link.starts_with("canvas:") { p.go(link[7..], true) } else { Browser.visit(link) }
@@ -100,22 +101,24 @@ fn Page.clip(mut p: Page, cut: bool) needs { Browser, std.sys.Clock } {
 fn Page.show_shelf(mut p: Page) {
     let .Some(i) = p.seat(Name.shelf()) else { return }
     if !p.seats[i].ready || p.seats[i].strange { return }
-    p.seats[i].stow()
+    for x in std.mem.take(mut p.seats[i].stows) { p.seats[i].stow(x) }
     if p.bars.facts.shelf is .Some(_) && p.seats[i].desk.edits == p.shelf_edits { return }
     p.bars.facts.shelf = .Some(p.seats[i].desk.shown.clone())
     p.shelf_edits = p.seats[i].desk.edits
 }
 
-/// Put what is waiting on the shelf, each to the right of all that is there, as one thing.
-priv fn Seat.stow(mut s: Seat) {
-    for thing in std.mem.take(mut s.stows) {
-        let from = board.Board.of(board.Canvas.read(thing) catch { board.Bad { .. } => continue }, s.desk.shown.measure.clone())
-        let ids = [x.item.id.clone() for x in from.slots]
-        let size = from.bounds_of(ids) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-        let all = s.desk.everything() ?? pixel.Box { x: 0.0 - APART, y: 0.0, w: 0.0, h: 0.0 }
-        s.desk.put_from(from, ids, pixel.pt(all.x + all.w + APART + size.w * 0.5, all.y + size.h * 0.5))
-        if s.desk.units().len() > 1 { s.desk.act(.Group) }
-    }
+/// Put a thing on the shelf, to the right of all that is there, as one thing. Its ids and keys come from
+/// its name, so that the server has it once, whichever pages put it there.
+priv fn Seat.stow(mut s: Seat, x: Kept) {
+    let from = board.Board.of(board.Canvas.read(x.text) catch { board.Bad { .. } => return }, s.desk.shown.measure.clone())
+    let ids = [i.item.id.clone() for i in from.slots]
+    let size = from.bounds_of(ids) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let all = s.desk.everything() ?? pixel.Box { x: 0.0 - APART, y: 0.0, w: 0.0, h: 0.0 }
+    let (salt, made) = (std.mem.replace(mut s.desk.sync.salt, x.name.clone()), std.mem.take(mut s.desk.sync.made))
+    s.desk.put_from(from, ids, pixel.pt(all.x + all.w + APART + size.w * 0.5, all.y + size.h * 0.5))
+    if s.desk.units().len() > 1 { s.desk.act(.Group) }
+    s.desk.sync.salt = move salt
+    s.desk.sync.made += made
 }
 
 /// Ask for the letters the fonts lack, and once for each a large one that the server gets too.

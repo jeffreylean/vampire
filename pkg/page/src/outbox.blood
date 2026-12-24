@@ -70,7 +70,7 @@ priv fn Seat.lines(s: Seat, known: Set<str>) -> Vec<desk.UnsentLine> {
         out[0].text = .Some("$order\n${out[0].text ?? ""}")
     }
     let more = [("$PICTURE_LINE${o.src}", "") for o in s.owed]
-    for k in 0..s.stows.len() { more.push(("$STOW_LINE$k", s.stows[k].clone())) }
+    for x in s.stows { more.push(("$STOW_LINE${x.name}", x.text.clone())) }
     for (name, text) in more { out.push(desk.UnsentLine { name: name.clone(), text: if known.contains(name) { .None } else { .Some(text.clone()) } }) }
     move out
 }
@@ -138,7 +138,7 @@ priv fn Seat.go_on(mut s: Seat, l: Left) needs { Browser }
     let order = first[0..cut].clone()
     for name in order.split(" ") { if name != FIRST { lines.push(texts.get(name) ?? "") } }
     s.resume(std.text.join(lines, "\n"))
-    for x in l.lines { if x.name.starts_with(PICTURE_LINE) { s.owe(x.name[PICTURE_LINE.len()..].clone()) } else if x.name.starts_with(STOW_LINE) { s.stows.push(x.text.clone()) } }
+    for x in l.lines { if x.name.starts_with(PICTURE_LINE) { s.owe(x.name[PICTURE_LINE.len()..].clone()) } else if x.name.starts_with(STOW_LINE) { s.stows.push(Kept { name: x.name[STOW_LINE.len()..].clone(), text: x.text.clone() }) } }
     s.tray = l.tray.clone()
 }
 
@@ -162,7 +162,7 @@ fn Page.waiting(p: Page, name: Name) -> Vec<Vec<Kept>> {
 fn Page.give(mut p: Page, name: Name, trays: Vec<Vec<Kept>>) needs { Browser } {
     for lines in trays {
         if lines.len() == 0 { continue }
-        let tray = p.new_tray()
+        let tray = p.new_name()
         Browser.store(Change { canvas: name.text.clone(), tray: tray.clone(), whole: true, add: lines.clone(), drop: [] })
         p.lefts.push(Left { name: name.clone(), tray: Tray.holding(tray, lines), lines: lines.clone() })
     }

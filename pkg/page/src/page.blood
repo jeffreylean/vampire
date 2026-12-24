@@ -18,8 +18,8 @@ pub struct Page {
     shared: Set<str>
     jobs: Vec<Job>
     lefts: Vec<Left>
-    /// How many trays this page has had.
-    trays: u64
+    /// How many names this page has given, each to one thing for good.
+    named: u64
     /// How often the shelf had changed when the bars were last given it.
     shelf_edits: u64
     /// The canvas can't be shown, and the page says so in place of it.
@@ -50,7 +50,7 @@ struct Seat {
     pics: Set<str>
     owed: Vec<Owed>
     /// What is to go on the shelf once it is here, each as text for the clipboard.
-    stows: Vec<str>
+    stows: Vec<Kept>
     /// How many entries had been made when their pictures were last looked for.
     looked_at: u64
 }
@@ -115,7 +115,7 @@ priv const HOLD: f64 = 250.0
 pub fn Page.new() -> Page needs { std.sys.Random } {
     Page {
         glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new(Name.none(), "")], w: 1.0, h: 1.0, sides: (0.0, 0.0, 0.0, 0.0), seen: true, lit: false
-        opened: 0.0, due: std.f64.MAX, tab: "", net: Net.new(), pics: Map.new(), shared: Set.new(), jobs: [], lefts: [], trays: 0, shelf_edits: 0, covered: false, over_bars: false
+        opened: 0.0, due: std.f64.MAX, tab: "", net: Net.new(), pics: Map.new(), shared: Set.new(), jobs: [], lefts: [], named: 0, shelf_edits: 0, covered: false, over_bars: false
         field: .None, css: "", title: "", buttons: [], laid: 0
     }
 }
@@ -359,14 +359,14 @@ fn Page.seat(p: Page, name: Name) -> Option<u64> { p.seats.find_index({ s => s.n
 
 fn Page.fetch(mut p: Page, name: Name) needs { std.sys.Clock, std.sys.Random } { if p.seat(name) is .None { p.seats.push(p.new_seat(name)) } }
 
-fn Page.new_tray(mut p: Page) -> str {
-    p.trays += 1
-    "${p.tab}.${p.trays}"
+fn Page.new_name(mut p: Page) -> str {
+    p.named += 1
+    "${p.tab}.${p.named}"
 }
 
 /// A new tray for each time a canvas is fetched: an older one may still be waiting for it.
 fn Page.new_seat(mut p: Page, name: Name) -> Seat needs { std.sys.Clock, std.sys.Random } {
-    let s = Seat.new(name, p.new_tray())
+    let s = Seat.new(name, p.new_name())
     let _ = s.desk.feed(p.size())
     move s
 }
