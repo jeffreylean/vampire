@@ -24,7 +24,7 @@ pub struct Page {
     css: str
     title: str
     buttons: Vec<bars.Button>
-    pressed: bool
+    laid: u64
 }
 
 /// A canvas the page has at hand; the first is the one that is open. The others are kept for a quick
@@ -59,7 +59,11 @@ pub enum News {
     Key { down: bool, key: str, code: str, mods: u32 }
     Words { text: str }
     Blur
+    /// One of `Browser.buttons` was pressed, or got the browser's focus, or none of them has it any
+    /// more, or a slider among them was moved.
     Press { nth: u64 }
+    Reach { nth: Option<u64> }
+    Slide { nth: u64, to: u64 }
     Clip { cut: bool }
     /// `items` is what `Browser.copy` was given as `page`, when the clipboard has it.
     Paste { words: str, items: str }
@@ -92,7 +96,7 @@ pub fn Page.new() -> Page needs { std.sys.Random } {
     Page {
         glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new("")], w: 1.0, h: 1.0, sides: (0.0, 0.0, 0.0, 0.0), seen: true, lit: false
         opened: 0.0, due: std.f64.MAX, tab: "", net: Net.new(), pics: Map.new(), shared: Set.new(), jobs: [], stowed: [], copied: ("", ""), over_bars: false
-        field: .None, css: "", title: "", buttons: [], pressed: true
+        field: .None, css: "", title: "", buttons: [], laid: 0
     }
 }
 
@@ -165,10 +169,9 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Key { down, key, code, mods } => return p.key(down, key, code, mods_of(mods))
         .Words { text } => return p.feed(.Words { text: text.clone() })
         .Blur => return p.feed(.Blur)
-        .Press { nth } => if p.buttons.get_view(nth) is .Some(b) {
-            let at = board.center(b.box)
-            for what in [Phase.Down, .Up] { let _ = p.point(what, 1, .Mouse, 0, at, 0.5, desk.Mods {}) }
-        }
+        .Press { nth } => if p.buttons.get_view(nth) is .Some(b) { p.bars.push(b.spot, mut p.seats[0].desk) }
+        .Reach { nth } => p.bars.reach(if nth is .Some(n) && p.buttons.get_view(n) is .Some(b) { .Some(b.spot.clone()) } else { .None }, mut p.seats[0].desk)
+        .Slide { nth, to } => if p.buttons.get_view(nth) is .Some(b) { p.bars.slide_to(b.spot, to, mut p.seats[0].desk) }
         .Clip { cut } => p.clip(cut)
         .Paste { words, items } => p.paste(words, items)
         .Image { canvas, src, w, h, at, nth } => p.place(canvas, src, w, h, at, nth)
@@ -236,10 +239,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
     p.stow()
     p.bars.facts.name = p.seats[0].name.clone()
     p.bars.facts.link = if p.net.away { .Away } else if p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Sending } else { .Live }
-    if p.bars.tick(p.seats[0].desk) is .Some(b) {
-        p.glass.soil_page(b)
-        p.pressed = true
-    }
+    if p.bars.tick(p.seats[0].desk) is .Some(b) { p.glass.soil_page(b) }
     let sides = p.bars.sides()
     if sides != p.sides {
         p.sides = sides
@@ -291,8 +291,8 @@ pub fn Page.frame(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } 
     p.seek_letters()
     p.seek_pictures()
     p.do_jobs()
-    if p.pressed {
-        p.pressed = false
+    if p.laid != p.bars.laid {
+        p.laid = p.bars.laid
         let all = p.bars.buttons()
         if all != p.buttons {
             Browser.buttons(all)

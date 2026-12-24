@@ -12,8 +12,10 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; touch-action: 
 [hidden] { display: none !important }
 
 #buttons { position: fixed; inset: 0; pointer-events: none }
-#buttons button { position: absolute; margin: 0; padding: 0; border: 0; background: none; color: transparent; font-size: 1px; overflow: hidden; border-radius: 6px }
-#buttons button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+#buttons > * { appearance: none; position: absolute; margin: 0; padding: 0; border: 0; background: none; color: transparent; font-size: 1px; overflow: hidden; border-radius: 6px }
+#buttons > ::-webkit-slider-thumb { appearance: none }
+#buttons > ::-moz-range-thumb { opacity: 0 }
+#buttons > :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 
 .words {
   position: fixed; top: 0; left: 0; margin: 0; padding: 0; border: 0; outline: none; background: none; resize: none; overflow: hidden; box-sizing: content-box;

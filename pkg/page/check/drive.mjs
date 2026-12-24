@@ -503,6 +503,96 @@ const parts = {
     return t
   },
 
+  // What the browser itself does with its focus, which the bars are only told of.
+  async focus(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", text: "One", fill: "solid", link: "mailto:me@example.com" }], { title: "Plan" })
+    const on = () => t.eval(() => { const e = document.activeElement; return e.ariaLabel ?? e.id })
+    const key = async (...k) => { await t.key(...k); await t.still(); return on() }
+    const to = async (label, ...k) => { for (let i = 0; i < 60; i++) if (await key(...k) === label) return; throw new Error(`no key ${k} leads to ${label}, only to ${await on()}`) }
+    const is_open = label => t.eval(label => [...document.querySelectorAll("#buttons > *")].some(b => b.ariaLabel === label), label)
+
+    await to("Export", "Tab")
+    assert.equal(await key("Enter"), "Save PNG")
+    await to("SVG", "Tab")
+    assert.equal(await key(" "), "SVG")
+    assert(await is_open("Save SVG"), "Space chooses what is lit and leaves the sheet open")
+    assert.equal(await key("Escape"), "Export")
+    assert(!await is_open("Save SVG"))
+    assert.equal(await key("Enter"), "Save SVG")
+    await key("Escape")
+    await key("Tab", SHIFT)
+    assert.notEqual(await on(), "Export")
+
+    // A field keeps the focus while the arrows go down its list, and says where they are.
+    await t.press("Canvases")
+    assert.equal(await on(), "Find a canvas")
+    await key("ArrowDown")
+    const told = await t.eval(() => document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.ariaLabel)
+    assert(told, "the field says what is lit")
+    await key("Escape")
+
+    await t.click(300, 260)
+    await t.still()
+    await to("Opacity", "Tab")
+    const slider = () => t.eval(() => { const e = document.activeElement; return [e.type, e.ariaValueText, e.value, e.max].join() })
+    assert.equal(await slider(), "range,100 %,19,19")
+    const before = (await s.log(name)).length
+    const left = { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 }
+    for (let i = 0; i < 4; i++) await t.send("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: i > 0, ...left })
+    await t.send("Input.dispatchKeyEvent", { type: "keyUp", ...left })
+    await one(s, name, i => Math.abs(i.alpha - 0.8) < 0.01)
+    assert.equal((await s.log(name)).length, before + 1, "a key that is held is one change")
+    await t.still()
+    assert.equal(await slider(), "range,80 %,15,19")
+    // As a screen reader moves it.
+    await t.eval(() => { const e = document.activeElement; e.value = 9; e.dispatchEvent(new Event("input", { bubbles: true })) })
+    await one(s, name, i => Math.abs(i.alpha - 0.5) < 0.01)
+    await t.still()
+    await shots(t, "focus")
+
+    await t.eval(() => { window.opened = []; window.open = (...a) => { window.opened.push(a.slice(0, 2)); return null } })
+    await key("F10", SHIFT)
+    if (await on() !== "Link") await to("Link", "ArrowDown")
+    assert.equal(await key("Enter"), "Open the link")
+    assert.equal(await key("Enter"), "Opacity")
+    assert.deepEqual(await t.eval(() => window.opened), [["mailto:me@example.com", "_self"]])
+
+    // What is in front has the keys, also those that would change the canvas.
+    await t.press("Keys")
+    await t.key("x", META)
+    await t.key("Tab")
+    await t.key("Backspace")
+    await key("Escape")
+    assert.equal((await s.items(name)).length, 1)
+
+    await t.press("Canvases")
+    await t.press("What to do with Plan")
+    await t.press("Rename")
+    await t.type("Owls")
+    await t.click(900, 600)
+    await until("the new name", async () => (await s.get(`/api/canvases/${name}`)).title === "Owls")
+    return t
+  },
+
+  // The first tap of a finger after a mouse, and the other way round, each on a button that another size of the bars puts elsewhere.
+  async taps(s, b) {
+    const { t } = await canvas(s, b, [], { w: 1024, h: 768, dpr: 2, touch: true, at: [0, 0] })
+    const taps = [["finger", "Pen"], ["mouse", "Arrow"], ["finger", "Note"], ["mouse", "Card"], ["finger", "Ellipse"]], tools = taps.map(([, label]) => label)
+    const held = () => t.eval(tools => [...document.querySelectorAll("#buttons > *")].filter(b => b.ariaPressed && tools.includes(b.ariaLabel)).map(b => b.ariaLabel).join(), tools)
+    for (const [how, label] of taps) {
+      const [x, y] = await t.button(label)
+      if (how === "mouse") await t.click(x, y); else {
+        await t.touch("touchStart", [[x, y]])
+        await t.still()
+        assert.deepEqual(await t.button(label), [x, y], "nothing moves under a finger")
+        await t.touch("touchEnd", [])
+      }
+      await t.still()
+      assert.equal(await held(), label, `a ${how} on ${label}`)
+    }
+    return t
+  },
+
   async bars(s, b) {
     const { t, name } = await canvas(s, b, [{ id: "a", text: "Find this", fill: "soft" }, { id: "f", kind: "frame", x: 500, w: 260, h: 220, text: "Corner" }, { id: "c", kind: "card", x: 540, y: 260, w: 160, h: undefined, text: "Inside" }], { title: "Plan" })
     const second = await s.post("/api/canvases", { title: "Second" })
@@ -512,7 +602,7 @@ const parts = {
     await t.drag(60, 450, 160, 520)
     await has(s, name, all => all.length === 4)
     // The same by keys alone, through the hidden button.
-    await t.eval(() => [...document.querySelectorAll("#buttons button")].find(b => b.ariaLabel === "Ellipse").focus())
+    await t.eval(() => [...document.querySelectorAll("#buttons > *")].find(b => b.ariaLabel === "Ellipse").focus())
     await t.key("Enter")
     await t.drag(220, 450, 320, 520)
     await has(s, name, all => all.some(i => i.kind === "ellipse"))

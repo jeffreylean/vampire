@@ -26,6 +26,7 @@ pub shareable service Browser {
     fn cursor(css: str);
     fn light(dark: bool);
     fn field(f: Option<Field>);
+    /// Buttons and sliders for those who can't see the bars or have no pointer. The one that is lit gets the focus.
     fn buttons(all: Vec<bars.Button>);
     /// Put words on the clipboard, with the same as the canvas's own items, and a picture that
     /// follows from `art` with no name.
@@ -70,7 +71,12 @@ pub struct Field {
 pub struct Part { y: f32, h: f32, base: f32, size: f32, bold: bool, inset: f32, color: str }
 
 @derive(std.Json)
-priv struct Hidden { label: str, x: f32, y: f32, w: f32, h: f32, on: bool, off: bool }
+priv struct Hidden { label: str, x: f32, y: f32, w: f32, h: f32, on: bool, off: bool, lit: bool, front: bool, behind: bool, at: u64, most: u64, says: str }
+
+priv fn hidden(b: bars.Button) -> Hidden {
+    let level = b.level.clone() ?? bars.Level { at: 0, most: 0, says: "" }
+    Hidden { label: b.label.clone(), x: b.box.x, y: b.box.y, w: b.box.w, h: b.box.h, on: b.on, off: b.off, lit: b.lit, front: b.depth is .Front, behind: b.depth is .Behind, at: level.at, most: level.most, says: level.says.clone() }
+}
 
 shareable extern service Js {
     fn now() -> f64 = "host_now";
@@ -124,7 +130,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn cursor(css: str) { Js.cursor(css) }
     fn light(dark: bool) { Js.light(bit(dark)) }
     fn field(f: Option<Field>) { Js.field(std.json.encode(f)) }
-    fn buttons(all: Vec<bars.Button>) { Js.buttons(std.json.encode([Hidden { label: b.label.clone(), x: b.box.x, y: b.box.y, w: b.box.w, h: b.box.h, on: b.on, off: b.off } for b in all])) }
+    fn buttons(all: Vec<bars.Button>) { Js.buttons(std.json.encode([hidden(b) for b in all])) }
     fn copy(words: str, items: str) { Js.copy(words, items) }
     fn paste() { Js.paste() }
     fn visit(link: str) { Js.visit(link) }

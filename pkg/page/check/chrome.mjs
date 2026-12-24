@@ -70,7 +70,7 @@ export async function browse(...more) {
   return { send, heard }
 }
 
-const KEYS = { Enter: ["Enter", 13, "\r"], Escape: ["Escape", 27], Backspace: ["Backspace", 8], Delete: ["Delete", 46], Tab: ["Tab", 9], " ": ["Space", 32, " "], ArrowLeft: ["ArrowLeft", 37], ArrowUp: ["ArrowUp", 38], ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40] }
+const KEYS = { Enter: ["Enter", 13, "\r"], Escape: ["Escape", 27], Backspace: ["Backspace", 8], Delete: ["Delete", 46], Tab: ["Tab", 9], " ": ["Space", 32, " "], ArrowLeft: ["ArrowLeft", 37], ArrowUp: ["ArrowUp", 38], ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40], F10: ["F10", 121] }
 export const SHIFT = 8, META = 4, CTRL = 2, ALT = 1
 
 /** A tab, and what a person can do in it. Places are counted from `at`, which is clear of the bars. */
@@ -131,7 +131,7 @@ export async function tab(browser, url, { w = 1600, h = 900, dpr = 0, at: [left,
   }
   /** The middle of a button of the bars, where the page keeps a hidden one with its name. */
   t.button = label => until(`a button "${label}"`, () => t.eval((label, left, top) => {
-    const b = [...document.querySelectorAll("#buttons button")].find(b => b.ariaLabel === label)?.getBoundingClientRect()
+    const b = [...document.querySelectorAll("#buttons > *")].find(b => b.ariaLabel === label)?.getBoundingClientRect()
     return b && [b.x + b.width / 2 - left, b.y + b.height / 2 - top]
   }, label, left, top))
   t.press = async label => {

@@ -59,7 +59,6 @@ export function listen(canvas) {
   const key = (down, e) => {
     if (e.isComposing || e.keyCode === 229) return
     if (mac && e.ctrlKey) return
-    if (e.target.tagName === 'BUTTON' && [' ', 'Enter', 'Tab'].includes(e.key)) return
     if (e.target.closest?.('dialog')) return
     const held = e.getModifierState('AltGraph') ? e.shiftKey ? 1 : 0 : mods(e)
     if (tell({ Key: { down, key: e.key, code: e.code, mods: held } })) e.preventDefault()

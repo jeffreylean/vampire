@@ -2,7 +2,7 @@
 // through hand.js.
 import { bytes, call, memory, open, tell, words } from './wasm.js'
 import { listen } from './hand.js'
-import { field } from './field.js'
+import { field, typing } from './field.js'
 import { art, choose, copy, file, glyph, paste, picture, snap, watch } from './clip.js'
 
 const canvas = document.getElementById('canvas')
@@ -106,23 +106,46 @@ function say(text, quiet) {
   hush = setTimeout(() => line.classList.remove('up'), 6000)
 }
 
+// Buttons and sliders of the browser's own over the drawn ones, for the keyboard and for those who
+// can't see. The page says which has the keys; what moves the focus here is only told to it.
+const hidden = document.getElementById('buttons')
+let ours = false
 function buttons(all) {
-  const box = document.getElementById('buttons')
-  while (box.children.length > all.length) box.lastChild.remove()
-  while (box.children.length < all.length) {
-    const nth = box.children.length
-    const b = document.createElement('button')
-    b.onclick = () => tell({ Press: { nth } })
-    box.append(b)
-  }
+  ours = true
+  while (hidden.children.length > all.length) hidden.lastChild.remove()
   all.forEach((b, i) => {
-    const to = box.children[i]
+    const tag = b.most ? 'INPUT' : 'BUTTON'
+    let to = hidden.children[i]
+    if (to?.tagName !== tag) {
+      const made = document.createElement(tag)
+      made.id = 'button-' + i
+      if (b.most) made.type = 'range'
+      if (to) to.replaceWith(made); else hidden.append(made)
+      to = made
+    }
     to.ariaLabel = b.label
-    to.disabled = b.off
-    to.ariaPressed = b.on ? 'true' : null
-    Object.assign(to.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' })
+    // One that is off can't have the focus, so while it has it, it is only said to be off.
+    to.disabled = b.off && !b.lit
+    to.ariaDisabled = b.off ? 'true' : null
+    to.tabIndex = b.behind ? -1 : 0
+    if (b.most) {
+      to.max = b.most
+      to.value = b.at
+      to.ariaValueText = b.says
+    } else to.ariaPressed = b.on ? 'true' : null
+    Object.assign(to.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px', outline: b.front ? 'none' : '' })
   })
+  const lit = hidden.children[all.findIndex(b => b.lit)], now = document.activeElement
+  if (typing()) {
+    if (lit) now.setAttribute('aria-activedescendant', lit.id); else now.removeAttribute('aria-activedescendant')
+  } else if (lit) lit.focus({ preventScroll: true }); else if (hidden.contains(now)) canvas.focus({ preventScroll: true })
+  ours = false
 }
+const place = e => [...hidden.children].indexOf(e.target)
+hidden.addEventListener('click', e => tell({ Press: { nth: place(e) } }))
+hidden.addEventListener('input', e => tell({ Slide: { nth: place(e), to: +e.target.value } }))
+hidden.addEventListener('focusin', e => { if (!ours) tell({ Reach: { nth: place(e) } }) })
+hidden.addEventListener('focusout', e => { if (!ours && e.relatedTarget === canvas) tell({ Reach: { nth: null } }) })
 
 const host = {
   host_now: () => performance.now(),
