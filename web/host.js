@@ -112,6 +112,7 @@ const hidden = document.getElementById('buttons')
 let ours = false
 function buttons(all) {
   ours = true
+  const now = document.activeElement, held = hidden.contains(now)
   while (hidden.children.length > all.length) hidden.lastChild.remove()
   all.forEach((b, i) => {
     const tag = b.most ? 'INPUT' : 'BUTTON'
@@ -135,10 +136,10 @@ function buttons(all) {
     } else to.ariaPressed = b.on ? 'true' : null
     Object.assign(to.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px', outline: b.front ? 'none' : '' })
   })
-  const lit = hidden.children[all.findIndex(b => b.lit)], now = document.activeElement
+  const lit = hidden.children[all.findIndex(b => b.lit)]
   if (typing()) {
     if (lit) now.setAttribute('aria-activedescendant', lit.id); else now.removeAttribute('aria-activedescendant')
-  } else if (lit) lit.focus({ preventScroll: true }); else if (hidden.contains(now)) canvas.focus({ preventScroll: true })
+  } else if (lit) lit.focus({ preventScroll: true }); else if (held) canvas.focus({ preventScroll: true })
   ours = false
 }
 const place = e => [...hidden.children].indexOf(e.target)

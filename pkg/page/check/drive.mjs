@@ -557,6 +557,14 @@ const parts = {
     assert.equal(await key("Enter"), "Opacity")
     assert.deepEqual(await t.eval(() => window.opened), [["mailto:me@example.com", "_self"]])
 
+    // A button that goes away with what it did leaves the focus to the canvas.
+    await to("Delete", "Tab")
+    await key("Enter")
+    assert.equal(await t.eval(() => document.activeElement.id), "canvas")
+    await has(s, name, all => all.length === 0)
+    await t.key("z", META)
+    await has(s, name, all => all.length === 1)
+
     // What is in front has the keys, also those that would change the canvas.
     await t.press("Keys")
     await t.key("x", META)
