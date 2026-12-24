@@ -43,8 +43,8 @@ pub shareable service Browser {
     /// Have the bytes of a picture at hand, for `picture` and `send`. They are kept with the line
     /// `picture/<src>` of a tray, and are at hand for the page that goes on with it.
     fn own(src: str, bytes: [u8]);
-    /// Give a canvas a picture it may lack: the one at hand, or another canvas's. The answer comes with
-    /// `id`, and is 410 when there is none.
+    /// Give a canvas a picture it may lack: the one at hand, that of another page or of any tray, or
+    /// another canvas's. The answer comes with `id`, and is 410 when there is none in any of these.
     fn send(id: u32, canvas: str, src: str);
     /// Load a picture for a canvas, no more than `side` pixels long: its own, or as `send` finds it.
     fn picture(canvas: str, src: str, side: u32);

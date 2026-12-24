@@ -82,9 +82,11 @@ fn Server.reply(mut s: Server, ask: str, at_hand: Set<str>) -> (u32, str) {
     (200, out.to_str() ?? "")
 }
 
+fn Server.has_picture(s: Server, src: str) -> bool { s.pics.items().any({ x => x.1 == src && s.logs.contains(x.0) }) }
+
 /// Answer `Browser.send` as `web/pictures.js` does.
 priv fn Server.take_picture(mut s: Server, name: str, src: str, at_hand: Set<str>) -> (u32, str) {
-    if !at_hand.contains(src) && !s.pics.items().any({ x => x.1 == src && s.logs.contains(x.0) }) { return (410, "") }
+    if !at_hand.contains(src) && !s.has_picture(src) { return (GONE, "") }
     s.pics.insert((name.clone(), src.clone()))
     (200, "{}")
 }
@@ -113,6 +115,8 @@ fn Store.keep(mut s: Store, c: Change, mut at_hand: Set<str>, mut failed: Set<(s
     if had.len() > 0 { s.trays.insert(at, move had) }
     .None
 }
+
+fn Store.has_picture(s: Store, src: str) -> bool { s.trays.keys().any({ k => s.tray(k).bytes().contains(src) }) }
 
 fn change_of(line: str) -> Option<Change> { if line.starts_with("store ") { told<Change>(line["store ".len()..]) } else { .None } }
 

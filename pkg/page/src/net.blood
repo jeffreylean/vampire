@@ -33,8 +33,8 @@ priv const STREAM: f64 = 15000.0
 priv const PAUSE: f64 = 500.0
 priv const PAUSE_MAX: f64 = 4000.0
 
-/// `Browser.send` answers this when a picture isn't anywhere.
-priv const GONE: u32 = 410
+/// `Browser.send` answers this when a picture isn't anywhere, and can't come any more.
+const GONE: u32 = 410
 
 /// An entry's number, and when it was written: logs that both have it are the same up to there.
 @derive(Copy, Eq, std.Json)
@@ -229,9 +229,10 @@ fn Page.answered(mut p: Page, id: u32, status: u32, text: str) needs { Browser, 
         }
         .Picture { src } => if seat is .Some(i) {
             p.seats[i].settle(src)
-            if !ok && status != GONE {
-                Browser.say("That picture couldn't be kept: $why", false)
-                p.seats[i].drop_picture(src)
+            if !ok {
+                let what = if status == GONE { "it isn't on any canvas any more" } else { why.clone() }
+                Browser.say("That picture couldn't be kept: $what", false)
+                if status != GONE { p.seats[i].drop_picture(src) }
             }
         }
         .Ops { key } => if seat is .Some(i) {

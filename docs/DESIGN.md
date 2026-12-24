@@ -390,19 +390,24 @@ has until it reads the canvas again.
 `pkg/page/src/proof_tests.blood` proves this for up to two pages at once and three after one another, and one or
 two things done. The browser may be full at any write, requests and answers may be lost or late, and pages may
 close at any time, also between two things that one step asks for. Meanwhile someone else may write, and another
-canvas may come in place of the one there was. What is done is on the server or kept, or the person is told that
+canvas may come in place of the one there was. A picture may be copied to a canvas on another page, and the
+canvas it came from may be thrown away. What is done is on the server or kept, or the person is told that
 it isn't; what was kept stays kept; nothing is there twice; and all of it gets there once some answers come
 through. An undo takes back what it is for and nothing that someone else wrote, but for the known gap. A page
 that has heard all there is shows what the server has, and one in sight hears it.
-The proof takes a change to a tray as made at once.
+The proof takes a change to a tray as made at once, and so a look into all pages and trays.
 
 **Pictures** are put down at once, with the server there or not. The page names a picture as the server
 does, by a hash of its bytes, so its item needs no answer. Whatever puts a picture on a canvas (a file, a
 paste, the shelf, an undo) also owes it to that canvas. The debt is a line `picture/<src>` in the tray,
 with the bytes if they are at hand, written together with the entry and gone when the server has answered.
-An entry follows its pictures, but waits for no more than one try. A picture whose bytes aren't at
-hand is looked for on the shelf and in the other canvases, and copied from there. One that can't be loaded
-now is asked for again; one that no canvas has isn't. A file the server wouldn't take is drawn anew first.
+An entry follows its pictures, but waits for no more than one try. A file the server wouldn't take is drawn
+anew first.
+The bytes go from the page to its tray and from there to the server, and leave each only when the server has
+them. So a picture whose bytes aren't at hand is looked for in that order, and can't slip past: in the other
+open pages, in the trays of all pages, and then in the canvases on the server, to be copied from there. A page
+that doesn't answer may have it, so it is asked for again. One that is nowhere can't come any more: the debt
+is dropped, and the person is told.
 
 **The shelf** is a canvas like any other, called `shelf`: each of its outermost groups, frames and loose
 items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,

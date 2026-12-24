@@ -1,6 +1,6 @@
 // Pictures on their way to the canvases, and from them to the screen.
 import { call, tell } from './wasm.js'
-import { pictures } from './store.js'
+import { pictures, seek } from './store.js'
 
 export const trouble = why => tell({ Trouble: { why } })
 const assets = name => `/api/canvases/${encodeURIComponent(name)}/assets`
@@ -70,14 +70,19 @@ const get = async url => {
 // The bytes of a picture, and whether its canvas may lack them. Nothing when there is none, and an error
 // when that can't be said now.
 async function find(of, src) {
-  if (pictures.has(src)) return { file: pictures.get(src), lacks: true }
   const from = name => get(`${assets(name)}/${encodeURIComponent(src)}`)
-  const own = await from(of)
-  if (own.ok) return { file: await own.blob(), lacks: false }
-  for (const name of ['shelf', ...(await (await get('/api/canvases')).json()).map(c => c.name)]) {
-    const got = name !== of && await from(name)
-    if (got.ok) return { file: await got.blob(), lacks: true }
+  let sure = true
+  if (!pictures.has(src)) {
+    const own = await from(of).catch(() => {})
+    if (own?.ok) return { file: await own.blob(), lacks: false }
+    sure = await seek(src)
   }
+  if (pictures.has(src)) return { file: pictures.get(src), lacks: true }
+  for (const name of ['shelf', ...(await (await get('/api/canvases')).json()).map(c => c.name)]) {
+    const got = await from(name)
+    if (got.ok) return { file: await got.blob(), lacks: name !== of }
+  }
+  if (!sure) throw new Error(`${src} may be in a page that doesn't answer`)
 }
 
 export async function send(id, to, src) {

@@ -52,6 +52,54 @@ async function red(t, w, h) {
   return file
 }
 
+// A picture that is copied to a canvas in another tab without the server gets there, also when that tab asks
+// for it before the one it was put on has sent it, and when a `full` browser has it only in that one.
+async function copied(s, b, full) {
+  const { t, name } = await canvas(s, b), { t: u, name: other } = await canvas(s, b)
+  const third = await s.post("/api/canvases", { title: "Third" })
+  await s.kill()
+  await t.send("Fetch.enable", { patterns: [{ urlPattern: "*/assets" }] })
+  if (full) await t.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize: 1 })
+  await t.drop(300, 200, await red(t, 200, 100))
+  await until("the picture", async () => await t.pixel(300, 200) === "e03050")
+  const html = await t.eval(() => {
+    const clipboardData = new DataTransfer()
+    document.dispatchEvent(new ClipboardEvent("copy", { clipboardData }))
+    return clipboardData.getData("text/html")
+  })
+  const paste = () => u.eval(html => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/html", html)
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+  }, html)
+  await u.move(300, 200)
+  await paste()
+  await u.still()
+  assert.equal((await t.kept()).length, full ? 0 : 2)
+
+  s = await serve(program, web, { data: s.data, port: s.port })
+  const { src } = await one(s, other, i => i.kind === "image")
+  const there = async name => (await fetch(`${s.url}/api/canvases/${name}/assets/${src}`)).ok
+  await until("the picture in the other folder", () => there(other))
+  assert(!await there(name), "the other tab was first")
+  await t.send("Fetch.disable")
+  await until("the picture in its own folder", () => there(name))
+  await until("the picture in the other tab", async () => await u.pixel(300, 200) === "e03050")
+  await until("nothing to be left", async () => !(await u.kept()).length)
+
+  // Once no canvas has it any more, the person is told. A browser without room leaves it in the first tab.
+  if (!full) {
+    for (const gone of [name, other]) await s.post(`/api/canvases/${gone}/trash`)
+    await until("the last canvas", async () => await u.name() === third.name)
+    await u.still()
+    await paste()
+    await until("the page to say so", () => u.eval(() => /couldn't be kept: it isn't on any canvas any more/.test(document.getElementById("say").textContent)))
+    await one(s, third.name, i => i.kind === "image")
+  }
+  u.errors = [...without_server(t), ...without_server(u)].filter(e => !/404 .*\/(assets\/|live|log)/.test(e))
+  return u
+}
+
 const parts = {
   async tools(s, b) {
     const { t, name } = await canvas(s, b)
@@ -648,6 +696,9 @@ const parts = {
     await until("nothing to be left", async () => !(await u.kept()).length)
     return u
   },
+
+  copied: (s, b) => copied(s, b, false),
+  copied_full: (s, b) => copied(s, b, true),
 
   async canvases(s, b) {
     const t = await tab(b, s.url)

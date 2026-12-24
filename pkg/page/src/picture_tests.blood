@@ -87,6 +87,29 @@ test "a picture that couldn't be loaded is asked for again, unless there is none
     }
 }
 
+test "a picture that no canvas has any more is given up and the person told, and it comes once it is found again" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a", "b"])
+        w.open("a")
+        w.rest()
+        w.drop_red("a")
+        w.rest()
+        let items = w.p.seats[0].desk.copy_text()
+        let log = w.server.logs.get("a") ?? []
+        w.open("b")
+        w.rest()
+        let _ = w.p.tell(.Paste { words: "", items })
+        w.trash("a")
+        w.rest()
+        assert w.heard("say That picture couldn't be kept: it isn't on any canvas any more")
+        assert w.board("b").len() == 1 && w.red_on("b").len() == 0 && w.store.trays.len() == 0
+        w.server.logs.insert("a", log)
+        w.p.picture("b", w.board("b").slots[0].item.src, 1, 1, true, [0, 0, 0, 255])
+        w.rest()
+        assert w.red_on("b").len() == 1 && w.store.trays.len() == 0
+    }
+}
+
 test "a picture that is put down while words are being typed costs none of them" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])

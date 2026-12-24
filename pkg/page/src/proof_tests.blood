@@ -8,6 +8,7 @@ impl verify.Named<Step> for Plan {
             .Die => "$tab is gone"
             .Do => "something is done on $tab"
             .Wake => "$tab has waited long enough"
+            .Seek { at } => "the browser looks for the picture of request ${at + 1} of $tab"
             .Arrive { at } => "the server gets request ${at + 1} of $tab"
             .Look { at } => "the server answers request ${at + 1} of $tab, which the page doesn't have yet"
             .Answer { at } => "$tab gets the answer to request ${at + 1}"
@@ -18,7 +19,7 @@ impl verify.Named<Step> for Plan {
             .Hear => "$tab hears from its stream"
             .Shut => "$tab loses its stream"
             .Other => "someone else moves the item"
-            .Replace => "another canvas comes in place of the one there was"
+            .Replace => if p.fate is .Trashed { "the canvas is moved to the trash" } else { "another canvas comes in place of the one there was" }
         }
         if a.full { "$what, and the browser is full" } else if a.cut is .Some(k) { "$what, and is gone after $k of what it asked for" } else { what }
     }
@@ -49,12 +50,12 @@ enum Goal { AllDelivered }
 @derive(Copy, Eq)
 struct Carrier { who: u64, what: u64 }
 
-const CARRIES: u64 = 6
+const CARRIES: u64 = 7
 
 impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
     fn holds(p: Plan, _g: Goal, m: Moment) -> bool {
-        for k in 0..m.keys.len() { if !m.given_up.contains(k) && m.traces(p, k).any({ t => m.arrived(t) == 0 }) { return false } }
-        m.store.trays.len() == 0 && (!p.seen || m.tabs.all({ t => t.p.seats[0].has_all(m.server.len("a")) }))
+        for k in 0..m.keys.len() { if !m.given_up.contains(k) && m.traces(p, k).any({ t => m.server.logs.contains(t.canvas()) && m.arrived(t) == 0 }) { return false } }
+        !m.store.trays.keys().any({ k => m.server.logs.contains(k.0) }) && (!p.seen || m.tabs.all({ t => t.p.seats[0].has_all(m.server.len("a")) }))
     }
 
     fn law(_p: Plan, a: Step) -> Option<Carrier> {
@@ -65,6 +66,7 @@ impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
             .TakeOver { .. } => 3
             .Hear | .Connect => 4
             .Look { .. } => 5
+            .Seek { .. } => 6
             .Open => return .Some(Carrier { who: 2, what: 0 })
             _ => return .None
         }
@@ -110,6 +112,25 @@ test "a picture gets there with the item that shows it, though pages close and t
 
 test "a picture gets there with the item that shows it, though pages close and answers are lost" { assert verdict(Plan { deeds: [Deed.Picture], at_once: 1 }) == "proved" }
 
+const COPIED: Plan = Plan { deeds: [Deed.Picture, .Copy], open: 1, loses: false }
+
+test "a picture that is copied to a canvas on another page gets there too, whichever page is first and whenever one closes" {
+    assert verdict(COPIED) == "proved"
+}
+
+test "a picture that is copied gets there from the page that has it in a browser without room, or the person is told" {
+    assert verdict(Plan { full: true, ..COPIED }) == "proved"
+    assert verdict(Plan { open: 2, full: true, fate: .Trashed, ..COPIED }) == "proved"
+}
+
+test "a picture that is copied from a canvas that is then thrown away gets to the other, or the person is told" {
+    assert verdict(Plan { open: 2, fate: .Trashed, ..COPIED }) == "proved"
+}
+
+test "a picture that is copied on a page after the one it was put on, and from a canvas that is thrown away, gets there, or the person is told" {
+    assert verdict(Plan { at_once: 1, fate: .Trashed, ..COPIED }) == "proved"
+}
+
 test "what goes on the shelf before the shelf is read gets there once, though pages close, answers are lost and the browser is full" {
     assert verdict(Plan { deeds: [Deed.Shelve], fills: true, loses: false }) == "proved"
     assert verdict(Plan { deeds: [Deed.Shelve], at_once: 1, fills: true }) == "proved"
@@ -129,8 +150,8 @@ test "what is undone, also on a page that is opened again, leaves what someone e
 }
 
 test "a canvas that comes in place of another gets what the other hadn't, and once" {
-    for entries in [0u64, 1, 9] { assert verdict(Plan { deeds: [words("one")], at_once: 1, loses: false, cuts: true, replaced: .Some(entries) }) == "proved" }
-    assert verdict(Plan { deeds: [words("one")], loses: false, replaced: .Some(1) }) == "proved"
+    for entries in [0u64, 1, 9] { assert verdict(Plan { deeds: [words("one")], at_once: 1, loses: false, cuts: true, fate: .Replaced { entries } }) == "proved" }
+    assert verdict(Plan { deeds: [words("one")], loses: false, fate: .Replaced { entries: 1 } }) == "proved"
 }
 
 test "a page in sight hears what others write, before its canvas is read and after, and shows what the server has" {
@@ -139,7 +160,7 @@ test "a page in sight hears what others write, before its canvas is read and aft
 }
 
 test "a page in sight notices a canvas that comes in place of its own" {
-    assert safe(Plan { deeds: [words("one")], seen: true, loses: false, replaced: .Some(1), pages: 1, at_once: 1 }) == "proved"
+    assert safe(Plan { deeds: [words("one")], seen: true, loses: false, fate: .Replaced { entries: 1 }, pages: 1, at_once: 1 }) == "proved"
 }
 
 fn Plan.catches(p: Plan, flaw: Flaw, kind: verify.FailureKind) -> verify.BreakVerdict {
@@ -150,7 +171,7 @@ fn Plan.catches(p: Plan, flaw: Flaw, kind: verify.FailureKind) -> verify.BreakVe
 
 fn Law.kind(law: Law) -> verify.FailureKind { .Custom(std.text.show(law)) }
 
-test "these checks catch a store that loses or moves trays, and a page that forgets, keeps too little, keeps quiet, puts things there twice, looks for what is left only once, or opens in another order" {
+test "these checks catch a store that loses or moves trays, and a page that forgets, keeps too little, looks for a picture in too few places, keeps quiet, puts things there twice, looks for what is left only once, or opens in another order" {
     let alone = Plan { deeds: [], pages: 1, at_once: 1, fills: true }
     let two_words = Plan { deeds: [words("one"), words("two")], ..alone.clone() }
     let picture = Plan { deeds: [.Picture], ..alone.clone() }
@@ -163,6 +184,9 @@ test "these checks catch a store that loses or moves trays, and a page that forg
         Plan { pages: 2, ..two_words.clone() }.catches(.MovesTrays, Law.StaysKept.kind())
         picture.catches(.KeepsNoPictures, Law.Kept.kind())
         picture.catches(.TakesSilenceForYes, Law.StaysKept.kind())
+        COPIED.catches(.LooksOnlyAtHand, Law.Sought.kind())
+        Plan { open: 2, full: true, fate: .Trashed, ..COPIED }.catches(.LooksOnlyAtHand, Law.Sought.kind())
+        Plan { open: 2, fate: .Trashed, ..COPIED }.catches(.SaysNothing, Law.StaysKept.kind())
         shelf.catches(.KeepsNoShelf, Law.Kept.kind())
         Plan { pages: 2, ..shelf.clone() }.catches(.NamesTheShelfAnew, Law.Once.kind())
         Plan { deeds: [words("one")] }.catches(.LooksOnlyOnce, Law.Delivered.kind())

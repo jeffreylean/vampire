@@ -1,5 +1,6 @@
 // The trays of `page.Browser.store` in IndexedDB: a record to each line, under its tray, canvas and name.
 // A line with the name of a picture has its bytes, if they are at hand.
+// What waits for the server goes from the page to its tray, and leaves both only when the server has it.
 import { tell } from './wasm.js'
 
 const LINES = 'lines'
@@ -78,8 +79,10 @@ const keep = () => new Promise(yes => {
 const { locks } = navigator
 const for_life = () => new Promise(() => {})
 const known = new Set()
+let me
 
 export async function hold(page) {
+  me = page
   if (!db) return
   known.add(page)
   const others = new BroadcastChannel('pages')
@@ -126,4 +129,46 @@ async function trays(page) {
     out.at(-1).lines.push({ name, text })
   })
   return out
+}
+
+// A picture that couldn't be kept is only in the page it was put on, so each that is open is asked.
+const line = new BroadcastChannel('pictures'), waits = new Map()
+line.onmessage = ({ data: { id, src, ...said } }) => src ? line.postMessage({ id, page: me, file: pictures.get(src) }) : waits.get(id)?.(said)
+
+const ANSWER = 2000
+
+// An error when a page doesn't answer. Without locks nobody knows which there are, so then it is none.
+async function from_pages(src) {
+  const { held } = db ? await locks.query() : { held: [{}] }
+  const client = page => held.find(l => l.name === page)?.clientId
+  const left = new Set(held.map(l => l.clientId ?? 'any'))
+  left.delete(client(me))
+  if (!left.size) return
+  const id = crypto.randomUUID()
+  return new Promise((yes, no) => {
+    waits.set(id, ({ page, file }) => {
+      left.delete(client(page))
+      if (file || !left.size) yes(file)
+    })
+    line.postMessage({ id, src })
+    setTimeout(db ? no : yes, ANSWER)
+  }).finally(() => waits.delete(id))
+}
+
+async function from_trays(src) {
+  if (!db) return
+  const lines = db.transaction(LINES).objectStore(LINES)
+  for (const key of await done(lines.getAllKeys())) {
+    const file = src_of(key[2]) === src && await done(lines.get(key))
+    if (file instanceof Blob) return file
+  }
+}
+
+/** Have a picture at hand that waits for the server in some page or tray. Answers whether every page said
+ * what it has: if so, and it isn't at hand now, only the server can have it. */
+export async function seek(src) {
+  let sure = true
+  const file = await from_pages(src).catch(() => { sure = false }) ?? await from_trays(src)
+  if (file) pictures.set(src, file)
+  return sure
 }
