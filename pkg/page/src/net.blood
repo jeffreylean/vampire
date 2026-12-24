@@ -235,11 +235,7 @@ fn Page.answered(mut p: Page, id: u32, status: u32, text: str) needs { Browser, 
             }
         }
         .Ops { key } => if seat is .Some(i) {
-            if ok && told<Taken>(text) is .Some(it) {
-                let known = p.seats[i].times([it])
-                p.seats[i].desk.taken(key, it.n, it.t)
-                p.seats[i].move_on(known)
-            } else { p.seats[i].desk.refused(key, why) }
+            if ok && told<Taken>(text) is .Some(it) { p.seats[i].desk.taken(key, it.n, it.t) } else { p.seats[i].desk.refused(key, why) }
         }
     }
 }
@@ -264,6 +260,9 @@ priv fn Page.read(mut p: Page, i: u64, text: str) needs { Browser, std.sys.Clock
         p.seats[i].again = desk.now_ms()
         return
     } }
+    // An answer to what was sent before may be about another canvas, so it is asked again.
+    let tray = p.seats[i].tray.name.clone()
+    p.net.sent.retain { s => s.tray != tray || !(s.what is .Ops { .. }) }
     p.seats[i].desk = move d
     p.seats[i].left = []
     p.seats[i].newest = false
