@@ -6,8 +6,10 @@ impl verify.Named<Step> for Plan {
         match a.what {
             .Open => "a page is opened"
             .OpenFull => "a page is opened without room for what was left"
-            .TakeUp => "$tab puts in what another page left"
-            .FailToTakeUp => "$tab has no room for what another page left"
+            .See => "$tab sees what another page left"
+            .TakeUp => "$tab puts that in"
+            .FailToTakeUp => "$tab has no room for that"
+            .List => "$tab gets the list of canvases"
             .Do => "something is done on $tab"
             .Go => "$tab is told that it goes, and is gone"
             .Keep => "the browser keeps what $tab asked for"
@@ -46,7 +48,7 @@ enum Goal { Rest }
 @derive(Copy, Eq)
 struct Carrier { who: u64, what: u64 }
 
-const CARRIES: u64 = 7
+const CARRIES: u64 = 9
 
 /// Whatever happens by itself comes to an end, unless the browser has no room for ever.
 impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
@@ -65,6 +67,8 @@ impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
             .Wake => 4
             .Straggler { .. } => 5
             .TakeUp => 6
+            .See => 7
+            .List => 8
             _ => return .None
         }
         .Some(Carrier { who: a.who, what })
@@ -108,7 +112,8 @@ test "three pages after one another, each from a board the one before kept: all 
 test "two pages at once keep boards while something is done: each board is what the log makes" { assert verdict(Plan { pages: [[does(CARD)], []], boards: true }) == "proved" }
 
 test "a page does two things in a browser that may have no room: they are kept in order and once, or the person is told" {
-    assert verdict(Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, goes: true, fills: true, boards: true }) == "proved"
+    assert verdict(Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, goes: true, fills: true }) == "proved"
+    assert verdict(Plan { pages: [[does(CARD)], []], at_once: 1, goes: true, fills: true, boards: true }) == "proved"
 }
 
 test "a page goes while there is no room, and the next does something: what was left is kept before it" {
@@ -116,7 +121,16 @@ test "a page goes while there is no room, and the next does something: what was 
 }
 
 test "another page is open while there is no room: it has all that was kept, and what a page that went had left once there is room" {
-    assert verdict(Plan { pages: [[does(CARD)], []], goes: true, fills: true }) == "proved"
+    assert verdict(Plan { pages: [[does(CARD)], []], goes: true, fills: true, lags: true }) == "proved"
+}
+
+test "another page throws a canvas away while there is no room for what was done on it: that is kept with it in the trash once there is" {
+    assert verdict(Plan { pages: [[does(CARD)], [Deed.Throw]], on: ["a", "a", "b"], fills: true }) == "proved"
+}
+
+test "a page lists a canvas that isn't open, whose row is of a page that knew less: the list says what is there once there is room" {
+    assert verdict(Plan { pages: [[Deed.List]], on: ["b"], start: [CARD], behind: true, goes: true, fills: true }) == "proved"
+    assert verdict(Plan { pages: [[Deed.List], []], on: ["b", "a"], start: [CARD], behind: true }) == "proved"
 }
 
 test "a card goes as high as one that another page deletes: whether that is allowed is the same for all" {
@@ -137,7 +151,7 @@ fn Plan.catches(p: Plan, flaw: Flaw, law: Law) -> verify.BreakVerdict {
     verify.breaks(std.text.show(flaw), proof(worse), kind: .Some(.Custom(std.text.show(law))))
 }
 
-test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board or lets what is left lie" {
+test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board, lets what is left lie, loses what is in the trash, takes a wrong row for a right one or warns for ever" {
     let two = Plan { pages: [[does(CARD)], [does(NOTE)]] }
     let goes = Plan { pages: [[does(CARD)], []], at_once: 1, goes: true }
     let fills = Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, fills: true }
@@ -146,7 +160,7 @@ test "these checks catch a browser that keeps something twice or in another orde
         goes.catches(.ForgetsWhatIsLeft, .Kept)
         goes.catches(.KeepsKeysTwice, .Once)
         Plan { pages: [[does(CARD)], [does(NOTE)]], at_once: 1, goes: true, fills: true }.catches(.LetsNewerAhead, .Once)
-        fills.catches(.KeepsWhatFollowsAFailure, .Once)
+        fills.catches(.KeepsWhatFollowsAFailure, .Sure)
         fills.catches(.HandsOverOnlyWhatIsNew, .Even)
         two.catches(.MissesWhatComesWhileItReads, .Even)
         two.catches(.LeavesTheRow, .Even)
@@ -156,5 +170,9 @@ test "these checks catch a browser that keeps something twice or in another orde
         Plan { pages: [[does(CARD)], [does(NOTE)], []], at_once: 1, goes: true, boards: true }.catches(.StartsWithoutTheRest, .Even)
         Plan { pages: [[]], start: [CARD, NOTE] }.catches(.TakesOnlyTheLast, .Same)
         Plan { pages: [[does(CARD)], []], at_once: 1, goes: true, fills: true }.catches(.ForgetsToTryAgain, .Even)
+        Plan { pages: [[does(CARD)], [Deed.Throw]], on: ["a", "a", "b"], fills: true }.catches(.DropsWhatIsInTheTrash, .Kept)
+        two.catches(.TrustsEveryRow, .Sure)
+        Plan { pages: [[Deed.List]], on: ["b"], start: [CARD], behind: true }.catches(.ListsWhatIsNotSure, .Even)
+        fills.catches(.WarnsForEver, .Even)
     ])
 }

@@ -15,8 +15,6 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
         }
         .Double { name } => if Name.of(name) is .Some(of) { p.seats[p.fetch(of)].double = true }
         .Trash { name } => if Name.of(name) is .Some(of) && !of.is_shelf() {
-            // Also when it was never kept.
-            if p.seat(of) is .Some(i) { p.seats[i].new = false }
             Browser.trash(name, true)
             Browser.list()
         }

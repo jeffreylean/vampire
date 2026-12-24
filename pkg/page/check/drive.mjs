@@ -29,9 +29,11 @@ async function site(b) {
     const db = await done(indexedDB.open("vampire")), others = new BroadcastChannel("vampire")
     window.look = name => db.transaction(name).objectStore(name)
     window.write = (canvas, puts, quiet) => new Promise((yes, no) => {
-      const t = db.transaction(db.objectStoreNames, "readwrite")
+      const t = db.transaction(db.objectStoreNames, "readwrite"), rows = t.objectStore("canvases")
       for (const [store, ...given] of puts) t.objectStore(store).put(...given)
-      t.oncomplete = () => { if (!quiet) others.postMessage(canvas); yes() }
+      // This tab doesn't know what a canvas makes of its log.
+      rows.get(canvas).onsuccess = e => { if (e.target.result) rows.put({ ...e.target.result, sure: false }, canvas) }
+      t.oncomplete = () => { if (!quiet) others.postMessage({ canvas, pictured: puts.some(([store]) => store === "pictures") }); yes() }
       t.onabort = () => no(t.error)
     })
   })
@@ -105,6 +107,22 @@ async function red(t, w, h) {
   }, w, h), "base64")
   return file
 }
+
+/** How much room the browser has for a site, and that there is none. */
+function quota(s) {
+  const room = quotaSize => s.raw.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize })
+  return {
+    room,
+    // Chrome looks for room anew only when more is asked for than it found the last time. So `room` comes first,
+    // before anything is written.
+    none: async () => {
+      await room(1)
+      await assert.rejects(s.raw.eval(() => write("", [["boards", crypto.getRandomValues(new Uint32Array(16384)).join("").repeat(20), ""]])))
+    }
+  }
+}
+const warns = async t => /no room left/.test(await says(t))
+const box = async (t, x) => { await t.key("r"); await t.drag(x, 60, x + 60, 110) }
 
 /** What the page tells the person, on the screen or for those who have it read to them. */
 const says = t => t.eval(() => [document.getElementById("say").textContent, ...[...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel)].join("\n"))
@@ -731,28 +749,23 @@ const parts = {
 
   // The browser has no room for a while, and then again.
   async full(s) {
-    const room = quotaSize => s.raw.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize })
-    // Chrome looks for room anew only when more is asked for than it found the last time.
-    const none = async () => {
-      await room(1)
-      await assert.rejects(s.raw.eval(() => write("", [["boards", crypto.getRandomValues(new Uint32Array(16384)).join("").repeat(20), ""]])))
-    }
+    const { room, none } = quota(s)
     await room(2e6)
     const { t, name } = await canvas(s), file = await red(t, 200, 100), u = await s.tab(name)
-    const strokes = async (x, n) => { for (let i = 0; i < n; i++) { await t.key("r"); await t.drag(x + i * 90, 60, x + 60 + i * 90, 110) } }
+    const strokes = async (x, n) => { for (let i = 0; i < n; i++) await box(t, x + i * 90) }
     await strokes(60, 2)
     await has(s, name, all => all.length === 2)
     await none()
     await strokes(200, 3)
     await t.drop(300, 300, file)
     await until("the picture", async () => await t.pixel(300, 300) === "e03050")
-    await until("the page to say so", async () => /no room left/.test(await says(t)))
+    await until("the page to say so", () => warns(t))
     await shots(t, "full")
     await strokes(500, 1)
     assert.equal((await s.items(name)).length, 2)
     await room(2e6)
     await has(s, name, all => all.length === 7)
-    await until("the page to be at ease", async () => !/no room left/.test(await says(t)))
+    await until("the page to be at ease", async () => !await warns(t))
     await until("the picture in the other tab", async () => await u.pixel(300, 300) === "e03050")
     const log = await s.log(name), at = log.flatMap(e => e.ops).map(o => o.item?.x)
     assert.equal(new Set(log.map(e => e.key)).size, log.length)
@@ -765,16 +778,79 @@ const parts = {
     await t.close()
     const v = await s.tab(name)
     assert.equal((await v.read()).items.length, 7)
-    for (const x of [u, v]) await until("the page to say so", async () => /no room left/.test(await says(x)))
+    for (const x of [u, v]) await until("the page to say so", () => warns(x))
     await room(2e6)
     for (const x of [u, v]) {
       await until("what was left", async () => (await x.read()).items.length === 9)
-      await until("the page to be at ease", async () => !/no room left/.test(await says(x)))
+      await until("the page to be at ease", async () => !await warns(x))
     }
-    await v.key("r")
-    await v.drag(800, 60, 860, 110)
+    await box(v, 800)
     await until("all of it", async () => (await v.read()).items.length === 10)
     assert.deepEqual((await s.log(name)).slice(-3).flatMap(e => e.ops).map(o => Math.round(o.item.x)), [600, 690, 800])
+  },
+
+  // What was done without room on a canvas that somebody then throws away goes to the trash with it.
+  async thrown(s) {
+    const { room, none } = quota(s)
+    await room(2e6)
+    const after = await s.make("After"), one = async elsewhere => {
+      const { t, name } = await canvas(s)
+      await t.read()
+      await none()
+      await box(t, 200)
+      await until("the page to say so", () => warns(t))
+      if (elsewhere) {
+        await t.do(`open ${after}`)
+        await until("the other canvas", async () => (await t.read())?.title === "After")
+      }
+      await room(2e6)
+      await s.trash(name)
+      await until("another canvas", async () => ![name, ""].includes(await t.name()))
+      await until("the box to be in the trash", async () => (await s.log(name)).some(e => Math.round(e.ops[0].item?.x) === 200))
+      await until("the page to be at ease", async () => !await warns(t))
+      assert(!(await s.list()).some(c => c.name === name))
+      await t.close()
+    }
+    await one(false)
+    await one(true)
+  },
+
+  // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:
+  // the list is right all the same. A row that can't be put right is no reason to warn.
+  async listed(s) {
+    const { room, none } = quota(s)
+    await room(2e6)
+    const other = await s.make("Other"), { t, name } = await canvas(s, [], { title: "Old" }), u = await s.tab(name), row = async () => (await s.list()).find(c => c.name === name)
+    for (const x of [t, u]) await until("the canvas", async () => (await x.read())?.title === "Old")
+    await none()
+    await box(t, 200)
+    await t.do("title New")
+    await box(u, 400)
+    for (const x of [t, u]) await until("the page to say so", () => warns(x))
+    for (const [k, x] of [t, u].entries()) {
+      await x.close()
+      await until("what it left", () => s.raw.eval(k => Object.keys(localStorage).filter(name => name.startsWith("left/")).length === k + 1, k))
+    }
+    await room(2e6)
+    const v = await s.tab(other)
+    await until("what was left", async () => (await s.log(name)).length === 4)
+    await v.press("Canvases")
+    await v.button("New")
+    await until("the row", async () => (await row()).sure)
+    assert.deepEqual([(await row()).title, (await row()).items], ["New", 2])
+    await shots(v, "listed")
+    await v.close()
+
+    await s.raw.eval((name, row) => write(name, [["canvases", row, name]], true), name, { title: "Wrong", changed: 1, items: 9 })
+    await none()
+    const w = await s.tab(name)
+    await until("the canvas", async () => (await w.read())?.items.length === 2)
+    await wait(1000)
+    assert.equal((await row()).title, "Wrong")
+    assert(!await warns(w))
+    await room(2e6)
+    await until("the row to be put right", async () => (await row()).sure)
+    assert.deepEqual([(await row()).title, (await row()).items], ["New", 2])
   },
 
   // More than a page can leave behind when it goes: the browser asks first, and has it kept by then.

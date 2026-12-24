@@ -5,6 +5,7 @@ struct Store { log: Vec<Logged>, rows: Map<str, Row>, trash: Set<str>, boards: M
 
 struct Logged { n: u64, canvas: str, key: str, text: str }
 
+@derive(Eq)
 enum Change { Append { a: Append }, Board { canvas: str, n: u64, text: str }, Trash { canvas: str, on: bool } }
 
 /// What one page has asked for that isn't through yet. `now` is being kept in one go, with the pictures
@@ -45,12 +46,13 @@ fn Way.go_on(mut w: Way) {
 fn Way.keep(mut w: Way, mut s: Store, full: bool) -> Vec<News> {
     let all = std.mem.take(mut w.now)
     if full {
-        let lost = named([a.canvas.clone() for c in all if c is .Append { a }])
-        for name in lost { w.failed.insert(name.clone()) }
-        return [News.Unkept { canvas: name.clone() } for name in lost]
+        let lost = [a.clone() for c in all if c is .Append { a }]
+        for a in lost { if a.entries.len() > 0 { w.failed.insert(a.canvas.clone()) } }
+        return [News.Unkept { canvas: name.clone() } for name in named([a.canvas.clone() for a in lost])]
     }
-    if all.len() > 0 { for src in std.mem.replace(mut w.own, Set.new()).items() { s.pics.insert(src.clone()) } }
-    [News.Stirred { canvas: name.clone() } for name in s.keep(all)]
+    let pics: Vec<str> = if all.len() > 0 { std.mem.replace(mut w.own, Set.new()).items() } else { [] }
+    for src in pics { s.pics.insert(src.clone()) }
+    [News.Stirred { canvas: name.clone(), pictured: pics.len() > 0 } for name in s.keep(all)]
 }
 
 /// What a page that goes leaves for the next one: `web/store.js` puts it in `left/<uuid>`.
@@ -72,7 +74,7 @@ fn Store.keep(mut s: Store, all: Vec<Change>) -> Vec<str> {
     for c in all {
         match c {
             .Append { a } => {
-                s.rows.insert(a.canvas.clone(), Row { name: a.canvas.clone(), title: a.title.clone(), changed: a.changed, items: a.items })
+                s.rows.insert(a.canvas.clone(), Row { name: a.canvas.clone(), title: a.title.clone(), changed: a.changed, items: a.items, sure: s.last(a.canvas) <= a.heard })
                 for e in a.entries { if s.place(e.key) is .None { s.log.push(Logged { n: s.log.len() + 1, canvas: a.canvas.clone(), key: e.key.clone(), text: e.text.clone() }) } }
                 stirred.push(a.canvas.clone())
             }
@@ -90,15 +92,22 @@ fn Store.place(s: Store, key: str) -> Option<u64> { s.log.find_index({ e => e.ke
 
 fn Store.has(s: Store, canvas: str) -> bool { s.rows.contains(canvas) && !s.trash.contains(canvas) }
 
+/// The number of the last entry of a canvas.
+fn Store.last(s: Store, canvas: str) -> u64 {
+    let n: u64 = 0
+    for e in s.log { if e.canvas == canvas { n = e.n } }
+    n
+}
+
 /// What `Page.read` is given for a line of `Way.reads`.
 fn Store.give(s: Store, read: str) -> Option<Kept> {
     let word = read.split(" ")
-    if !s.has(word[0]) { return .None }
-    let row = s.rows.lookup(word[0])?
+    let (row, trashed) = (s.rows.lookup(word[0]), s.trash.contains(word[0]))
+    if row is .None && !trashed { return .None }
     let none: (u64, str) = (0, "")
     let (n, text) = if word.len() > 1 { move none } else { s.boards.get(word[0]) ?? none }
     let after = if word.len() > 1 { std.num.parse_u64(word[1]) ?? 0 } else { n }
-    .Some(Kept { title: row.title.clone(), changed: row.changed, items: row.items, n, board: text, log: std.text.join(["${e.n} ${e.text}" for e in s.log if e.canvas == word[0] && e.n > after], "\n") })
+    .Some(Kept { trashed, sure: row is .Some(r) && r.sure, n, board: text, log: std.text.join(["${e.n} ${e.text}" for e in s.log if e.canvas == word[0] && e.n > after], "\n") })
 }
 
 fn Store.list(s: Store) -> News {
@@ -126,5 +135,5 @@ fn Store.add(mut s: Store, canvas: str, key: str, move ops: Vec<board.Op>) {
     board.Entry { n: 0, t, by: "you", turn: key.clone(), key: key.clone(), ops: move ops }.write(mut text)
     s.log.push(Logged { n: s.log.len() + 1, canvas: canvas.clone(), key: key.clone(), text: text.to_str() ?? "" })
     let b = s.board(canvas)
-    s.rows.insert(canvas.clone(), Row { name: canvas.clone(), title: b.title.clone(), changed: t, items: b.len() })
+    s.rows.insert(canvas.clone(), Row { name: canvas.clone(), title: b.title.clone(), changed: t, items: b.len(), sure: true })
 }

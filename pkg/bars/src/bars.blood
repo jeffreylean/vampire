@@ -395,7 +395,8 @@ fn percent(d: desk.Desk) -> u32 { (d.view.k * 100.0).round().to_u32() }
 
 priv const MINUTE: i64 = 60_000_000_000
 
-priv fn Bars.lists(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Canvases | .Link }
+/// Whether the list of canvases is shown.
+pub fn Bars.lists(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Canvases | .Link }
 
 priv fn Bars.is_same(b: Bars, d: desk.Desk) -> bool {
     let s = b.seen

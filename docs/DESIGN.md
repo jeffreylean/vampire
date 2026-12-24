@@ -232,7 +232,7 @@ The database `vampire` in IndexedDB, version 2:
 
 | Store | Key | Value |
 |---|---|---|
-| `canvases` | name | `{title, changed, items}`, the canvas's row in the list |
+| `canvases` | name | `{title, changed, items, sure}`, the canvas's row in the list |
 | `trash` | name | when it was thrown away, in milliseconds |
 | `log` | `n`, which the browser counts up | `{n, canvas, key, text}`, `text` as `Entry.write` writes it with an `n` of 0; no two have one `key` |
 | `boards` | name | `{n, text}`, the board after entry `n` as `Board.write` writes it |
@@ -243,9 +243,9 @@ and every page reads what comes after the last entry it has. Transactions that w
 across pages, so whoever reads on from there misses nothing.
 
 A canvas has a name of 8 letters and digits by chance, which never changes; the title does, by a `title` op. One
-that is thrown away stays whole, in the trash. The canvas called `shelf` is the page's shelf. It is there to
-read and fill like any other, and empty until something is put on it. It isn't in the list and can't be thrown
-away.
+that is thrown away stays whole, in the trash, and what a page did on it but couldn't keep before still goes there.
+The canvas called `shelf` is the page's shelf. It is there to read and fill like any other, and empty until
+something is put on it. It isn't in the list and can't be thrown away.
 
 `localStorage` has what is small and read before anything else: the camera of each canvas (`view/<name>`), the
 canvas used last (`last`), the light once it is chosen (`light`), and what a page that went had under way
@@ -260,19 +260,22 @@ waits.
 |---|---|---|
 | `list()` | | `News.Canvases { all, trashed }`, rows with their name, the one changed or thrown away last first |
 | `read(canvas, after)` | reads the kept board and what follows it, or only what comes after an entry | `canvas_read` |
-| `append(Append)` | adds entries to the log and puts the row in place of the one before, all of it or nothing | `News.Stirred { canvas }` on every page, or `News.Unkept { canvas }` |
+| `append(Append)` | adds entries to the log and puts the row in place of the one before, all of it or nothing | `News.Stirred { canvas, pictured }` on every page, or `News.Unkept { canvas }` |
 | `board(canvas, n, text)` | keeps the board after entry `n` in place of the one before | |
-| `trash(canvas, on)` | puts a canvas in the trash, or takes it out | `News.Stirred { canvas }` on every page |
+| `trash(canvas, on)` | puts a canvas in the trash, or takes it out | `News.Stirred` on every page |
 | `own(src, bytes)` | keeps a picture, together with the next append | |
 | `picture(src, side)` | loads a picture, at most `side` pixels long | `canvas_picture`, or `News.Lost { src, none }` |
 
-What is asked for in one go is one transaction, and one runs after the other. After an append that couldn't be
-kept, JavaScript drops all that come for that canvas until one has `again`: that one has everything the page
+What is asked for in one go is one transaction, and one runs after the other. After entries that couldn't be
+kept, JavaScript drops all that come for that canvas until an append has `again`: that one has everything the page
 hasn't seen in the log. So an entry never gets there ahead of an earlier one.
 
-`canvas_read(page, canvas, there, title, changed, items, n, board, log)` gives a canvas. `there` is 0 when there
-is none or it is in the trash. `board` is the kept one, with its `n`, when the whole canvas was asked for. `log`
-has the entries that follow, one a line, each with its number before it: `<n> <text>`.
+An append says which entry was the last its page had `heard`. When the log has more of that canvas by then, the
+page couldn't know what they make together, so the row isn't `sure`.
+
+`canvas_read(page, canvas, there, sure, n, board, log)` gives a canvas. `there` is 0 when there is none, and 2
+when it is in the trash. `sure` is its row's. `board` is the kept one, with its `n`, when the whole canvas was
+asked for. `log` has the entries that follow, one a line, each with its number before it: `<n> <text>`.
 
 When the browser keeps nothing at all, `News.Open` says so (`keeps`). Every canvas is then there and empty, and
 every append comes back as `Unkept`. The page works as always, and tells the person.
@@ -303,7 +306,7 @@ comes, the page reads on, and `Desk.heard` takes the entries in their order. A d
 takes them out of `pending`, and works out what is left on top of the new `truth`. A page seen again reads all
 its canvases again. `Desk.unkept` makes all that isn't in `truth` come out of `next` once more. The page does
 that 5 seconds after an append came back, or with the next change, and until all of it is in `truth` the bars
-say "Not saved".
+say "Not saved". A canvas that is thrown away meanwhile is closed, but stays at hand until then.
 
 Words are kept while they are typed, by `Desk.keep_words`: once nothing was typed for a second, at least every
 five, and at once when the page is hidden. All entries of one typing are one turn. A new text that ends empty is
@@ -316,8 +319,9 @@ highest layer there ever was (`top`), if that is above the limit, since later en
 high.
 
 Two pages that append at once each work out the row from what they know, and the one that knew less may come
-last. So a page that has read all there is and has nothing on its way puts the row right if it differs. A row
-that is later than the last entry the page has is left alone: it is of a page that knows more.
+last. The same goes for what a page left when it went. Such a row isn't `sure`, and a page that reads the canvas
+and has nothing on its way for it puts the row right. A page that shows the list reads every canvas whose row
+isn't sure, since nobody else may have it open, and lists again whenever something is kept.
 
 `pkg/desk/src/proof_tests.blood` proves for two desks on one log, whatever the order in which they do things,
 hear and open again, and whatever couldn't be kept, that both show the same, and the same as the log replayed;
@@ -328,9 +332,10 @@ and that an undo takes back its turn and nothing of the other's but for the know
 once and three after one another. A page may go at any time, and what it had under way may be kept before the
 next page puts in what was left, after it, or not at all. The browser may be without room at any time. What is
 done is in the log once and in its order, or on its way there, or the person has been told that it isn't kept.
-What a page left is in the log as well, once a page is open and there is room. A page has what the log makes up
-to where it has read, and so does every board that is kept. Once nothing more is to come, every page has all
-there is and the list says the same. And that always comes, unless the browser never has room again.
+That holds for a canvas in the trash too. What a page left is in the log as well, once a page is open and there is
+room. A page has what the log makes up to where it has read, and so do every board that is kept and every row that
+is sure. Once nothing more is to come, every page has all there is, the list it shows says the same, and none
+warns any more. And that always comes, unless the browser never has room again.
 
 ## The page
 

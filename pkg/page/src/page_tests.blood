@@ -25,7 +25,7 @@ fn ops(text: str) -> Vec<board.Op> fails { board.Bad } { board.Entry.read("{\"op
 
 fn World.new(names: Vec<str>) -> World needs { std.sys.Random } {
     let w = World { p: Page.new(), store: Store.new(), way: Way.new(), keeps: true, full: false, said: [], drawn_at: [] }
-    for name in names { w.store.rows.insert(name.clone(), Row { name: name.clone(), title: "", changed: 0, items: 0 }) }
+    for name in names { w.store.rows.insert(name.clone(), Row { name: name.clone(), title: "", changed: 0, items: 0, sure: true }) }
     move w
 }
 
@@ -34,13 +34,13 @@ fn World.board(w: World, name: str) -> board.Board { w.store.board(name) }
 /// Another page adds to a canvas, and this one hears that something was kept.
 fn World.other(mut w: World, name: str, key: str, move ops: Vec<board.Op>) needs { Browser, std.sys.Clock, std.sys.Random } {
     w.store.add(name, key, move ops)
-    let _ = w.p.tell(.Stirred { canvas: name.clone() })
+    let _ = w.p.tell(.Stirred { canvas: name.clone(), pictured: false })
 }
 
 /// Another page puts a canvas in the trash.
 fn World.trash(mut w: World, name: str) needs { Browser, std.sys.Clock, std.sys.Random } {
     w.store.trash.insert(name.clone())
-    let _ = w.p.tell(.Stirred { canvas: name.clone() })
+    let _ = w.p.tell(.Stirred { canvas: name.clone(), pictured: false })
 }
 
 fn World.listen(mut w: World) needs { Asked } { for line in Asked.take() { if !w.way.take(line) { w.said.push(line.clone()) } } }
@@ -269,7 +269,7 @@ test "a browser without room is told of once, everything goes on, and all of it 
         w.rest()
         assert starting(w.said, "say This browser has no room left").len() == 1 && w.p.bars.facts.saving is .Failed && w.open_board().len() == 3 && w.board("a").len() == 0
         // Another page has just had room.
-        let _ = w.p.tell(.Stirred { canvas: "a" })
+        let _ = w.p.tell(.Stirred { canvas: "a", pictured: false })
         w.serve()
         assert w.p.bars.facts.saving is .Failed && !w.heard("say Everything you did here is kept now")
         w.full = false
@@ -288,18 +288,55 @@ test "a browser without room is told of once, everything goes on, and all of it 
     }
 }
 
-test "what was done on a canvas that is then thrown away isn't said to be kept when there was no room" {
+test "what was done on a canvas that is then thrown away goes to the trash with it once there is room, and only then is said to be kept" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let w = World.new(["a", "b"])
+        for elsewhere in [false, true] {
+            let w = World.new(["a", "b"])
+            w.open("a")
+            w.rest()
+            w.full = true
+            w.draw(pixel.pt(400.0, 300.0))
+            w.serve()
+            if elsewhere { w.order("open b") }
+            w.trash("a")
+            w.rest()
+            assert w.name() == "b" && w.p.bars.facts.saving is .Failed && !w.heard("say Everything you did here is kept now")
+            w.full = false
+            pass(6000)
+            w.p.frame()
+            w.rest()
+            assert w.board("a").len() == 1 && !w.store.has("a") && w.name() == "b" && w.p.seats.len() == 1
+            assert w.p.bars.facts.saving is .Done && starting(w.said, "say Everything you did here is kept now").len() == 1
+        }
+    }
+}
+
+test "a canvas in the trash isn't opened, and the person is told where it is" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["b"])
+        w.other("a", "k", [board.Op.Title { to: "Bats" }])
+        w.trash("a")
+        w.open("b")
+        w.rest()
+        w.order("open a")
+        assert w.name() == "b" && w.heard("say “Bats” was moved to the trash.") && w.p.seats.len() == 1
+    }
+}
+
+test "a row that couldn't be put right is no reason to warn, and is put right once there is room" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.other("a", "k", [put("x", "")?, board.Op.Title { to: "Bats" }])
+        w.store.rows.insert("a", Row { name: "a", title: "", changed: 1, items: 0, sure: false })
+        w.full = true
         w.open("a")
         w.rest()
-        w.full = true
-        w.draw(pixel.pt(400.0, 300.0))
-        w.serve()
-        w.store.trash.insert("a")
-        let _ = w.p.tell(.Stirred { canvas: "a" })
+        assert w.open_board().title == "Bats" && !w.is_even() && w.p.bars.facts.saving is .Done && !w.heard("say This browser")
+        w.full = false
+        pass(6000)
+        w.p.frame()
         w.rest()
-        assert w.name() == "b" && !w.heard("say Everything you did here is kept now")
+        assert w.is_even()
     }
 }
 
@@ -412,7 +449,7 @@ test "a page that is seen again reads what it may have missed, and the row of a 
         w.open("a")
         w.rest()
         w.store.add("a", "k", [put("x", "")?, board.Op.Title { to: "Bats" }])
-        w.store.rows.insert("a", Row { name: "a", title: "", changed: 1, items: 0 })
+        w.store.rows.insert("a", Row { name: "a", title: "", changed: 1, items: 0, sure: false })
         let _ = w.p.tell(.Seen { on: false })
         let _ = w.p.tell(.Seen { on: true })
         w.rest()
@@ -431,6 +468,12 @@ test "an entry that can't be read is passed over, and what follows it counts" {
         w.draw(pixel.pt(400.0, 300.0))
         w.rest()
         assert w.is_even() && w.open_board().len() == 3
+        // It is the last one here, so the row is by a page that knew less for as long as it isn't heard.
+        w.store.log.push(Logged { n: 5, canvas: "a", key: "k5", text: "rubbish" })
+        w.store.rows.insert("a", Row { name: "a", title: "", changed: 1, items: 0, sure: false })
+        let _ = w.p.tell(.Stirred { canvas: "a", pictured: false })
+        w.rest()
+        assert w.is_even() && w.way.next.len() == 0 && w.store.rows.lookup("a") is .Some(r) && r.sure
     }
 }
 

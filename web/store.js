@@ -49,8 +49,11 @@ const write = all => new Promise((yes, no) => {
   t.oncomplete = yes
   t.onabort = () => no(t.error)
   for (const [src, file] of pictures) into('pictures').put(file, src)
-  for (const { canvas, row, entries, board, trash } of all) {
-    if (row) into('canvases').put(row, canvas)
+  for (const { canvas, row, heard, entries, board, trash } of all) {
+    // A page that hasn't heard all there is can't be sure of the row.
+    if (row) into('log').index('of').getKey(IDBKeyRange.bound([canvas, heard], [canvas, Infinity], true)).onsuccess = e => {
+      into('canvases').put({ ...row, sure: e.target.result === undefined }, canvas)
+    }
     for (const { key, text } of entries ?? []) {
       into('log').add({ canvas, key, text }).onerror = e => {
         if (e.target.error.name !== 'ConstraintError') return
@@ -83,33 +86,32 @@ async function keep_all() {
   through = undefined
 }
 
-// After an append that failed, those for its canvas wait for one that has all of them `again`.
+// After entries that couldn't be kept, the appends for their canvas wait for one that has all of them `again`.
 const failed = new Set()
 function goes({ canvas, row, again }) {
   if (again) failed.delete(canvas)
   return !row || !failed.has(canvas)
 }
 
-// What pages that went have left goes in first, so nothing newer gets ahead of it. Answers which canvases
-// have something new.
+// What pages that went have left goes in first, so nothing newer gets ahead of it. Answers what is new.
 async function put(all) {
-  const names = left(), whole = [...names.flatMap(left_in), ...all]
+  const names = left(), whole = [...names.flatMap(left_in), ...all], pictured = pictures.size > 0
   try { if (whole.length) await write(whole) } catch (e) {
     if (names.length) wait_for_room(true)
     throw e
   }
   wait_for_room(false)
   names.forEach(name => localStorage.removeItem(name))
-  const canvases = new Set(whole.filter(c => !c.board).map(c => c.canvas))
-  canvases.forEach(canvas => tabs.postMessage(canvas))
-  return canvases
+  const news = [...new Set(whole.filter(c => !c.board).map(c => c.canvas))].map(canvas => ({ canvas, pictured }))
+  news.forEach(n => tabs.postMessage(n))
+  return news
 }
 const nth = name => parseInt(name.slice(LEFT.length)) || 0
 const left = () => Object.keys(localStorage).filter(name => name.startsWith(LEFT)).sort((a, b) => nth(a) - nth(b))
 function left_in(name) {
   try { return JSON.parse(localStorage.getItem(name)) ?? [] } catch { return [] }
 }
-const tell_all = canvases => canvases.forEach(canvas => tell({ Stirred: { canvas } }))
+const tell_all = news => news.forEach(n => tell({ Stirred: n }))
 const take_up = () => put([]).then(tell_all, () => {})
 
 // What is left and finds no room is tried again until it does, and the page is told meanwhile.
@@ -124,23 +126,22 @@ function wait_for_room(on) {
 let lasts = false
 async function keep() {
   const with_it = [...pictures.keys()]
-  let canvases
-  try { canvases = await put(now) } catch {
-    for (const canvas of new Set(now.filter(c => c.row).map(c => c.canvas))) {
-      failed.add(canvas)
-      tell({ Unkept: { canvas } })
-    }
+  let news
+  try { news = await put(now) } catch {
+    const lost = now.filter(c => c.row)
+    for (const c of lost) if (c.entries.length) failed.add(c.canvas)
+    for (const canvas of new Set(lost.map(c => c.canvas))) tell({ Unkept: { canvas } })
     if (now.some(c => 'trash' in c)) tell({ Trouble: { why: 'This browser didn’t let the page change what is in the trash.' } })
     return
   }
   for (const src of with_it) pictures.delete(src)
-  tell_all(canvases)
+  tell_all(news)
   if (lasts || !now.some(c => c.entries?.length)) return
   lasts = true
   navigator.storage?.persist?.()
 }
 
-export const append = ({ canvas, title, changed, items, again, entries }) => ask({ canvas, row: { title, changed, items }, again, entries })
+export const append = ({ canvas, title, changed, items, ...rest }) => ask({ canvas, row: { title, changed, items }, ...rest })
 export const board = (canvas, n, text) => ask({ canvas, board: { n, text } })
 export const trash = (canvas, on) => ask({ canvas, trash: on })
 
@@ -178,12 +179,11 @@ export async function list() {
 export async function read(canvas, after) {
   await through
   // Without a database every canvas is there and empty.
-  let row = { title: '', changed: 0, items: 0 }, gone, kept, log = []
+  let row = { sure: true }, gone, kept, log = []
   if (db) try {
     const t = db.transaction(['canvases', 'trash', 'boards', 'log']), get = name => done(t.objectStore(name).get(canvas))
     ;[row, gone, kept] = await Promise.all([get('canvases'), get('trash'), after < 0 ? get('boards') : undefined])
     log = await done(t.objectStore('log').index('of').getAll(IDBKeyRange.bound([canvas, kept?.n ?? Math.max(after, 0)], [canvas, Infinity], true)))
   } catch { return lost() }
-  if (!row || gone) return call('read', canvas, 0, '', 0, 0, 0, '', '')
-  call('read', canvas, 1, row.title, row.changed, row.items, kept?.n ?? 0, kept?.text ?? '', log.map(e => `${e.n} ${e.text}`).join('\n'))
+  call('read', canvas, gone ? 2 : row ? 1 : 0, +!!row?.sure, kept?.n ?? 0, kept?.text ?? '', log.map(e => `${e.n} ${e.text}`).join('\n'))
 }

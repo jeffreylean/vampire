@@ -165,7 +165,7 @@ async function begin() {
   preference()
   motion.addEventListener('change', preference)
   tell({ Open: { name: named(), dark: night.matches, keeps } })
-  store.tabs.onmessage = e => tell({ Stirred: { canvas: e.data } })
+  store.tabs.onmessage = e => tell({ Stirred: e.data })
   night.addEventListener('change', () => tell({ Light: { dark: night.matches } }))
 }
 

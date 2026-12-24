@@ -73,8 +73,9 @@ pub enum News {
     Trouble { why: str }
     /// All canvases and those in the trash, the one changed or thrown away last first.
     Canvases { all: Vec<Row>, trashed: Vec<Row> }
-    /// Something was kept for a canvas, by this page or another, or it went in the trash or out of it.
-    Stirred { canvas: str }
+    /// Something was kept for a canvas, by this page or another, or it went in the trash or out of it. With
+    /// `pictured`, pictures came with it.
+    Stirred { canvas: str, pictured: bool }
     /// What was given to `Browser.append` couldn't be kept.
     Unkept { canvas: str }
     /// Whether something that a page left when it went waits for room.
@@ -93,8 +94,6 @@ pub enum Phase { Down, Move, Up, Cancel, Leave }
 pub enum By { Mouse, Touch, Pen }
 
 priv fn mods_of(m: u32) -> desk.Mods { desk.Mods { shift: m & 1 != 0, alt: m & 2 != 0, cmd: m & 4 != 0 } }
-
-priv const SEATS: u64 = 8
 
 /// How long until a picture is asked for again that couldn't be had.
 priv const LATER: f64 = 2000.0
@@ -146,6 +145,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             if on {
                 p.glass.whole = true
                 for s in mut p.seats { s.stale = true }
+                p.seek_again()
             } else {
                 p.keep_words()
                 p.keep_view()
@@ -190,8 +190,8 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         }
         .Lost { src, none } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
         .Trouble { why } => Browser.say(why, false)
-        .Canvases { all, trashed: _ } => p.listed(all)
-        .Stirred { canvas } => p.stirred(canvas)
+        .Canvases { all, trashed } => p.listed(all, trashed)
+        .Stirred { canvas, pictured } => p.stirred(canvas, pictured)
         .Unkept { canvas } => p.unkept(canvas)
         .Waits { on } => p.wait_for_room(on)
         .Do { what } => return p.order(what)
@@ -363,8 +363,9 @@ fn Page.open(mut p: Page, name: Name, push: bool) needs { Browser, std.sys.Clock
     p.keep_view()
     let had: Option<Seat> = if p.seat(name) is .Some(i) { p.seats.try_remove(i) } else { .None }
     p.sit(if had is .Some(s) { s.clone() } else { p.new_seat(name) })
-    let spare = [i for i in 1..p.seats.len() if p.seats[i].is_spare()]
-    if p.seats.len() > SEATS && spare.len() > 0 { let _ = p.seats.try_remove(spare[spare.len() - 1]) }
+    // Somebody may have taken it out of the trash.
+    if p.seats[0].trashed { p.seats[0].stale = true }
+    p.clear_seats()
     p.opened = desk.now_ms()
     let _ = p.seats[0].desk.feed(p.size())
     if !p.seats[0].ready { let _ = p.seats[0].look() }

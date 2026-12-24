@@ -25,13 +25,13 @@ async function open(url) {
         blood_alloc: n => (end += Math.ceil(n / 16) * 16) - Math.ceil(n / 16) * 16,
         blood_free: () => { end = 16 },
         canvas_tell: (_, at, n) => { heard.push(JSON.parse(words(at, n))) },
-        canvas_read: (_, c, cn, there, t, tn, changed, items, n, b, bn, l, ln) => { heard.push({ Read: { canvas: words(c, cn), there, title: words(t, tn), changed, items, n, board: words(b, bn), log: words(l, ln) } }) }
+        canvas_read: (_, c, cn, there, sure, n, b, bn, l, ln) => { heard.push({ Read: { canvas: words(c, cn), there, sure, n, board: words(b, bn), log: words(l, ln) } }) }
       }
     })
     window.store = await import("/store.js")
     const keeps = await store.open()
-    store.tabs.onmessage = e => heard.push({ Others: { canvas: e.data } })
-    window.entry = (canvas, ...keys) => ({ canvas, title: canvas.toUpperCase(), changed: 1, items: 1, again: false, entries: keys.map(key => ({ key, text: `{"key":"${key}"}` })) })
+    store.tabs.onmessage = e => heard.push({ Others: e.data })
+    window.entry = (canvas, ...keys) => ({ canvas, title: canvas.toUpperCase(), changed: 1, items: 1, heard: 0, again: false, entries: keys.map(key => ({ key, text: `{"key":"${key}"}` })) })
     return keeps
   })
   /** Do something, and wait for the first thing of this name the page is told then. */
@@ -51,20 +51,42 @@ const parts = {
     const t = await open(url)
     assert.equal(t.keeps, true)
     assert.deepEqual(await t.list(), [[], []])
-    const make = (name, changed) => t.get("Stirred", (name, changed) => store.append({ canvas: name, title: `The ${name}`, changed, items: 2, again: false, entries: [] }), name, changed)
+    const make = (name, changed) => t.get("Stirred", (name, changed) => store.append({ canvas: name, title: `The ${name}`, changed, items: 2, heard: 0, again: false, entries: [] }), name, changed)
     for (const [i, name] of ["one", "three", "shelf", "two"].entries()) await make(name, [10, 30, 40, 20][i])
-    assert.deepEqual((await t.get("Canvases", () => { store.list() })).all, [{ name: "three", title: "The three", changed: 30, items: 2 }, { name: "two", title: "The two", changed: 20, items: 2 }, { name: "one", title: "The one", changed: 10, items: 2 }])
+    assert.deepEqual((await t.get("Canvases", () => { store.list() })).all, [["three", 30], ["two", 20], ["one", 10]].map(([name, changed]) => ({ name, title: `The ${name}`, changed, items: 2, sure: true })))
     const trash = (name, on) => t.get("Stirred", (name, on) => store.trash(name, on), name, on)
-    assert.deepEqual(await trash("two", true), { canvas: "two" })
+    assert.deepEqual(await trash("two", true), { canvas: "two", pictured: false })
     await wait(5)
     await trash("one", true)
     assert.deepEqual(await t.list(), [["three"], ["one", "two"]])
-    assert.deepEqual(await t.read("two"), { canvas: "two", there: 0, title: "", changed: 0, items: 0, n: 0, board: "", log: "" })
+    // One in the trash can be read, for what was done on it goes there with it.
+    await t.get("Stirred", () => store.append(entry("two", "k")))
+    assert.deepEqual(await t.read("two"), { canvas: "two", there: 2, sure: 1, n: 0, board: "", log: `1 {"key":"k"}` })
     assert.equal((await t.read("nowhere")).there, 0)
     await trash("two", false)
     assert.deepEqual(await t.list(), [["three", "two"], ["one"]])
     // What is asked for in the same go, before it is through, counts.
-    assert.equal((await t.get("Read", () => { store.append(entry("new", "k")); store.read("new", -1) })).log, `1 {"key":"k"}`)
+    assert.equal((await t.get("Read", () => { store.append(entry("new", "new k")); store.read("new", -1) })).log, `2 {"key":"new k"}`)
+  },
+
+  // The row is of whoever wrote last. It is sure only if that page had heard all there was.
+  async rows(url) {
+    const [t, u] = [await open(url), await open(url)]
+    const row = async (t, does, ...args) => {
+      await t.get("Stirred", does, ...args)
+      const [a] = (await u.get("Canvases", () => { store.list() })).all
+      return [a.title, a.sure, (await u.read("a")).sure]
+    }
+    const append = (t, title, heard, ...keys) => row(t, (title, heard, ...keys) => store.append({ ...entry("a", ...keys), title, heard }), title, heard, ...keys)
+    assert.deepEqual(await append(t, "one", 0, "k1", "k2"), ["one", true, 1])
+    assert.deepEqual(await append(u, "none", 0, "k3"), ["none", false, 0])
+    assert.deepEqual(await append(t, "two", 2), ["two", false, 0])
+    assert.deepEqual(await append(t, "three", 3), ["three", true, 1])
+    // What a page left is of what it knew then.
+    assert.deepEqual(await row(t, () => {
+      localStorage.setItem("left/1-a", JSON.stringify([{ ...entry("a", "k4"), row: { title: "left", changed: 1, items: 1 }, heard: 2 }]))
+      store.append(entry("b", "k5"))
+    }), ["left", false, 0])
   },
 
   // Two tabs write as fast as they can. Both read the same, and reading on from the last entry misses none.
@@ -92,8 +114,8 @@ const parts = {
     const t = await open(url)
     await t.get("Stirred", () => store.append(entry("a", "k1", "k2", "k3")))
     await t.eval(() => { store.board("a", 1, "older"); store.board("a", 2, "the board\nafter two") })
-    assert.deepEqual(await t.read("a"), { canvas: "a", there: 1, title: "A", changed: 1, items: 1, n: 2, board: "the board\nafter two", log: `3 {"key":"k3"}` })
-    assert.deepEqual(await t.read("a", 1), { canvas: "a", there: 1, title: "A", changed: 1, items: 1, n: 0, board: "", log: `2 {"key":"k2"}\n3 {"key":"k3"}` })
+    assert.deepEqual(await t.read("a"), { canvas: "a", there: 1, sure: 1, n: 2, board: "the board\nafter two", log: `3 {"key":"k3"}` })
+    assert.deepEqual(await t.read("a", 1), { canvas: "a", there: 1, sure: 1, n: 0, board: "", log: `2 {"key":"k2"}\n3 {"key":"k3"}` })
     assert.equal((await t.read("a", 3)).log, "")
   },
 
@@ -116,14 +138,27 @@ const parts = {
       while (heard.length < 3) await new Promise(r => setTimeout(r, 10))
       return heard
     })
-    assert.deepEqual(told, [{ Unkept: { canvas: "a" } }, { Unkept: { canvas: "b" } }, { Stirred: { canvas: "c" } }])
+    assert.deepEqual(told, [{ Unkept: { canvas: "a" } }, { Unkept: { canvas: "b" } }, { Stirred: { canvas: "c", pictured: true } }])
     assert.equal(await t.eval(() => store.can_leave()), false)
     await t.get("Stirred", () => { store.append(entry("a", "k5")); store.append(entry("c", "k6")) })
     assert.deepEqual([await u.keys("a"), await u.keys("b"), await u.keys("c")], [["k0"], [], ["k4", "k6"]])
     await room()
-    assert.deepEqual(await t.get("Stirred", () => store.append({ ...entry("a", "k0", "k1", "k3", "k5"), again: true })), { canvas: "a" })
+    assert.deepEqual(await t.get("Stirred", () => store.append({ ...entry("a", "k0", "k1", "k3", "k5"), again: true })), { canvas: "a", pictured: false })
     await t.get("Stirred", () => store.append(entry("a", "k7")))
     assert.deepEqual(await u.keys("a"), ["k0", "k1", "k3", "k5", "k7"])
+
+    // A row alone that couldn't be kept is no loss, and nothing waits for it.
+    await room(5e6)
+    assert.deepEqual(await u.get("Unkept", () => {
+      const much = new Uint8Array(1e7)
+      for (let i = 0; i < much.length; i += 65536) crypto.getRandomValues(much.subarray(i, i + 65536))
+      store.own("much.png", much)
+      store.append(entry("d"))
+    }), { canvas: "d" })
+    assert.equal(await u.eval(() => store.can_leave()), true)
+    await room()
+    await u.get("Stirred", () => store.append(entry("d", "k8")))
+    assert.deepEqual(await t.keys("d"), ["k8"])
   },
 
   // A picture is there for every tab once an entry is that was given after it, and for its own at once.
@@ -136,7 +171,8 @@ const parts = {
     assert.deepEqual([await bytes(t), await bytes(u)], [[1, 2, 3], [1, 2, 3]])
   },
 
-  // A page writes until the moment it goes. All it wrote is there once and in order for the next.
+  // A page writes until the moment it goes, and never more than it may leave without a question. All it wrote is
+  // there once and in order for the next.
   async leaves(url) {
     const ways = { reload: t => t.send("Page.reload"), close: t => t.close(), away: t => t.send("Page.navigate", { url: "about:blank" }) }
     const one = async (way, k, open_too) => {
@@ -151,7 +187,7 @@ const parts = {
           store.leave()
         })
         put(all[0], all[1])
-      }, name, all, [0, 2000, 400000][k % 3])
+      }, name, all, [0, 2000, 150000][k % 3])
       await ways[way](t)
       const there = async u => (await u.read(name)).log.split("\n").map(l => l.trim().replace(/^\d+ {"key":"(.*)"}$/, "$1"))
       if (open_too) await until(`${name} in the tab that stayed`, async () => (await there(open_too)).length === all.length)
