@@ -1,0 +1,116 @@
+namespace board
+
+struct Scene { start: Board, entries: Vec<Vec<Op>>, others: u64, laws: Vec<Law>, fault: Fault = .None }
+
+@derive(Copy, Eq, Show)
+enum Fault { None, ForgetsNeighbours, GivesNumbersBack, AlwaysGivesKindBack }
+
+@derive(Copy, Eq, Show)
+enum Act { Write { entry: u64 }, Arrange { slot: u64, to: Shift } }
+
+@derive(Copy, Eq)
+struct Step { mine: bool, act: Act }
+
+struct Moment { mine: Option<Act>, others: u64, now: Board, key: Vec<u8> }
+
+impl Eq for Moment { fn eq(a: Moment, b: Moment) -> bool { a.key == b.key } }
+
+impl std.Hash for Moment { fn hash(m: Moment) -> u64 { m.key.hash() } }
+
+fn Moment.name(mut m: Moment) {
+    let out = std.bytes.Bytes.new()
+    m.now.write(std.text.show(m.mine), m.others, 0, mut out)
+    out.push_u64(m.now.highest_ever.to_u64())
+    m.key = out.into_vec()
+}
+
+fn Scene.ops(s: Scene, b: Board, a: Act) -> Vec<Op> {
+    match a {
+        .Write { entry } => s.entries[entry].clone()
+        .Arrange { slot, to } => if slot < b.len() { b.arrange([b.slots[slot].item.id.clone()], to) } else { [] }
+    }
+}
+
+fn Scene.undo(s: Scene, b: Board, d: Deed) -> Vec<Op> {
+    let worse = d.clone()
+    if s.fault is .ForgetsNeighbours { for w in mut worse.was { w.gap = .None } }
+    let out = b.inverse(worse)
+    for w in d.was {
+        if w.before is .Some(before) && w.after is .Some(after) && b.copy_of(w.id) is .Some(now) {
+            if s.fault is .GivesNumbersBack && now.z == after.z && before.z != after.z { out.push(.Set { to: Patch.of(before.clone(), [.Z]) }) }
+            if s.fault is .AlwaysGivesKindBack && now.kind == after.kind && before.kind != after.kind { out.push(.Set { to: Patch { item: before.clone(), has: before.kind.fields(), clear: Fields.none() } }) }
+        }
+    }
+    move out
+}
+
+impl verify.Model<Moment, Step> for Scene {
+    fn init(s: Scene, mut out: Vec<Moment>) {
+        let m = Moment { mine: .None, others: 0, now: s.start.clone(), key: [] }
+        m.name()
+        out.push(move m)
+    }
+
+    fn actions(s: Scene, m: Moment, mut out: Vec<Step>) {
+        let mine = m.mine is .None
+        if !mine && m.others == s.others { return }
+        for entry in 0..s.entries.len() { out.push(Step { mine, act: .Write { entry } }) }
+        for slot in 0..m.now.len() { for to in [Shift.Front, .Back, .Forward, .Backward] { out.push(Step { mine, act: .Arrange { slot, to } }) } }
+    }
+
+    fn step(s: Scene, was: Moment, a: Step) -> Option<Moment> {
+        let ops = s.ops(was.now, a.act)
+        if !why_not(asked(ops), was.now).is_empty() { return .None }
+        let m = was.clone()
+        let changed = m.now.apply(ops)
+        if changed.len() == 0 { return .None }
+        if a.mine { m.mine = .Some(a.act) } else { m.others += 1 }
+        m.name()
+        .Some(move m)
+    }
+
+    fn check(s: Scene, m: Moment, mut broken: Vec<verify.FailureId>) {
+        let .Some(act) = m.mine else { return }
+        let mine = s.start.clone()
+        let deed = mine.perform(s.ops(s.start, act))
+        let told = Story.of(s.start, mine, m.now, s.undo(m.now, deed))
+        for l in s.laws { if !told.keeps(l) { broken.push(verify.FailureId.invariant("an undo breaks a law", .Custom(std.text.show(l)))) } }
+    }
+}
+
+const TIED: str = r#"{"id":"a"},{"id":"b"},{"id":"c"}"#
+const HIGH: str = r#"{"id":"a","z":5},{"id":"b","z":7},{"id":"c","z":8000000}"#
+const KINDS_APART: str = r#"{"id":"a","kind":"text","text":"hi"},{"id":"b","w":9,"h":9,"z":1},{"id":"c","kind":"ink","pts":[0,0,1],"z":2}"#
+
+fn scene(start: str, others: u64, laws: [Law]) -> Scene fails { Bad } {
+    let entries = [ ops(entry)? for entry in [
+        r#"{"op":"set","id":"a","to":{"x":10}},{"op":"put","item":{"id":"n"}}"#
+        r#"{"op":"del","id":"b"},{"op":"put","item":{"id":"n"}}"#
+        r#"{"op":"del","id":"a"}"#
+        r#"{"op":"set","id":"a","to":{"z":1}}"#
+        r#"{"op":"set","id":"b","to":{"z":0}},{"op":"set","id":"c","to":{"z":-1}}"#
+        r#"{"op":"set","id":"a","to":{"kind":"rect","fill":"soft"}}"#
+        r#"{"op":"set","id":"a","to":{"fill":"solid","x":3}}"#
+        r#"{"op":"set","id":"b","to":{"kind":"ink","pts":[0,0,1]}}"#
+        r#"{"op":"set","id":"b","to":{"pts":[1,1,1],"hue":"red"}}"#
+        r#"{"op":"put","item":{"id":"b","kind":"note","text":"yo"}}"#
+    ]]
+    Scene { start: made(start)?, entries: move entries, others, laws: laws.to_vec() }
+}
+
+fn explored(s: Scene) -> verify.Proof<Step> { verify.spec<Scene, Moment, Step>(s.clone()).try_explore(.{ name: "undo" }).verdict }
+
+test "whatever I and then two others do to items on one layer, my undo changes nothing they wrote and no order they see" { explored(scene(TIED, 2, LAWS)?).assert_proved() }
+
+test "whatever I and then two others do where the highest layer is taken, my undo changes nothing they wrote and no order they see" { explored(scene(HIGH, 2, LAWS)?).assert_proved() }
+
+test "whatever I and then two others do to a text, a box and ink, my undo changes nothing they wrote and no order they see" { explored(scene(KINDS_APART, 2, LAWS)?).assert_proved() }
+
+test "those proofs catch an undo that forgets the neighbours, gives numbers back, or always gives the kind back" {
+    let caught: Vec<verify.BreakVerdict> = []
+    for (start, fault, law) in [(TIED, Fault.ForgetsNeighbours, Law.SameNeighbours), (HIGH, .GivesNumbersBack, .OrderStays), (KINDS_APART, .AlwaysGivesKindBack, .TheirsStays)] {
+        let worse = Scene { fault, ..scene(start, 1, [law])? }
+        caught.push(verify.breaks(std.text.show(fault), explored(worse), kind: .Some(.Custom(std.text.show(law)))))
+    }
+    verify.assert_all_break(caught)
+}
