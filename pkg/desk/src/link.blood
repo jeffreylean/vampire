@@ -42,7 +42,6 @@ priv fn link(move to: str, leads: Leads) -> Typed {
     if to.len() > most { .Refused { why: "A link can have at most $most bytes; this one has ${to.len()}" } } else { .Link { to: Link(to), leads } }
 }
 
-/// An address as people write it, without what a browser puts before it.
 priv fn bare(s: str) -> Typed {
     if !is_word(s) { return .Words }
     if is_mail(s) { return link("mailto:$s", .Mail) }
@@ -81,7 +80,6 @@ priv fn is_mail(s: view str) -> bool {
     !host.contains(":") && scheme_for(host) is .Some(_)
 }
 
-/// The colon of an address has no space after it, as that of a sentence does.
 priv fn scheme_of(s: str) -> Option<u64> {
     let n = upto(s, ":").len()
     if n == 0 || n + 1 >= s.len() || s[n + 1..].trim().len() < s.len() - n - 1 { return .None }
