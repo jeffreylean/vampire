@@ -490,6 +490,41 @@ const parts = {
     return u
   },
 
+  // A page that is opened again goes on as the one before it: what is undone leaves what others wrote.
+  async again(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }, { id: "b", x: 600, fill: "solid" }])
+    const now = async id => { const { x, y, text } = (await s.items(name)).find(i => i.id === id); return [x, y, text] }
+    // The server gets what is done, and the page hears nothing of that.
+    await t.send("Fetch.enable", { patterns: [{ urlPattern: "*/ops", requestStage: "Response" }, { urlPattern: "*/live" }, { urlPattern: "*/log*" }] })
+    await t.send("Page.reload")
+    await t.ready()
+    await t.drag(300, 260, 400, 320)
+    await until("the server to have it", async () => (await now("a"))[1] === 260)
+    await post(s, name, { op: "set", id: "a", to: { x: 500, text: "theirs" } })
+    await t.send("Page.navigate", { url: "about:blank" })
+    await until("the page to be gone", () => t.eval(() => location.href === "about:blank"))
+    await t.send("Fetch.disable")
+    await t.go(`${s.url}/#${name}`)
+    await until("the page to go on", async () => !(await t.kept()).length)
+    await t.key("z", META)
+    await until("what was undone", async () => (await now("a"))[1] === 200)
+    assert.deepEqual(await now("a"), [500, 200, "theirs"])
+
+    await s.kill()
+    await t.drag(700, 260, 800, 320)
+    await until("it to be kept", async () => (await t.kept()).length)
+    await t.close()
+    s = await serve(program, web, { data: s.data, port: s.port })
+    await post(s, name, { op: "set", id: "b", to: { y: 400, text: "theirs" } })
+    const u = await tab(b, `${s.url}/#${name}`)
+    await until("the page to go on", async () => (await now("b"))[0] === 700 && !(await u.kept()).length)
+    await u.key("z", META)
+    await until("what was undone", async () => (await now("b"))[0] === 600)
+    assert.deepEqual(await now("b"), [600, 400, "theirs"])
+    u.errors.push(...without_server(t))
+    return u
+  },
+
   // A browser that is set to keep nothing for any site.
   async blocked(s) {
     const profile = folder()
