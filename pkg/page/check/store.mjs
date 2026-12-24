@@ -210,7 +210,7 @@ const parts = {
     await t.eval(() => {
       localStorage.setItem("left/2-b", JSON.stringify([entry("a", "k2")]))
       localStorage.setItem("left/1-c", JSON.stringify([entry("a", "k1")]))
-      for (const [i, text] of ["{rubbish", "[null]", `[{"canvas":"a","entries":123}]`, `[{"canvas":"a","row":{},"entries":[{}]}]`].entries()) localStorage.setItem(`left/0-${i}`, text)
+      for (const [i, text] of ["{rubbish", "[null]", `[{"canvas":"a","entries":123}]`, `[{"canvas":"a","row":{},"entries":[{}]}]`, `[{"canvas":true,"row":{},"heard":0}]`, `[{"canvas":"a","row":{},"heard":"0"}]`].entries()) localStorage.setItem(`left/0-${i}`, text)
     })
     await t.get("Stirred", () => store.append(entry("a", "k3")))
     assert.deepEqual(await t.keys("a"), ["k1", "k2", "k3"])
@@ -255,8 +255,13 @@ const parts = {
       asked.onblocked = no
     }), version)
     assert.deepEqual(await until("the first version", () => upgrade(1).catch(() => false)), ["lines"])
+    await old.eval(() => { for (const name of ["light", "last", "view/canvas", "other"]) localStorage.setItem(name, "dark") })
     const t = await open(url)
     assert.equal(t.keeps, true)
+    assert.deepEqual(await t.eval(() => Object.keys(localStorage)), ["other"], "nothing of the first version is used")
+    await t.eval(() => { localStorage.setItem("light", "day") })
+    assert.equal((await open(url)).keeps, true)
+    assert.equal(await t.eval(() => localStorage.getItem("light")), "day")
     await t.get("Stirred", () => store.append(entry("a", "k")))
     assert.deepEqual(await upgrade(3), ["boards", "canvases", "log", "pictures", "trash"])
     assert.match(await t.eval(() => heard.at(-1).Fail.why), /Load the page again/)

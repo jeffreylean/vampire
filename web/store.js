@@ -17,7 +17,10 @@ export async function open() {
     const asked = indexedDB.open('vampire', 2)
     asked.onupgradeneeded = e => {
       const made = asked.result
-      if (e.oldVersion) made.deleteObjectStore('lines')
+      if (e.oldVersion) {
+        made.deleteObjectStore('lines')
+        for (const name of Object.keys(localStorage)) if (/^(light|last|view\/.*)$/.test(name)) localStorage.removeItem(name)
+      }
       for (const name of ['canvases', 'trash', 'boards', 'pictures']) made.createObjectStore(name)
       const log = made.createObjectStore('log', { keyPath: 'n', autoIncrement: true })
       log.createIndex('of', ['canvas', 'n'])
@@ -109,7 +112,8 @@ async function put(all) {
 const nth = name => parseInt(name.slice(LEFT.length)) || 0
 const left = () => Object.keys(localStorage).filter(name => name.startsWith(LEFT)).sort((a, b) => nth(a) - nth(b))
 // What can't be kept as it is would be in the way of all that follows.
-const fits = c => c.canvas && (!c.row || c.heard >= 0) && (c.entries ?? []).every(e => e.key && e.text)
+const is_text = x => typeof x === 'string'
+const fits = c => is_text(c.canvas) && (!c.row || typeof c.heard === 'number') && (c.entries ?? []).every(e => is_text(e.key) && is_text(e.text))
 function left_in(name) {
   try { return JSON.parse(localStorage.getItem(name)).filter(fits) } catch { return [] }
 }
