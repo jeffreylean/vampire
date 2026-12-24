@@ -79,9 +79,16 @@ function say(text, quiet) {
   hush = setTimeout(() => line.classList.remove('up'), 6000)
 }
 
+const hidden = document.getElementById('buttons')
+const away = document.getElementById('away')
+function cover(why) {
+  away.textContent = why
+  away.hidden = !why
+  canvas.inert = hidden.inert = !!why
+}
+
 // Buttons and sliders of the browser's own over the drawn ones, for the keyboard and for those who
 // can't see. The page says which has the keys; what moves the focus here is only told to it.
-const hidden = document.getElementById('buttons')
 let ours = false
 function buttons(all) {
   ours = true
@@ -138,6 +145,7 @@ const host = {
   host_address: (a, n, push) => address(words(a, n), push),
   host_title: (a, n) => { document.title = words(a, n) || 'Vampire' },
   host_say: (a, n, quiet) => say(words(a, n), quiet),
+  host_cover: (a, n) => cover(words(a, n)),
   host_cursor: (a, n) => { canvas.style.cursor = words(a, n) },
   host_light: dark => { root.dataset.light = dark ? 'dark' : 'day' },
   host_field: (a, n) => field(JSON.parse(words(a, n))),

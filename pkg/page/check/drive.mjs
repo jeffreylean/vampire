@@ -489,6 +489,27 @@ const parts = {
     return u
   },
 
+  // A canvas that isn't at hand can't be read without the server, and says so.
+  async away(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }]), other = await s.post("/api/canvases", { title: "Other" })
+    const covered = () => t.eval(() => { const p = document.getElementById("away"); return !p.hidden && document.elementFromPoint(400, 400) === p && document.getElementById("buttons").inert && p.textContent })
+    await s.kill()
+    await t.do(`open ${other.name}`)
+    await until("the page to say so", async () => /can't be shown until the server is back/.test(await covered()))
+    await shots(t, "away")
+    await t.key("r")
+    await t.drag(100, 100, 200, 200)
+    await t.eval(() => history.back())
+    await until("the first canvas", async () => await t.name() === name && await covered() === false)
+    await t.eval(() => history.forward())
+    await until("the page to say so", covered)
+    const again = await serve(program, web, { data: s.data, port: s.port })
+    await until("the other canvas", async () => await covered() === false && await t.eval(() => document.title) === "Other")
+    assert.deepEqual(await again.items(other.name), [])
+    t.errors = without_server(t)
+    return t
+  },
+
   // Pictures that are put down without the server are on the canvas at once, and there for good.
   async owed(s, b) {
     const { t, name } = await canvas(s, b), file = await red(t, 200, 100)

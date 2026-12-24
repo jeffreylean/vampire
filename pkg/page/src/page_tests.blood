@@ -595,3 +595,25 @@ test "a change on the shelf is drawn while the shelf is the open canvas" {
         assert w.p.glass.screen.px[40 * w.p.glass.screen.w + 60] != middle
     }
 }
+
+test "a canvas that can't be read is covered until the server is back, and takes nothing" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a", "b"])
+        w.open("a")
+        w.rest()
+        let _ = w.p.tell(.Do { what: "open b" })
+        w.p.frame()
+        assert starting(w.take_said(), "cover ").len() == 0
+        w.draw_alone(1)
+        assert starting(w.take_said(), "cover ") == ["cover This canvas can't be shown until the server is back."]
+        w.draw(pixel.pt(500.0, 300.0))
+        let _ = w.p.tell(.Paste { words: "blind", items: "" })
+        assert w.open_board().len() == 0 && !w.store.has("b")
+        let _ = w.p.tell(.Went { name: "a" })
+        assert starting(w.take_said(), "cover ") == ["cover "] && w.p.seats[0].ready
+        let _ = w.p.tell(.Went { name: "b" })
+        w.rest()
+        let covers = starting(w.take_said(), "cover ")
+        assert covers.len() == 2 && covers[1] == "cover " && w.p.seats[0].ready && w.board("b").len() == 0
+    }
+}

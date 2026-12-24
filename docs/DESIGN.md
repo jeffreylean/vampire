@@ -364,6 +364,8 @@ Copied items go on the clipboard at once. A picture of them follows if four mill
 **The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens
 the canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first,
 as the server's names are: a text that can't be one goes into no request and isn't kept.
+A canvas that can't be read because the server is away is covered with words that say so, and takes nothing
+until it is here.
 
 **What the browser keeps.** The camera of each canvas (`view/<name>`), the canvas used last (`last`) and the
 light once it is chosen (`light`) are in `localStorage`. What waits for the server is in IndexedDB, which

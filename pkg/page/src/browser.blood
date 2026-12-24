@@ -24,6 +24,8 @@ pub shareable service Browser {
     fn title(text: str);
     /// Tell the person: on the page, or with `quiet` only to those who have it read to them.
     fn say(text: str, quiet: bool);
+    /// Cover the whole page with words, or with "" uncover it.
+    fn cover(why: str);
     fn cursor(css: str);
     fn light(dark: bool);
     fn field(f: Option<Field>);
@@ -100,6 +102,7 @@ shareable extern service Js {
     fn address(name: [u8], push: u32) = "host_address";
     fn title(text: [u8]) = "host_title";
     fn say(text: [u8], quiet: u32) = "host_say";
+    fn cover(why: [u8]) = "host_cover";
     fn cursor(css: [u8]) = "host_cursor";
     fn light(dark: u32) = "host_light";
     fn field(json: [u8]) = "host_field";
@@ -135,6 +138,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn address(name: str, push: bool) { Js.address(name, bit(push)) }
     fn title(text: str) { Js.title(text) }
     fn say(text: str, quiet: bool) { Js.say(text, bit(quiet)) }
+    fn cover(why: str) { Js.cover(why) }
     fn cursor(css: str) { Js.cursor(css) }
     fn light(dark: bool) { Js.light(bit(dark)) }
     fn field(f: Option<Field>) { Js.field(std.json.encode(f)) }
@@ -196,6 +200,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn address(name: str, push: bool) { note(m, "address $name $push") }
     fn title(text: str) { note(m, "title $text") }
     fn say(text: str, _quiet: bool) { note(m, "say $text") }
+    fn cover(why: str) { note(m, "cover $why") }
     fn cursor(css: str) { note(m, "cursor $css") }
     fn light(dark: bool) { note(m, "light $dark") }
     fn field(f: Option<Field>) { note(m, "field ${std.json.encode(f)}") }
