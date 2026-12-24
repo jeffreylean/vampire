@@ -106,7 +106,7 @@ export async function tab(browser, url, { w = 1600, h = 900, dpr = 0, at: [left,
     await t.ready()
   }
   t.ready = async () => {
-    await until("the page to start", () => t.eval(() => !!window.vampire && location.hash.length > 1 && document.title !== "").catch(() => false))
+    await until("the page to have asked for its canvas", () => t.eval(() => !!window.vampire && location.hash.length > 1 && performance.getEntriesByType("resource").some(r => r.name.split("?")[0].endsWith(`/api/canvases/${location.hash.slice(1)}`))).catch(() => false))
     await t.still()
   }
   /** What the browser keeps for the server: the lines of each tray, by name. */
