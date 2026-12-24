@@ -39,9 +39,9 @@ pub enum Wish {
     /// Read the list of canvases, and the shelf, again: they are about to be shown.
     List
     Shelf
-    /// Keep the selection on the shelf as one thing, or take off it the thing an item is in: see `thing_of`.
+    /// Keep the selection on the shelf as one thing, or do some ops there: they take a thing off, or put it back.
     Stow
-    Unstow { id: str }
+    Shelve { ops: Vec<board.Op> }
     /// A web address in a tab of its own, or `canvas:<name>`.
     Follow { link: str }
     /// Choose pictures on this computer, or take one with the camera.
@@ -356,5 +356,5 @@ priv fn Bars.note_seen(mut b: Bars, d: desk.Desk) {
         link: b.standing(), dark: b.facts.dark, touch: b.facts.touch, name: b.facts.name.clone(), minute: b.minute
     }
     if b.lists() { b.listed = b.facts.canvases.clone() }
-    if b.shelf && !b.things.is_of(b.facts.shelf, b.facts.dark) { b.things = Things.of(b.facts.shelf, b.facts.dark) }
+    if b.shelf && !b.things.is_of(b.facts.shelf, b.facts.dark) { b.things.show(b.facts.shelf, b.facts.dark) }
 }

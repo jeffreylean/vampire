@@ -315,8 +315,9 @@ to the server for its own pictures.
 light, and requests not yet answered are kept in the browser.
 
 **The shelf** is a canvas like any other, called `shelf`: each of its outermost groups, frames and loose
-items is one thing to put on a canvas. `Wish.Unstow` names one item of it, and `bars.thing_of` all that go
-with it. Agents can fill it as they fill any canvas. It isn't in the list.
+items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,
+for as long as the shelf is open; `Wish.Shelve` has the ops for either. Agents can fill it as they fill any
+canvas. It isn't in the list.
 
 **Who can't see it**, and scripts, get the canvas's buttons from `Bars.buttons` as hidden ones of the page's own.
 

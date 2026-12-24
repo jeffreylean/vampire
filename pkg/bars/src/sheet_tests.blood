@@ -104,19 +104,104 @@ test "things from the shelf, by pressing and by dragging" {
     }
 }
 
-test "keeping something on the shelf and taking it off" {
+test "a selection is kept on the shelf from the menu and from the shelf itself" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?
-        let shelf = board_with(SHELF)?
-        s.b.facts.shelf = .Some(shelf.clone())
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
         s.click(s.over("a"), 2)
-        assert s.press("Keep on the shelf") && s.wishes.contains(.Stow) && s.b.shelf && s.press("Keep the selection here")
-        let _ = s.point(s.at("Put “Two” on the canvas"))
-        let _ = s.point(s.at("Put “Week” on the canvas"))
-        assert s.press("Take “Week” off the shelf")
-        let ids: Vec<str> = []
-        for w in s.wishes { if w is .Unstow { id } { ids = thing_of(shelf, id) } }
-        assert ids.len() == 2 && ids.contains("f") && ids.contains("in") && thing_of(shelf, "gw").len() == 3 && thing_of(shelf, "n").len() == 1 && thing_of(shelf, "x").len() == 0
+        assert s.press("Keep on the shelf") && s.b.shelf && s.press("Keep the selection here") && s.wishes.filter({ w => w is .Stow }).len() == 2
+    }
+}
+
+/// What the page does with the wishes about the shelf.
+fn Seat.shelve(mut s: Seat) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    for w in std.mem.take(mut s.wishes) {
+        if w is .Shelve { ops } && s.b.facts.shelf is .Some(b) {
+            let now = b.clone()
+            let _ = now.apply(ops)
+            s.b.facts.shelf = .Some(move now)
+        }
+    }
+    let _ = s.frame(16)
+}
+
+fn Seat.shelved(s: Seat) -> Vec<str> { if s.b.facts.shelf is .Some(b) { ["${b.slots[k].item}" for k in b.order] } else { [] } }
+
+test "what is taken off the shelf is put back from the same place, whole and in any order" {
+    provide { std.sys.Clock.Test } {
+        let names = ["“To do”", "“One”", "“Week”"]
+        let ways: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+        for touch in [false, true] {
+            for off in ways {
+                for on in ways {
+                    let s = sit(PAIR, 1280.0, 800.0)?
+                    s.b.facts.touch = touch
+                    s.b.facts.shelf = .Some(board_with(SHELF)?)
+                    assert s.press("Shelf")
+                    let (was, at) = (s.shelved(), [s.at("Put $n on the canvas") for n in names])
+                    for k in off {
+                        if !touch { let _ = s.point(at[k]) }
+                        assert s.press("Take ${names[k]} off the shelf")
+                        s.shelve()
+                        assert s.at("Put ${names[k]} back on the shelf") == at[k] && s.button("Put ${names[k]} on the canvas") is .None
+                    }
+                    assert s.shelved().len() == 0
+                    s.b.facts.dark = true
+                    for k in on {
+                        assert s.press("Put ${names[k]} back on the shelf")
+                        s.shelve()
+                        assert s.at("Put ${names[k]} on the canvas") == at[k]
+                    }
+                    assert s.shelved() == was && s.undos() == 0
+                }
+            }
+        }
+    }
+}
+
+test "the keys stay where a thing is taken off the shelf, and Enter puts it back" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
+        s.push("Shelf")
+        let was = s.shelved()
+        s.push("Take “One” off the shelf")
+        s.shelve()
+        assert s.shelved().len() == 3 && s.lit_name() == "Put “One” back on the shelf" && s.key("Enter", NONE)
+        s.shelve()
+        assert s.shelved() == was && s.lit_name() == "Take “One” off the shelf"
+    }
+}
+
+test "putting a thing back on the shelf leaves what others did there meanwhile" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        let on = board_with("{\"id\":\"a\",\"kind\":\"note\",\"text\":\"A\"},{\"id\":\"b\",\"kind\":\"note\",\"x\":400,\"text\":\"B\"},{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"}")?
+        s.b.facts.shelf = .Some(on.clone())
+        s.push("Shelf")
+        s.push("Take “A” off the shelf")
+        s.shelve()
+        let .Some(now) = s.b.facts.shelf else { return }
+        let theirs = now.clone()
+        let _ = theirs.apply([.Put { item: board.Item { text: "New", ..board.Item.new("c", .Note) }, top: true }])
+        let _ = theirs.apply(now.drop(["b"]))
+        s.b.facts.shelf = .Some(move theirs)
+        let _ = s.frame(16)
+        s.push("Put “A” back on the shelf")
+        s.shelve()
+        assert s.button("Take “A” off the shelf") is .Some(_) && s.button("Take “New” off the shelf") is .Some(_) && s.button("Take “B” off the shelf") is .None
+        assert s.b.facts.shelf is .Some(b) && b.copy_of("w") is .Some(w) && w.line.from.id == "a" && w.line.to.id == ""
+    }
+}
+
+test "a shelf that is opened again shows only what is on it" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.b.facts.shelf = .Some(board_with(SHELF)?)
+        s.push("Shelf")
+        s.push("Take “One” off the shelf")
+        s.shelve()
+        assert s.press("Close the shelf") && s.press("Shelf") && s.button("Put “One” back on the shelf") is .None && s.button("Put “Week” on the canvas") is .Some(_)
     }
 }
 

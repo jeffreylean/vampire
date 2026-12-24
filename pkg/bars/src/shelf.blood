@@ -1,23 +1,49 @@
 namespace bars
 
-struct Thing { id: str, ids: Vec<str>, plates: Vec<pixel.Plate>, box: pixel.Box }
+struct Thing { id: str, name: str, plates: Vec<pixel.Plate>, box: pixel.Box, off: bool }
 
-struct Things { of: Option<board.Board>, dark: bool, all: Vec<Thing> }
+struct Things { of: Option<board.Board>, dark: bool, all: Vec<Thing>, off: Vec<Off> }
 
-fn Things.none() -> Things { Things { of: .None, dark: false, all: [] } }
+struct Off { id: str, before: board.Board, at: u64 }
+
+fn Things.none() -> Things { Things { of: .None, dark: false, all: [], off: [] } }
 
 fn Things.is_of(t: Things, shelf: Option<board.Board>, dark: bool) -> bool { t.dark == dark && t.of == shelf }
 
-fn Things.of(shelf: Option<board.Board>, dark: bool) -> Things {
-    let out = Things { of: .None, dark, all: [] }
-    if shelf is .Some(b) {
-        for ids in things_on(b) {
-            let (plates, box) = look.Plates.some(b, ids, dark).all()
-            out.all.push(Thing { id: ids[0].clone(), ids: ids.clone(), plates: move plates, box })
+fn Things.show(mut t: Things, shelf: Option<board.Board>, dark: bool) {
+    t.of = shelf.clone()
+    t.dark = dark
+    t.all = []
+    let .Some(b) = shelf else { return }
+    let off = [(o.at, Thing { off: true, ..thing(o.before, thing_of(o.before, o.id), dark) }) for o in t.off if b.find(o.id) is .None]
+    let next: u64 = 0
+    for ids in things_on(b) {
+        while next < off.len() && off[next].0 <= t.all.len() {
+            t.all.push(off[next].1.clone())
+            next += 1
         }
-        out.of = .Some(b.clone())
+        t.all.push(thing(b, ids, dark))
     }
-    move out
+    for x in off[next..] { t.all.push(x.1.clone()) }
+}
+
+priv fn thing(b: board.Board, ids: Vec<str>, dark: bool) -> Thing {
+    let (plates, box) = look.Plates.some(b, ids, dark).all()
+    Thing { id: ids[0].clone(), name: thing_name(b, ids), plates: move plates, box, off: false }
+}
+
+fn Things.off_or_back(mut t: Things, shelf: board.Board, id: str) -> Vec<board.Op> {
+    if shelf.find(id) is .None {
+        let .Some(k) = t.off.find_index({ o => o.id == id }) else { return [] }
+        let was = t.off[k].before
+        let now = was.clone()
+        return shelf.inverse(now.perform(was.drop(thing_of(was, id))))
+    }
+    let .Some(at) = t.all.find_index({ x => x.id == id }) else { return [] }
+    t.off = [o.clone() for o in t.off if o.id != id]
+    t.off.push(Off { id: id.clone(), before: shelf.clone(), at })
+    t.off.sort_by_key() { o => o.at }
+    shelf.drop(thing_of(shelf, id))
 }
 
 priv fn things_on(b: board.Board) -> Vec<Vec<str>> {
@@ -37,15 +63,14 @@ priv fn things_on(b: board.Board) -> Vec<Vec<str>> {
     move out
 }
 
-/// The items that make one thing of the shelf with an item: what `Wish.Unstow` is to take off it.
-pub fn thing_of(shelf: board.Board, id: str) -> Vec<str> {
+priv fn thing_of(shelf: board.Board, id: str) -> Vec<str> {
     for ids in things_on(shelf) { if ids.contains(id) { return ids.clone() } }
     []
 }
 
 fn Bars.put(b: Bars, id: str, at: pixel.Pt, mut d: desk.Desk) {
     let .Some(shelf) = b.facts.shelf else { return }
-    for t in b.things.all { if t.id == id { d.put_from(shelf, t.ids, at) } }
+    d.put_from(shelf, thing_of(shelf, id), at)
 }
 
 fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
@@ -88,15 +113,22 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
     for i in 0..all {
         let t = b.things.all[i]
         let at = box(x + pad + (tile + 8.0) * (i % across).to_f32(), from - by + (high + 8.0) * (i / across).to_f32(), tile, high)
-        let does: Do = .Take { id: t.id.clone() }
-        let over = b.hover is .Some(o) && (o == does || o is .Unstow { id } && id == t.id)
-        let _ = b.tap(mut p, Tap { does: move does, label: "Put ${called_by(b.things.of, t)} on the canvas", box: at }, .Bare)
-        p.fill(at, 8.0, look.blend(c.card, c.ground, 0.7))
-        p.ring(at, 8.0, 1.0, if over { b.tone(0.4) } else { b.tone(0.12) })
         let room = inset(at, 8.0)
         let k = (room.w / t.box.w.max(1.0)).min(room.h / t.box.h.max(1.0)).min(1.0)
         let (mid, on) = (board.center(at), board.center(t.box))
-        p.plates([q.clone() for q in t.plates], pixel.pt(mid.x - on.x * k, mid.y - on.y * k), k, inset(at, 1.0))
+        let middle = pixel.pt(mid.x - on.x * k, mid.y - on.y * k)
+        if t.off {
+            let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Put ${t.name} back on the shelf", box: at }, .Quiet)
+            p.plates(faded(t.plates, 0.2), middle, k, inset(at, 1.0))
+            b.say_mid(mut p, "Put back", at, 13.0, 1, ink)
+            continue
+        }
+        let does: Do = .Take { id: t.id.clone() }
+        let over = b.hover is .Some(o) && (o == does || o is .Unstow { id } && id == t.id)
+        let _ = b.tap(mut p, Tap { does: move does, label: "Put ${t.name} on the canvas", box: at }, .Bare)
+        p.fill(at, 8.0, look.blend(c.card, c.ground, 0.7))
+        p.ring(at, 8.0, 1.0, if over { b.tone(0.4) } else { b.tone(0.12) })
+        p.plates([q.clone() for q in t.plates], middle, k, inset(at, 1.0))
         let shown = over || b.facts.touch || b.is_lit(.Shelf, .Take { id: t.id.clone() }) || b.is_lit(.Shelf, .Unstow { id: t.id.clone() })
         let s: f32 = if !shown { 0.0 } else if b.facts.touch { 44.0 } else { 26.0 }
         let knob = box(at.x + at.w - 24.0, at.y + 4.0, 20.0, 20.0)
@@ -104,7 +136,7 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
             p.fill(knob, 10.0, c.card)
             p.ring(knob, 10.0, 1.0, b.tone(0.2))
         }
-        let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Take ${called_by(b.things.of, t)} off the shelf", box: box(at.x + at.w - s, at.y, s, s) }, .Bare)
+        let ink = b.tap(mut p, Tap { does: .Unstow { id: t.id.clone() }, label: "Take ${t.name} off the shelf", box: box(at.x + at.w - s, at.y, s, s) }, .Bare)
         if shown { p.icon(.Close, board.center(knob), 13.0, ink) }
     }
     b.back(mut p, sheet, 12.0)
@@ -112,16 +144,14 @@ fn Bars.shelf_pane(mut b: Bars, d: desk.Desk, top: f32, foot: f32) -> Pane {
     move p
 }
 
-priv fn called_by(shelf: Option<board.Board>, t: Thing) -> str {
-    if shelf is .Some(b) {
-        for id in t.ids {
-            if b.copy_of(id) is .Some(i) && !i.text.trim().is_empty() {
-                let line = i.text.trim().split("\n")[0]
-                return "“${line[0..line.floor_char_boundary(pixel.least(line.len(), 40))]}”"
-            }
+priv fn thing_name(shelf: board.Board, ids: Vec<str>) -> str {
+    for id in ids {
+        if shelf.copy_of(id) is .Some(i) && !i.text.trim().is_empty() {
+            let line = i.text.trim().split("\n")[0]
+            return "“${line[0..line.floor_char_boundary(pixel.least(line.len(), 40))]}”"
         }
     }
-    if t.ids.len() == 1 { "a drawing" } else { "${t.ids.len()} things" }
+    if ids.len() == 1 { "a drawing" } else { "${ids.len()} things" }
 }
 
 fn Bars.ghost(b: Bars, d: desk.Desk) -> Option<Pane> {
@@ -132,7 +162,8 @@ fn Bars.ghost(b: Bars, d: desk.Desk) -> Option<Pane> {
     let p = Pane.new(.Ghost)
     let on = board.center(t.box)
     let k = d.view.k
-    let plates = [pixel.Plate { alpha: q.alpha * 0.75, ..q.clone() } for q in t.plates]
-    p.plates(move plates, pixel.pt(h.at.x - on.x * k, h.at.y - on.y * k), k, box(0.0, 0.0, b.page.x, b.page.y))
+    p.plates(faded(t.plates, 0.75), pixel.pt(h.at.x - on.x * k, h.at.y - on.y * k), k, box(0.0, 0.0, b.page.x, b.page.y))
     .Some(move p)
 }
+
+priv fn faded(plates: Vec<pixel.Plate>, by: f32) -> Vec<pixel.Plate> { [pixel.Plate { alpha: q.alpha * by, ..q.clone() } for q in plates] }

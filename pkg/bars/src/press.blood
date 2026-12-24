@@ -256,6 +256,7 @@ fn Bars.show_shelf(mut b: Bars, on: bool) {
     b.shelf = on
     if !on { b.hand_back(.Shelf, Spot { pane: .Views, does: .Shelf }) }
     b.rolls[1] = 0.0
+    b.things = Things.none()
     if on {
         b.low = false
         b.wishes.push(.Shelf)
@@ -403,7 +404,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             if !b.shelf { b.show_shelf(true) }
         }
         .Take { id } => b.put(id, d.plane(board.center(d.clear)), mut d)
-        .Unstow { id } => b.wishes.push(.Unstow { id: id.clone() })
+        .Unstow { id } => if b.facts.shelf is .Some(shelf) { b.wishes.push(.Shelve { ops: b.things.off_or_back(shelf, id) }) }
         .As { file } => b.file = file
         .Some { picked } => b.some = picked
         .Night { dark } => b.night = dark
