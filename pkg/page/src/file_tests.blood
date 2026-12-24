@@ -13,7 +13,7 @@ fn png(mark: u8) -> Vec<u8> { [0x89, 80, 78, 71, mark, 0, 0, 0, 0, 0, 0, 0] }
 
 fn image(id: str, src: str) -> str { "{\"id\":\"$id\",\"kind\":\"image\",\"src\":\"$src\"}" }
 
-fn srcs(b: board.Board) -> Vec<str> { [i.src.clone() for i in from_below(b)] }
+fn shown_on(b: board.Board) -> Vec<str> { [i.src.clone() for i in from_below(b)] }
 
 test "a canvas is saved whole, whatever is selected, with each picture once and nothing about this browser" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
@@ -58,17 +58,23 @@ test "a picture from a file is called by what is in it, so none takes the place 
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new([])
         let (one, two) = (name_of(png(1)) ?? "", name_of(png(2)) ?? "")
-        w.unpack(1.0, "{\"items\":[${image("a", one)},${image("b", two)},${image("c", "old.png")},${image("d", "gone.png")}]}", [(one.clone(), png(2)), (two.clone(), png(1)), ("old.png", png(3)), ("unseen.png", png(4))])
-        assert srcs(w.open_board()) == [two, one, name_of(png(3)) ?? "", "gone.png"]
+        w.unpack(1.0, "{\"items\":[${image("a", one)},${image("b", two)},${image("c", "old.png")}]}", [(one.clone(), png(2)), (two.clone(), png(1)), ("old.png", png(3)), ("unseen.png", png(4))])
+        assert shown_on(w.open_board()) == [two, one, name_of(png(3)) ?? ""]
         assert w.store.pics.len() == 3 && !w.heard("say ")
     }
 }
 
-test "a canvas opens without the pictures in its file that can't be read, and the person is told" {
+test "a canvas opens without the pictures that aren't in its file, also when this browser has one of that name, and the person is told" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new([])
-        w.unpack(1.0, "{\"title\":\"Bats\",\"items\":[${image("a", "a.png")},${image("b", "b.png")}]}", [("a.png", []), ("b.png", png(1))])
-        assert w.open_board().title == "Bats" && srcs(w.open_board()) == ["a.png", name_of(png(1)) ?? ""] && w.heard("say A picture in “Bats.vampire” can’t be read.")
+        let here = name_of(png(1)) ?? ""
+        w.other("a", "k", [put("p", ",\"kind\":\"image\",\"src\":\"$here\"")?])
+        w.store.pics.insert(here.clone())
+        w.unpack(1.0, "{\"title\":\"Bats\",\"items\":[${image("a", here)},${image("b", "b.png")},${image("c", here)}]}", [("b.png", png(2))])
+        assert w.open_board().title == "Bats" && shown_on(w.open_board()) == ["", name_of(png(2)) ?? "", ""]
+        assert w.heard("say A picture in “Bats.vampire” is missing or damaged. The canvas is without it.")
+        w.unpack(1.0, "{\"items\":[${image("a", "a.png")},${image("b", "b.png")}]}", [("b.png", [])])
+        assert shown_on(w.open_board()) == ["", ""] && w.heard("say 2 pictures in “Bats.vampire” are missing or damaged. The canvas is without them.")
     }
 }
 

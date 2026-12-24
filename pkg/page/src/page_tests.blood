@@ -43,7 +43,7 @@ fn World.trash(mut w: World, name: str) needs { Browser, std.sys.Clock, std.sys.
     let _ = w.p.tell(.Stirred { canvas: name.clone(), pictured: false })
 }
 
-fn World.listen(mut w: World) needs { Asked } { for line in Asked.take() { if !w.way.take(line) { w.said.push(line.clone()) } } }
+fn World.listen(mut w: World) needs { Asked } { for line in Asked.take() { if !w.way.take(w.store, line) { w.said.push(line.clone()) } } }
 
 /// The browser keeps what it was asked to, if it has room.
 fn World.keep(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
@@ -81,7 +81,7 @@ fn World.press(mut w: World, label: str) needs { Browser, Asked, std.sys.Clock, 
 fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     let _ = w.p.tell(.Leave)
     w.listen()
-    let _ = w.store.keep(w.way.left())
+    let _ = w.store.keep(w.way.left(), Map.new())
     w.way = Way.new()
     w.p = Page.new()
     let _ = w.p.tell(.Size { w: 1200.0, h: 800.0, wide: 120, high: 80, dpr: 0.1 })
@@ -194,17 +194,20 @@ test "a canvas that is thrown away on another page is left for another, and what
     }
 }
 
-test "a canvas comes back from the trash as it was, and is open" {
+test "a canvas comes back from the trash as it was, and is open where it was looked at" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a", "b"])
         w.other("a", "k", [board.Op.Title { to: "Alpha" }, put("x", "")?])
         w.open("a")
         w.rest()
+        let view = pixel.View { cam: pixel.pt(-300.0, 40.0), k: 0.5 }
+        w.p.seats[0].desk.view = view
         w.order("trash")
         assert w.name() == "b" && w.p.bars.facts.trashed == [bars.Thrown { canvas: bars.Canvas { name: "a", title: "Alpha", changed: w.p.bars.facts.trashed[0].canvas.changed, items: 1 }, at: THROWN }]
         w.p.grant(.BringBack { name: "a" })
         w.rest()
-        assert w.name() == "a" && w.is_even() && w.open_board().len() == 1 && w.store.trash.len() == 0
+        let now = w.p.seats[0].desk.view
+        assert w.name() == "a" && w.is_even() && w.open_board().len() == 1 && w.store.trash.len() == 0 && now.cam == view.cam && now.k == view.k
     }
 }
 
@@ -236,10 +239,10 @@ test "emptying the trash deletes what the person sees in it for good, and no pic
         w.order("trash")
         // This is still on its way when the trash is emptied.
         w.drop_red("b")
-        // Another page throws this away, and nobody has seen it in the trash here.
+        // Another page throws this away after the person was asked.
         w.other("c", "k3", [put("x", "")?])
         w.store.trash.insert("c", THROWN)
-        w.p.grant(.Empty)
+        w.p.grant(.Empty { names: ["a"] })
         w.rest()
         assert w.name() == "b" && w.is_even() && sorted(w.store.rows.keys()) == ["b", "c"] && w.store.log.all({ e => e.canvas != "a" }) && [t.canvas.name.clone() for t in w.p.bars.facts.trashed] == ["c"]
         assert sorted(w.store.pics.items()) == sorted(["both.png", red_name()]) && Browser.kept("view/a").is_empty()
@@ -402,7 +405,7 @@ test "the person is told once that what was left waits for room, and when it is 
             w.rest()
             assert (w.p.bars.facts.saving is .Failed) == on
         }
-        assert starting(w.said, "say This browser has no room left").len() == 1 && starting(w.said, "say Everything you did before is kept now").len() == 1
+        assert starting(w.said, "say This browser has no room left").len() == 1 && starting(w.said, "say There is room again, and nothing is missing here any more").len() == 1
     }
 }
 

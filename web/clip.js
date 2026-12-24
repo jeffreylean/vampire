@@ -4,6 +4,7 @@ import { call, tell } from './wasm.js'
 import { safe, typing } from './field.js'
 import { file, is_canvas, unpack } from './file.js'
 import { draw, place, trouble } from './pictures.js'
+import { clipped } from './store.js'
 
 // The clipboard. An event's own holds for as long as the event does; the other is asked for.
 let now = null, picture_due = null, writing = null
@@ -22,6 +23,7 @@ const html_of = (text, page) => `<div data-vampire="${safe(page)}">${safe(text).
 const put = async kinds => navigator.clipboard.write([new ClipboardItem(kinds)])
 
 export function copy(text, page, pictured) {
+  clipped(page)
   const kinds = page ? { 'text/plain': text, 'text/html': html_of(text, page) } : {}
   for (const k in kinds) if (!kinds[k]) delete kinds[k]
   const event = !!now
@@ -52,6 +54,7 @@ function take(files, html, text, at = null) {
     unpack(files.filter(is_canvas))
     return place(files.filter(f => !is_canvas(f)), at)
   }
+  clipped(items)
   tell({ Paste: { words: text.normalize('NFC'), items, at: at && { x: at[0], y: at[1] } } })
 }
 

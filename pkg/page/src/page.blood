@@ -391,7 +391,7 @@ fn Page.keep_words(mut p: Page) {
     p.seats[0].desk.keep_words()
 }
 
-priv fn Page.keep_view(p: Page) needs { Browser } {
+fn Page.keep_view(p: Page) needs { Browser } {
     let s = p.seats[0]
     if s.ready { Browser.keep("view/${s.name.text}", "${s.desk.view.cam.x} ${s.desk.view.cam.y} ${s.desk.view.k}") }
 }

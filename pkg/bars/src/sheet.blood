@@ -131,7 +131,7 @@ priv fn Bars.trash(b: Bars, mut p: Pane, f: Front, x: f32, top: f32, w: f32) {
     }
     b.rule(mut p, box(x, y, w, 1.0))
     y += 4.0
-    if f.going && f.row.is_empty() { b.question(mut p, "Delete them for good?", .Empty, "Delete", x, y, w) } else { let _ = b.worded(mut p, .DoubtAll, "Empty the trash", x + 4.0, y, TAP, .Quiet, false) }
+    if f.asks is .Some(.Trash { names }) { b.question(mut p, "Delete them for good?", .Empty { names: names.clone() }, "Delete", x, y, w) } else { let _ = b.worded(mut p, .DoubtAll, "Empty the trash", x + 4.0, y, TAP, .Quiet, false) }
 }
 
 priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
@@ -190,7 +190,7 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
         y += ROW
         if !on { continue }
         let (bx, bh) = (t.x + 4.0, TAP)
-        if f.going { b.question(mut p, "Move it to the trash?", .Trash { name: a.name.clone() }, "Move", x + pad, y, inner) } else {
+        if f.asks is .Some(.Row) { b.question(mut p, "Move it to the trash?", .Trash { name: a.name.clone() }, "Move", x + pad, y, inner) } else {
             let at = bx
             if open { at += b.worded(mut p, .Type { blank: .Rename }, "Rename", at, y, bh, .Quiet, false) + 6.0 }
             at += b.worded(mut p, .Double { name: a.name.clone() }, "Copy", at, y, bh, .Quiet, false) + 6.0

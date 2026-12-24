@@ -29,7 +29,7 @@ enum Do {
     ShowTrash
     BringBack { name: str }
     DoubtAll
-    Empty
+    Empty { names: Vec<str> }
     LinkTo { to: str, title: str }
     LinkNew { title: str }
     Shelf
@@ -407,7 +407,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         }
         .Row { name } => b.in_front() { mut f =>
             f.row = if f.row == name { "" } else { name.clone() }
-            f.going = false
+            f.asks = .None
         }
         .Double { name } => {
             b.shut(mut d)
@@ -415,25 +415,28 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         }
         .Doubt { name } => b.in_front() { mut f =>
             f.row = name.clone()
-            f.going = true
+            f.asks = .Some(.Row)
         }
-        .DoubtAll => b.in_front() { mut f =>
-            f.row = ""
-            f.going = true
+        .DoubtAll => {
+            let names = [t.canvas.name.clone() for t in b.facts.trashed]
+            b.in_front() { mut f =>
+                f.row = ""
+                f.asks = .Some(.Trash { names: names.clone() })
+            }
         }
         .Trash | .Empty | .KeepIt => {
             if does is .Trash { name } { b.wishes.push(.Trash { name: name.clone() }) }
-            if does is .Empty { b.wishes.push(.Empty) }
+            if does is .Empty { names } { b.wishes.push(.Empty { names: names.clone() }) }
             b.in_front() { mut f =>
                 f.row = ""
-                f.going = false
+                f.asks = .None
             }
         }
         .ShowTrash => {
             let above = b.list_high()
             b.in_front() { mut f =>
                 f.trash = !f.trash
-                f.going = false
+                f.asks = .None
             }
             // It opens at the end of a list that may fill the sheet already.
             if b.here.front is .Some(f) && f.trash { b.rolls[roll_of(.Pop)] = above }

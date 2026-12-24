@@ -79,7 +79,7 @@ test "what is put on a page that has no canvas is refused, and the person told" 
         let _ = w.p.tell(.Paste { words: "early", items: "", at: .None })
         w.drop_red("")
         w.listen()
-        assert starting(w.said, "say There is no canvas open").len() == 2 && w.way.own.len() == 0
+        assert starting(w.said, "say There is no canvas open").len() == 2 && w.way.given.len() == 0
         w.rest()
         assert w.p.seats[0].ready && w.board("a").len() == 0
     }

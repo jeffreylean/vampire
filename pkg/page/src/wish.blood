@@ -22,13 +22,9 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
             Browser.trash(name, false)
             p.go(name, true)
         }
-        .Empty => {
-            // Only what the person was shown: another page may have thrown something away since.
-            let known = [t.canvas.name.clone() for t in p.bars.facts.trashed]
-            for name in known { Browser.keep("view/$name", "") }
-            let shown: Vec<str> = []
-            for s in p.seats { if !known.contains(s.name.text) { shown.append_move(pictures_on(s.desk.shown).items()) } }
-            Browser.empty_trash(known, shown)
+        .Empty { names } => {
+            for name in names { Browser.keep("view/$name", "") }
+            Browser.empty_trash(names)
             Browser.list()
         }
         .List => Browser.list()

@@ -263,8 +263,8 @@ waits.
 | `append(Append)` | adds entries to the log and puts the row in place of the one before, all of it or nothing | `News.Stirred { canvas, pictured }` on every page, or `News.Unkept { canvas }` |
 | `board(canvas, n, text)` | keeps the board after entry `n` in place of the one before | |
 | `trash(canvas, on)` | puts a canvas in the trash, or takes it out | `News.Stirred` on every page |
-| `empty_trash(known, shown)` | deletes those of the canvases `known` for good that are still in the trash | `News.Stirred` on every page, for each |
-| `own(src, bytes)` | keeps a picture, together with the next append | |
+| `empty_trash(known)` | deletes those of the canvases `known` for good that are still in the trash | `News.Stirred` on every page, for each |
+| `own(src, bytes)` | keeps a picture, together with the first append that names it | |
 | `picture(src, side)` | loads a picture, at most `side` pixels long | `canvas_picture`, or `News.Lost { src, none }` |
 
 What is asked for in one go is one transaction, and one runs after the other. After entries that couldn't be
@@ -272,10 +272,14 @@ kept, JavaScript drops all that come for that canvas until an append has `again`
 hasn't seen in the log. So an entry never gets there ahead of an earlier one.
 
 Emptying the trash is a transaction of its own that only deletes: the rows, logs and boards of the canvases in it,
-and each picture they name that no entry of another canvas does. The page says in `known` which canvases the person
-saw there, so one that another page has thrown away since stays. The page says in `shown` which pictures it has on
-its canvases, since an entry of its own may not be kept yet. This works when there is no room, as does putting a
-canvas in the trash: pictures that wait for room go in with an append and with nothing else.
+and each picture they name that no entry of another canvas does. So it works when there is no room. The page says in
+`known` which canvases were in the trash when the person was asked, so one that another page has thrown away since
+stays.
+
+A picture goes in with the entries that name it, unless it is there. So the database has the pictures that its logs
+name, and no others. An entry that waits for room may name one that is there only for a canvas that another page then
+deletes. So from the moment an append names a picture until it is kept, JavaScript holds the file, and puts it in
+again if it is gone by then. It also holds those in what was copied or pasted last.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its
 beginning is worse than none, so an `Append` says whether it `follows` others. One that does is dropped when there is
@@ -322,11 +326,13 @@ Blood writes all but the pictures (`page.head_of`), and `file.js` puts those in 
 found is left out, and the person is told.
 
 A file is opened by choosing it in the sheet of canvases or by dropping it on the page, and becomes a new canvas.
-`file.js` takes the JSON apart, and `canvas_unpack` gets the version, the canvas as JSON and the bytes of the
-pictures. `Page.unpack` decides about all of it in that one call. `Canvas.read` checks the canvas as it checks a
-kept one. Each picture that the canvas shows is named by a hash of its bytes, like one that is put down, and the
-items follow: what a file calls a picture counts only in the file, so it can't put other bytes in place of a picture
-that is here. A file that has no canvas, or a newer version, opens nothing and leaves nothing behind.
+`file.js` takes the JSON apart and reads each picture like one that is put down, so what isn't a picture is left out.
+`canvas_unpack` gets the version, the canvas as JSON and the bytes of the pictures. `Page.unpack` decides about all of
+it in that one call. `Canvas.read` checks the canvas as it checks a kept one. Each picture that the canvas shows is
+named by a hash of its bytes, and the items follow: what a file calls a picture counts only in the file. So a file
+can't put other bytes in place of a picture that is here, nor show one that is here without having it. When pictures
+are missing or damaged, the canvas opens without them, and the person is told. A file that has no canvas, one with two
+items of one id, or a newer version opens nothing and leaves nothing behind.
 
 ## The page's copy
 
@@ -371,7 +377,8 @@ is sure. Once nothing more is to come, every page has all there is, the list it 
 warns any more. And that always comes, unless the browser never has room again.
 
 When a page empties the trash with a canvas in it that another works on, nothing of that canvas comes back, and both
-leave it.
+leave it. The pictures that are kept are those that the logs name, also when one was put on a second canvas while the
+first was deleted.
 
 ## The page
 

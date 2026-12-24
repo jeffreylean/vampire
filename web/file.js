@@ -1,6 +1,6 @@
 // Files that are saved, and canvases as files: Blood has the canvas, and its pictures are put in and taken
 // out here.
-import { trouble } from './pictures.js'
+import { fit, trouble } from './pictures.js'
 import { find } from './store.js'
 import { call } from './wasm.js'
 
@@ -42,23 +42,23 @@ function bytes_of(text) {
   return out
 }
 
-/** Open each file as a new canvas. What has none is given to Blood all the same: it tells the person. */
+/** Open each file as a new canvas. What has none is given to Blood all the same, and so is one without the pictures
+ *  that can't be read: it tells the person. */
 export async function unpack(files) {
   for (const f of files) {
     let made
     try { made = JSON.parse(await f.text()) } catch {}
     const { vampire, canvas, pictures } = made ?? {}, there = [], packed = []
     for (const [src, text] of Object.entries(pictures ?? {})) {
-      let bytes
-      try { bytes = bytes_of(text) } catch { bytes = new Uint8Array() }
-      there.push(bytes)
-      packed.push({ src, size: bytes.length })
-      // A browser that is slow at this has time for other things in between.
-      await new Promise(go_on => setTimeout(go_on))
+      try {
+        const { bytes } = await fit(new Blob([bytes_of(text)]))
+        there.push(bytes)
+        packed.push({ src, size: bytes.length })
+      } catch {}
     }
     try {
       const all = new Uint8Array(await new Blob(there).arrayBuffer())
-      call('unpack', f.name, Number(vampire), JSON.stringify(canvas) ?? '', JSON.stringify(packed), all)
+      call('unpack', f.name, typeof vampire === 'number' ? vampire : NaN, JSON.stringify(canvas) ?? '', JSON.stringify(packed), all)
     } catch { trouble(`“${f.name}” is too large to open here.`) }
   }
 }

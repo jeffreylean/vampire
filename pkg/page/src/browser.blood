@@ -19,8 +19,8 @@ pub shareable service Browser {
     /// Put a canvas in the trash, or take it out.
     fn trash(canvas: str, on: bool);
     /// Delete those of the canvases `known` for good that are still in the trash: with their logs, and the pictures
-    /// that no other canvas names. Those in `shown` stay too, since what shows them here may not be kept yet.
-    fn empty_trash(known: Vec<str>, shown: Vec<str>);
+    /// that no other canvas names.
+    fn empty_trash(known: Vec<str>);
     /// Keep a text beyond this page, or forget it with "".
     fn keep(key: str, value: str);
     fn kept(key: str) -> str;
@@ -43,7 +43,7 @@ pub shareable service Browser {
     fn snap();
     /// Choose files with canvases. Each comes to `Page.unpack`.
     fn choose_canvas();
-    /// Keep the bytes of a picture, together with the next entries that are appended.
+    /// Keep the bytes of a picture, together with the first entries that name it.
     fn own(src: str, bytes: [u8]);
     /// Load a picture, no more than `side` pixels long: `Page.picture` or `News.Lost` answers.
     fn picture(src: str, side: u32);
@@ -111,7 +111,7 @@ shareable extern service Js {
     fn append(json: [u8]) = "host_append";
     fn board(name: [u8], n: f64, text: [u8]) = "host_board";
     fn trash(name: [u8], on: u32) = "host_trash";
-    fn empty_trash(known: [u8], shown: [u8]) = "host_empty_trash";
+    fn empty_trash(known: [u8]) = "host_empty_trash";
     fn keep(key: [u8], value: [u8]) = "host_keep";
     fn kept(key: [u8]) -> u32 = "host_kept";
     fn read(mut out: [u8]) = "host_read";
@@ -147,7 +147,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn append(a: Append) { Js.append(std.json.encode(a)) }
     fn board(canvas: str, n: u64, text: str) { Js.board(canvas, n.to_f64(), text) }
     fn trash(canvas: str, on: bool) { Js.trash(canvas, bit(on)) }
-    fn empty_trash(known: Vec<str>, shown: Vec<str>) { Js.empty_trash(std.json.encode(known), std.json.encode(shown)) }
+    fn empty_trash(known: Vec<str>) { Js.empty_trash(std.json.encode(known)) }
     fn keep(key: str, value: str) { Js.keep(key, value) }
     fn kept(key: str) -> str {
         let out: Vec<u8> = Vec.filled(Js.kept(key).to_u64(), 0)
@@ -218,7 +218,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn append(a: Append) { note(m, "append ${std.json.encode(a)}") }
     fn board(canvas: str, n: u64, text: str) { note(m, "board $canvas $n $text") }
     fn trash(canvas: str, on: bool) { note(m, "trash $canvas $on") }
-    fn empty_trash(known: Vec<str>, shown: Vec<str>) { note(m, "empty ${std.json.encode(known)} ${std.json.encode(shown)}") }
+    fn empty_trash(known: Vec<str>) { note(m, "empty ${std.json.encode(known)}") }
     fn address(name: str, push: bool) { note(m, "address $name $push") }
     fn title(text: str) { note(m, "title $text") }
     fn say(text: str, _quiet: bool) { note(m, "say $text") }

@@ -139,7 +139,10 @@ pub fn Page.read(mut p: Page, canvas: str, kept: Option<Kept>) needs { Browser, 
             p.seats[i].new = false
             p.seats[i].trashed = k.trashed
             p.take_in(i, k)
-            if i == 0 && k.trashed { p.turn_away() }
+            if i == 0 && k.trashed {
+                p.keep_view()
+                p.turn_away()
+            }
         } else if p.seats[i].name.is_shelf() { p.take_in(i, Kept {}) } else if !p.seats[i].new {
             if i == 0 { p.turn_away() }
             p.seats.retain { s => s.name.text != canvas }
@@ -231,7 +234,7 @@ fn Page.unkept(mut p: Page, canvas: str) needs { Browser, std.sys.Clock } {
 
 /// There is no room for what a page that went had left, or there is again. The browser tries by itself.
 fn Page.wait_for_room(mut p: Page, on: bool) needs { Browser } {
-    if !p.full && on != p.waits { Browser.say(if on { "This browser has no room left. The last things you did are missing here until there is." } else { "Everything you did before is kept now." }, false) }
+    if !p.full && on != p.waits { Browser.say(if on { "This browser has no room left. The last things you did are missing here until there is." } else { "There is room again, and nothing is missing here any more." }, false) }
     p.waits = on
 }
 

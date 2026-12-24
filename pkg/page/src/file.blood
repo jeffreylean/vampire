@@ -24,7 +24,8 @@ fn pictures_on(b: board.Board) -> Set<str> {
 pub struct Packed { src: str, size: u64 }
 
 /// Open the canvas in a file as a new one. `bytes` has its pictures one after the other, in the order of `pictures`.
-/// What a file calls a picture counts only there: here it is called by what is in it, like all others.
+/// What a file calls a picture counts only there: here it is called by what is in it, like all others, and one whose
+/// bytes aren't in the file is none, whatever this browser has.
 pub fn Page.unpack(mut p: Page, file: str, version: f64, canvas: str, pictures: Vec<Packed>, bytes: [u8]) needs { Browser, std.sys.Clock, std.sys.Random } {
     if version > VERSION.to_f64() {
         Browser.say("“$file” was made by a newer Vampire. Load this page again, then open it once more.", false)
@@ -38,17 +39,17 @@ pub fn Page.unpack(mut p: Page, file: str, version: f64, canvas: str, pictures: 
     let on = board.Board.of(move c, p.glass.type.measure.clone())
     let shown = pictures_on(on)
     let names: Map<str, str> = Map.new()
-    let (at, lost): (u64, u64) = (0, 0)
+    let at: u64 = 0
     for k in pictures {
         let part = bytes[at..at + k.size]
         at += k.size
-        if !shown.contains(k.src) { continue }
-        if name_of(part) is .Some(src) {
+        if shown.contains(k.src) && name_of(part) is .Some(src) {
             p.own(src, part)
             names.insert(k.src.clone(), src)
-        } else { lost += 1 }
+        }
     }
-    let _ = p.open_new(on.title, [board.Item { src: names.get(i.src) ?? i.src.clone(), ..i.clone() } for i in from_below(on)])
-    if lost > 0 { Browser.say("${if lost == 1 { "A picture" } else { "$lost pictures" }} in “$file” can’t be read. The canvas is without ${if lost == 1 { "it" } else { "them" }}.", false) }
+    let _ = p.open_new(on.title, [board.Item { src: names.get(i.src) ?? "", ..i.clone() } for i in from_below(on)])
+    let lost = shown.len() - names.len()
+    if lost > 0 { Browser.say("${if lost == 1 { "A picture in “$file” is" } else { "$lost pictures in “$file” are" }} missing or damaged. The canvas is without ${if lost == 1 { "it" } else { "them" }}.", false) }
     p.rouse()
 }

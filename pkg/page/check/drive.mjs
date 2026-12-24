@@ -56,7 +56,7 @@ async function site(b) {
     post: (name, ...ops) => write(name, [entry(name, ops)]),
     /** The same without a word to the page. */
     slip: (name, ...ops) => write(name, [entry(name, ops)], true),
-    trash: name => write(name, [["trash", Date.now(), name]]),
+    trash: (name, quiet) => write(name, [["trash", Date.now(), name]], quiet),
     list: () => raw.eval(async () => {
       const [names, rows, gone] = await Promise.all([look("canvases").getAllKeys(), look("canvases").getAll(), look("trash").getAllKeys()].map(done))
       return names.map((name, i) => ({ name, ...rows[i] })).filter(c => !gone.includes(c.name))
@@ -815,6 +815,30 @@ const parts = {
     await one(true)
   },
 
+  // A canvas is copied without room, and the first one deleted for good on another page: its picture is on the copy.
+  async copied(s) {
+    const { room, none } = quota(s)
+    await room(2e6)
+    const { t, name } = await canvas(s, [], { title: "First" }), u = await s.tab(await s.make("Second"))
+    await t.drop(300, 500, await red(t, 200, 100))
+    const [{ src }] = await has(s, name, all => all.length === 1)
+    await until("the picture", async () => await t.pixel(300, 500) === "e03050")
+    // Even this takes some room, so it comes first, and the page isn't told.
+    await s.trash(name, true)
+    await none()
+    await t.do("double")
+    await until("the copy", async () => await t.name() !== name)
+    await until("the page to say so", () => warns(t))
+    await u.press("Canvases")
+    await u.press("Trash, 1")
+    await u.press("Empty the trash")
+    await u.press("Delete")
+    await until("the picture to be gone", async () => (await s.pictures()).length === 0)
+    await room(2e6)
+    await until("the page to be at ease", async () => !await warns(t))
+    assert.deepEqual([(await s.list()).map(c => c.title).sort(), await s.pictures()], [["First copy", "Second"], [src]])
+  },
+
   // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:
   // the list is right all the same. A row that can't be put right is no reason to warn.
   async listed(s) {
@@ -1308,6 +1332,28 @@ const parts = {
     await t.go(`${s.url}/#${name}`)
     await until("the picture that was there before", async () => await t.pixel(300, 500) === "e03050")
 
+    // A picture that isn't in the file, or isn't one, isn't taken from what this browser has.
+    const shows = { items: [{ id: "i", kind: "image", src, w: 300, h: 200 }] }
+    for (const [title, pictures] of [["Missing", {}], ["Rubbish", { [src]: "???" }], ["Not a picture", { [src]: btoa("R-invalid-image") }], ["Half", { [src]: readFileSync(picture).subarray(0, 60).toString("base64") }]]) {
+      await t.drop(300, 300, saved(title, { canvas: { title, ...shows }, pictures }))
+      await until("the new canvas", async () => (await t.read())?.title === title)
+      await until("the page to say so", async () => (await says(t)).includes(`A picture in “${title}.vampire” is missing or damaged. The canvas is without it.`))
+      assert.equal((await t.read()).items[0].src, undefined)
+      if (title === "Missing") await shots(t, "without-picture")
+      await until("it to be kept", async () => (await s.list()).some(c => c.title === title))
+      await s.trash(await t.name())
+      await until("another canvas", async () => (await t.read())?.title !== title)
+    }
+    assert.equal((await s.pictures()).length, 2)
+    await t.go(`${s.url}/#${name}`)
+    await until("the canvas that was open before", async () => await t.name() === name)
+
+    // What says other than the canvas would show opens nothing.
+    for (const [title, more] of [["Twice", { canvas: { items: [{ id: "i", text: "One" }, { id: "i", text: "Two" }] } }], ["Versionless", { vampire: true }]]) {
+      await t.drop(300, 300, saved(title, more))
+      await until("the page to say so", async () => (await says(t)).includes(`“${title}.vampire” can’t be opened`))
+      assert.equal(await t.name(), name)
+    }
     writeFileSync(join(to, "Broken.vampire"), readFileSync(swapped).subarray(0, 900))
     await t.drop(300, 300, join(to, "Broken.vampire"))
     await until("the page to say so", async () => /“Broken.vampire” can’t be opened/.test(await says(t)))
@@ -1377,9 +1423,16 @@ const parts = {
     await t.press("Empty the trash")
     await shots(t, "trash-question")
     assert.equal((await s.log(old)).length > 0 && await u.name(), old)
+    // Another page throws one away after the person was asked.
+    const late = await s.make("Late")
+    await s.trash(late)
+    await until("the list to have it", async () => /^Trash, 3$/m.test(await says(t)))
     await t.press("Delete")
     await until("the other page to leave it", async () => await u.name() !== old)
-    assert.deepEqual([(await s.list()).map(c => c.title), await s.log(old), await s.log(worn), await s.pictures()], [["Kept"], [], [], [src]])
+    assert.deepEqual([(await s.list()).map(c => c.title), await s.log(old), await s.log(worn), (await s.log(late)).length, await s.pictures()], [["Kept"], [], [], 1, [src]])
+    await until("only that in the trash", async () => /^Trash, 1$/m.test(await says(t)))
+    await t.press("Empty the trash")
+    await t.press("Delete")
     await until("the trash to be gone", async () => !/^Trash/m.test(await says(t)))
     await u.go(`${s.url}/#${old}`)
     await until("the page to say so", async () => /There is no canvas called/.test(await says(u)))

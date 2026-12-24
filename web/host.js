@@ -117,7 +117,7 @@ const host = {
   host_append: (a, n) => store.append(JSON.parse(words(a, n))),
   host_board: (c, cn, n, t, tn) => store.board(words(c, cn), n, words(t, tn)),
   host_trash: (c, cn, on) => store.trash(words(c, cn), !!on),
-  host_empty_trash: (k, kn, s, sn) => store.empty_trash(JSON.parse(words(k, kn)), JSON.parse(words(s, sn))),
+  host_empty_trash: (k, kn) => store.empty_trash(JSON.parse(words(k, kn))),
   host_told: (a, n) => { told = words(a, n) },
   host_address: (a, n, push) => address(words(a, n), push),
   host_title: (a, n) => { document.title = words(a, n) || 'Vampire' },

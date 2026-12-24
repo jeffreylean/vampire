@@ -11,7 +11,12 @@ pub fn Canvas.read(text: [u8]) -> Canvas fails { Bad } {
     let items: Vec<Item> = []
     let list = list_in(n, "items")?
     let it = list.elems()
-    while it.next(list) is .Some(i) { items.push(read_whole(i)?) }
+    let ids: Set<str> = Set.new()
+    while it.next(list) is .Some(n) {
+        let i = read_whole(n)?
+        if !ids.insert(i.id.clone()) { fail Bad { why: "two items have the id ${quoted(i.id)}" } }
+        items.push(move i)
+    }
     let top: f32 = if n.get("top") is .Some(v) && v.as_f64() is .Some(z) && z <= LAYER_TOP { z.to_f32() } else { 0.0 }
     let c = Canvas { name: small(n, "name", NAME_MAX)?, title: small(n, "title", TITLE_MAX)?, n: count(n, "n")?, t: count(n, "t")?, top, items: move items }
     check_length("name", c.name, NAME_MAX)?

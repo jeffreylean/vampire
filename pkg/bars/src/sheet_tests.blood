@@ -50,9 +50,13 @@ test "the trash is emptied after a question, and the keys go along" {
         // What to do with a canvas is another matter.
         assert s.press("What to do with Untitled") && s.button("Delete") is .None && s.button("Move") is .None
         s.push("Empty the trash")
-        assert !s.wishes.contains(.Empty)
+        assert !s.wishes.any({ w => w is .Empty { .. } })
+        // Another page throws one away after the person was asked.
+        s.b.facts.trashed.push(Thrown { canvas: Canvas { name: "late", title: "Late", changed: DAY, items: 1 }, at: DAY * 3 })
+        let _ = s.frame(16)
+        assert s.button("Bring back Late") is .Some(_)
         s.push("Delete")
-        assert s.wishes.contains(.Empty) && s.field() == "canvas" && s.button("Delete") is .None
+        assert s.wishes.contains(.Empty { names: ["gone"] }) && s.field() == "canvas" && s.button("Delete") is .None
         s.b.facts.trashed = []
         let _ = s.frame(16)
         assert !s.b.buttons().any({ x => x.label.starts_with("Trash") })

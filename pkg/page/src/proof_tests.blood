@@ -94,6 +94,7 @@ fn does(ops: str) -> Deed { .Do { ops: ops.clone() } }
 
 const CARD: str = r#"{"op":"put","item":{"id":"card"}}"#
 const NOTE: str = r#"{"op":"put","item":{"id":"note"}}"#
+const PICTURED: str = r#"{"op":"put","item":{"id":"pictured","kind":"image","src":"p.png"}}"#
 const START: str = r#"{"op":"put","item":{"id":"start","text":"apple"}}"#
 
 /// The topmost is as high as a card can get by being put on top of others, and higher than any other may be put.
@@ -154,12 +155,20 @@ test "a page lists the canvases while another throws one away or empties the tra
     for does in [Deed.Throw, Deed.Empty] { assert verdict(Plan { pages: [[Deed.List], [does.clone()]], on: ["b", "a"] }) == "proved" }
 }
 
+test "a picture is put on a second canvas while another page deletes the first for good: it is there as long as a canvas shows it" {
+    assert verdict(Plan { pages: [[does(PICTURED)], [Deed.Empty]], on: ["b", "a"], start: [PICTURED] }) == "proved"
+}
+
+test "a new picture is on its way or finds no room, and its canvas is deleted for good meanwhile: nothing keeps it after that" {
+    assert verdict(Plan { pages: [[Deed.Drop], [Deed.Empty]], on: ["a", "a", "b"], fills: true }) == "proved"
+}
+
 fn Plan.catches(p: Plan, flaw: Flaw, law: Law) -> verify.BreakVerdict {
     let worse = Plan { flaw, ..p.clone() }
     verify.breaks(std.text.show(flaw), proof(worse), kind: .Some(.Custom(std.text.show(law))))
 }
 
-test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board, lets what is left lie, loses what is in the trash, brings back what is gone, takes a wrong row for a right one or warns for ever" {
+test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board, lets what is left lie, loses what is in the trash, brings back what is gone, takes a wrong row for a right one, warns for ever, or loses a picture or keeps one for nothing" {
     let two = Plan { pages: [[does(CARD)], [does(NOTE)]] }
     let goes = Plan { pages: [[does(CARD)], []], at_once: 1, goes: true }
     let fills = Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, fills: true }
@@ -185,5 +194,7 @@ test "these checks catch a browser that keeps something twice or in another orde
         two.catches(.TrustsEveryRow, .Sure)
         Plan { pages: [[Deed.List]], on: ["b"], start: [CARD], behind: true }.catches(.ListsWhatIsNotSure, .Even)
         fills.catches(.WarnsForEver, .Even)
+        Plan { pages: [[does(PICTURED)], [Deed.Empty]], on: ["b", "a"], start: [PICTURED] }.catches(.TrustsThatAPictureStays, .Pictures)
+        Plan { pages: [[Deed.Drop], [Deed.Empty]], on: ["a", "a", "b"] }.catches(.KeepsEveryPicture, .Pictures)
     ])
 }
