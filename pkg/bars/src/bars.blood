@@ -280,10 +280,26 @@ pub fn Bars.draw(mut b: Bars, mut s: pixel.Surface, dpr: f32, mut t: pixel.Type,
     for p in b.panes { if p.reach(b.measure) is .Some(r) && board.meets(r, part) { p.draw(mut s, dpr, mut t, pics) } }
 }
 
-/// How much of each side of the page the bars that are always there cover: top, right, bottom, left.
+/// The least of the page's width that the style and the shelf may leave to show something in.
+priv const ROOM: f32 = 240.0
+
+/// How much of each side of the page the bars cover now: top, right, bottom, left. The page tells the desk
+/// after each `tick`, so that what is found, put down or zoomed to isn't behind a sheet that is open.
 pub fn Bars.sides(b: Bars) -> (f32, f32, f32, f32) {
-    if b.narrow() { (54.0, 0.0, 120.0, 0.0) } else { (62.0, 0.0, 104.0, 0.0) }
+    let (top, bottom) = b.frame()
+    let (right, left): (f32, f32) = (0.0, 0.0)
+    for p in b.panes {
+        match p.name {
+            .Find => if b.narrow() { top = top.max(p.box.y + p.box.h) }
+            .Panel | .Shelf => if b.narrow() { bottom = bottom.max(b.page.y - p.box.y) } else if p.name is .Panel { left = p.box.x + p.box.w } else { right = b.page.x - p.box.x }
+            _ => {}
+        }
+    }
+    if b.page.x - right - left < ROOM { (top, 0.0, bottom, 0.0) } else { (top, right, bottom, left) }
 }
+
+/// How much the bars that are always there cover at the top and at the bottom.
+fn Bars.frame(b: Bars) -> (f32, f32) { if b.narrow() { (54.0, 120.0) } else { (62.0, 104.0) } }
 
 /// The pointer to show while it is over the bars; none while it isn't.
 pub fn Bars.cursor(b: Bars) -> Option<desk.Cursor> {

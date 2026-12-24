@@ -1,0 +1,48 @@
+namespace bars
+
+const WIDE_PAIR: str = r#"{"id":"a","x":400,"y":300,"w":120,"h":80,"text":"Bat"},{"id":"b","x":2700,"y":900,"w":120,"h":80,"text":"Ball"},{"id":"c","x":400,"y":2000,"w":1000,"h":300,"text":"Cave"}"#
+
+/// The bars that lie over the selection.
+fn Seat.over_picked(s: Seat) -> str {
+    let .Some(k) = s.d.shown.bounds_of(s.d.picked.items()) else { return "nothing is selected" }
+    let at = s.d.on_page(pixel.pt(k.x, k.y))
+    let on = box(at.x, at.y, k.w * s.d.view.k, k.h * s.d.view.k)
+    if !s.on_page(on) { return "off the page" }
+    let out = ""
+    for p in s.b.panes { if overlap(p.box, on) { out.push("${p.name} ") } }
+    move out
+}
+
+test "what is found, put down, pasted or zoomed to is clear of the bars, also of those that are open" {
+    provide { std.sys.Clock.Test } {
+        let shelf = std.text.join([r#"{"id":"t@","x":@00,"w":120,"h":80,"text":"Thing @"}"#.replace("@", "$n") for n in 1..13u64], ",")
+        let wrong = ""
+        for (w, h) in [(360.0f32, 640.0f32), (390.0, 700.0), (390.0, 844.0), (412.0, 915.0), (600.0, 900.0), (800.0, 800.0), (900.0, 640.0), (1280.0, 800.0)] {
+            for open in ["", "Style", "Shelf"] {
+                for how in ["find", "take", "paste", "zoom"] {
+                    let s = sit(WIDE_PAIR, w, h)?
+                    s.b.facts.touch = w < 640.0
+                    s.b.facts.shelf = .Some(board_with(shelf)?)
+                    let _ = s.point(pixel.pt(w * 0.5, h * 0.7))
+                    if how != "take" { s.d.pick(["a"]) }
+                    let _ = s.frame(16)
+                    if open == "Style" && w >= 640.0 || how == "take" && open != "Shelf" { continue }
+                    if !open.is_empty() { assert s.press(open) }
+                    match how {
+                        "find" => assert s.press("Find") && s.type("ball")
+                        "take" => s.b.press(.Take { id: "t1" }, mut s.d)
+                        "paste" => s.d.paste("Something to read")
+                        _ => {
+                            s.d.pick(["c"])
+                            s.d.act(.ZoomPicked)
+                        }
+                    }
+                    for _ in 0..30u64 { let _ = s.frame(16) }
+                    let over = s.over_picked()
+                    if !over.is_empty() { wrong.push("\n$w x $h, $open open, $how: $over") }
+                }
+            }
+        }
+        assert wrong == ""
+    }
+}

@@ -109,7 +109,11 @@ pub fn Desk.cut_text(mut d: Desk) -> str {
     move out
 }
 
-priv fn Desk.landing(d: Desk) -> pixel.Pt { d.plane(if board.holds(d.clear, d.hand.at) { d.hand.at } else { d.middle() }) }
+priv fn Desk.landing(d: Desk) -> pixel.Pt { if board.holds(d.clear, d.hand.at) { d.plane(d.hand.at) } else { d.free_spot() } }
+
+/// Where to put something when nobody points at a place. A bar may open at a side with it, so it goes half
+/// way across the page, not half way across what is clear now.
+pub fn Desk.free_spot(d: Desk) -> pixel.Pt { d.plane(pixel.pt(d.page.x * 0.5, d.middle().y)) }
 
 priv fn Desk.put_one(mut d: Desk, move i: board.Item) {
     pin(mut i, 0.5, 0.5, d.landing(), d.shown.measure)

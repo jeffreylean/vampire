@@ -66,7 +66,7 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
     let room = (right - start - 24.0 - state).min(380.0)
     let text = if room < size { "" } else { b.cut(name, size, BOOK, room) }
     let press = box(x, mid - r.max(22.0), start - x + b.wide(text, size, BOOK) + 24.0, r.max(22.0) * 2.0)
-    let back = if b.narrow() { box(0.0, 0.0, b.page.x, b.sides().0) } else { box(x, press.y, press.w + state, press.h) }
+    let back = if b.narrow() { box(0.0, 0.0, b.page.x, b.frame().0) } else { box(x, press.y, press.w + state, press.h) }
     p.fill(back, if b.narrow() { 0.0 } else { r }, b.palette.ground)
     let _ = b.tap(mut p, Tap { does: .Show { open: .Canvases }, label: "Canvases", box: press, tip: !(b.is_open(.Canvases)) }, .Bar)
     p.ring(dial(logo, r), r, 1.0, b.engraving())
@@ -181,7 +181,7 @@ priv fn Bars.offers(b: Bars, d: desk.Desk, left: f32) -> Option<Pane> {
     let p = Pane.new(.Offer)
     let side = TAP
     let (w, h) = (side * 6.0 + PAD * 2.0, side + PAD * 2.0)
-    let (top, _, bottom, _) = b.sides()
+    let (top, bottom) = b.frame()
     if at.x < 0.0 || at.y < 0.0 || at.x > b.page.x || at.y > b.page.y { return .None }
     let above = at.y + 18.0 + h > b.page.y - bottom - GAP
     let y = if above { at.y - 18.0 - h } else { at.y + 18.0 }.max(top + GAP)
@@ -241,8 +241,7 @@ priv fn Bars.message(b: Bars) -> Option<Pane> {
     let rows = b.measure.rows(0, 13.5, w - 44.0 - TAP, n.text)
     let shown = pixel.least(rows.len(), 4)
     let h = shown.to_f32() * 19.0 + 26.0
-    let (_, _, bottom, _) = b.sides()
-    let at = box(((b.page.x - w) * 0.5).round(), b.page.y - bottom - GAP - h, w, h)
+    let at = box(((b.page.x - w) * 0.5).round(), b.page.y - b.frame().1 - GAP - h, w, h)
     p.icon(.Undo, pixel.pt(at.x + 22.0, at.y + 13.0 + 9.5), 18.0, b.palette.dye(.Orange).word)
     for i in 0..shown {
         let line: str = n.text[rows[i].from..rows[i].to].clone()

@@ -151,6 +151,23 @@ test "fit, zoom to the selection and 100 percent move smoothly" {
     }
 }
 
+test "a bar that opens while something is brought into view doesn't hide it" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.d.go_to("a")
+        for bottom in [300.0f32, 500.0] {
+            let _ = h.tell(.Tick)
+            assert h.d.is_busy()
+            let _ = h.d.feed(.Size { w: 400.0, h: 800.0, top: 50.0, right: 0.0, bottom, left: 0.0 })
+        }
+        h.glide()
+        assert h.d.shown.box_of("a") is .Some(k) && near_pt(h.d.on_page(board.center(k)), 200.0, 175.0)
+        let was = h.d.view
+        let _ = h.d.feed(.Size { w: 400.0, h: 800.0, top: 50.0, right: 0.0, bottom: 0.0, left: 0.0 })
+        assert !h.d.is_busy() && h.d.view.cam == was.cam && h.d.view.k == was.k
+    }
+}
+
 test "a zoom asked for long after the last event moves as smoothly as any" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?

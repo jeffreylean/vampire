@@ -5,8 +5,9 @@ pub const ZOOM_MAX: f32 = 8.0
 
 priv const GLIDE_MS: f64 = 260.0
 
+/// `shows` is the part of the plane it is to end on, no closer than a zoom.
 @derive(Copy)
-struct Glide { from: pixel.View, to: pixel.View, since: Option<f64> }
+struct Glide { from: pixel.View, to: pixel.View, since: Option<f64>, shows: Option<(pixel.Box, f32)> = .None }
 
 /// The plane point under a point of the page.
 pub fn Desk.plane(d: Desk, p: pixel.Pt) -> pixel.Pt { pixel.pt(d.view.cam.x + p.x / d.view.k, d.view.cam.y + p.y / d.view.k) }
@@ -54,7 +55,19 @@ priv fn Desk.fitting(d: Desk, b: pixel.Box) -> f32 {
     ((d.clear.w - room * 2.0).max(40.0) / b.w.max(1.0)).min((d.clear.h - room * 2.0).max(40.0) / b.h.max(1.0))
 }
 
-fn Desk.glide_over(mut d: Desk, b: pixel.Box, most: f32) { d.glide_to(aimed(d.fitting(b).min(most).max(ZOOM_MIN), board.center(b), d.middle())) }
+fn Desk.glide_over(mut d: Desk, b: pixel.Box, most: f32) { d.glide = .Some(d.over(Glide { from: d.view, to: d.view, since: .None, shows: .Some((b, most)) })) }
+
+priv fn Desk.over(d: Desk, g: Glide) -> Glide {
+    let .Some((b, most)) = g.shows else { return g }
+    Glide { to: aimed(d.fitting(b).min(most).max(ZOOM_MIN), board.center(b), d.middle()), ..g }
+}
+
+/// The bars or the page have changed. What is about to be shown goes to the middle of what is clear now.
+fn Desk.size(mut d: Desk, page: pixel.Pt, clear: pixel.Box) {
+    d.page = page
+    d.clear = clear
+    if d.glide is .Some(g) { d.glide = .Some(d.over(g)) }
+}
 
 fn Desk.everything(d: Desk) -> Option<pixel.Box> { d.shown.bounds_of([s.item.id.clone() for s in d.shown.slots]) }
 

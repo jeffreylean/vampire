@@ -46,6 +46,24 @@ test "finding goes to each in turn, and Escape back to where it was" {
     }
 }
 
+test "words typed into what was found go there, and not into the search" {
+    provide { std.sys.Clock.Test } {
+        for w in [390.0f32, 1280.0] {
+            for by in ["mouse", "keys"] {
+                let s = sit(PAIR, w, 844.0)?
+                assert s.press("Find") && s.type("ball") && s.d.picked.contains("b") && s.field() == "find"
+                let _ = s.frame(1000)
+                s.b.ask(.Menu { at: s.over("b") }, mut s.d)
+                let _ = s.frame(16)
+                if by == "mouse" { assert s.press("Edit text") } else { s.push("Edit text") }
+                assert s.b.field() is .None && !s.type("Moth")
+                s.d.finish()
+                assert s.item("b").text == "Moth"
+            }
+        }
+    }
+}
+
 test "linking to an address, to a canvas, to a new one, and to nothing" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 1000.0)?

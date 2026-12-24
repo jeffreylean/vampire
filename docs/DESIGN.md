@@ -303,6 +303,10 @@ drawing, pointing and the buttons the browser exposes. The command wheel keeps u
 in place. When the light changes, only the shadow on the moon keeps moving. With reduced motion it
 goes straight to its new position.
 
+**What is found, put down, pasted or zoomed to** goes to the middle of what the bars leave clear, also those
+that are open just now: `Bars.sides` answers how much they cover, and the page tells the desk after each
+`tick`. A view that is on its way there follows when a bar opens or grows meanwhile.
+
 **Who has the keys** is one value in the bars. While a sheet or a menu is in front, it has them all; then
 one button of a bar, the search, or the canvas. What closes gives them back to the button that opened it,
 and what is remembered of a canvas goes when another is opened. What is typed in a field is kept however

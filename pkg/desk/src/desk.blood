@@ -144,8 +144,7 @@ pub fn Desk.feed(mut d: Desk, e: Event) -> bool needs { std.sys.Clock } {
             if d.doing is .Nudge { .. } { d.finish() }
         }
         .Size { w, h, top, right, bottom, left } => {
-            d.page = pixel.pt(w.max(1.0), h.max(1.0))
-            d.clear = pixel.Box { x: left, y: top, w: (w - left - right).max(1.0), h: (h - top - bottom).max(1.0) }
+            d.size(pixel.pt(w.max(1.0), h.max(1.0)), pixel.Box { x: left, y: top, w: (w - left - right).max(1.0), h: (h - top - bottom).max(1.0) })
         }
         .Tick => d.tick()
     }
