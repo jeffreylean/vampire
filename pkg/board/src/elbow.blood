@@ -1,0 +1,133 @@
+namespace board
+
+priv const CLEAR: f32 = 20.0
+priv const ROUND: f32 = 12.0
+
+@derive(Copy)
+struct Stub { at: pixel.Pt, clear: pixel.Pt, out: pixel.Pt, box: Option<pixel.Box> }
+
+priv fn Port.stub(p: Port, body: Option<Body>, box: pixel.Box, clear: f32) -> Stub {
+    let out: pixel.Pt = if p.out.x.abs() >= p.out.y.abs() { pixel.pt(if p.out.x < 0.0 { -1.0 } else { 1.0 }, 0.0) } else { pixel.pt(0.0, if p.out.y < 0.0 { -1.0 } else { 1.0 }) }
+    if body is .None { return Stub { at: p.at, clear: plus(p.at, out, clear), out, box: .None } }
+    let b = grown(box, clear)
+    let to = pixel.pt(if out.x > 0.0 { b.x + b.w } else if out.x < 0.0 { b.x } else { p.at.x }, if out.y > 0.0 { b.y + b.h } else if out.y < 0.0 { b.y } else { p.at.y })
+    Stub { at: p.at, clear: to, out, box: .Some(grown(box, (clear - 0.5).max(0.0))) }
+}
+
+/// Whether a level or upright segment goes through a box.
+priv fn cuts(box: Option<pixel.Box>, p: pixel.Pt, q: pixel.Pt) -> bool {
+    if box is .Some(b) { p.x.max(q.x) > b.x && p.x.min(q.x) < b.x + b.w && p.y.max(q.y) > b.y && p.y.min(q.y) < b.y + b.h } else { false }
+}
+
+priv fn cost(pts: [pixel.Pt; 6], s: Stub, t: Stub) -> f32 {
+    let sum: f32 = 0.0
+    let way = pixel.pt(0.0, 0.0)
+    for i in 1..6u64 {
+        let d = from_to(pts[i - 1], pts[i])
+        let l = d.x.abs() + d.y.abs()
+        if l < 0.01 { continue }
+        let turn = dot(way, d)
+        if way.x != 0.0 || way.y != 0.0 { sum += if turn < 0.0 { 5000.0 } else if turn == 0.0 { 30.0 } else { 0.0 } }
+        way = d
+        sum += l
+        if i > 1 && cuts(s.box, pts[i - 1], pts[i]) { sum += 5000.0 }
+        if i < 5 && cuts(t.box, pts[i - 1], pts[i]) { sum += 5000.0 }
+    }
+    sum
+}
+
+@derive(Copy)
+struct Way { pts: [pixel.Pt; 6], cost: f32 }
+
+priv fn Way.offer(mut w: Way, s: Stub, t: Stub, a: pixel.Pt, b: pixel.Pt, more: f32) {
+    let pts: [pixel.Pt; 6] = [s.at, s.clear, a, b, t.clear, t.at]
+    let c = cost(pts, s, t) + more
+    if c < w.cost { w = Way { pts, cost: c } }
+}
+
+priv fn lines_to_turn_on(a0: f32, a1: f32, b0: f32, b1: f32, clear: f32) -> [f32; 5] {
+    let mid = if a1 < b0 { (a1 + b0) * 0.5 } else if b1 < a0 { (b1 + a0) * 0.5 } else { (a0 + a1 + b0 + b1) * 0.25 }
+    [mid, a0 - clear, a1 + clear, b0 - clear, b1 + clear]
+}
+
+fn elbow(from: Grip, to: Grip, bend: f32) -> Wire {
+    let (a, b) = (from.bounds(), to.bounds())
+    let apart = (a.x - b.x - b.w).max(b.x - a.x - a.w).max(a.y - b.y - b.h).max(b.y - a.y - a.h)
+    let clear = if apart > 0.0 { (apart * 0.5).min(CLEAR) } else { CLEAR }
+    let (xs, ys) = (lines_to_turn_on(a.x, a.x + a.w, b.x, b.x + b.w, clear), lines_to_turn_on(a.y, a.y + a.h, b.y, b.y + b.h, clear))
+    let best = Way { pts: [from.aim; 6], cost: std.f32.MAX }
+    for p in from.ports {
+        for q in to.ports {
+            let (s, t) = (p.stub(from.body, a, clear), q.stub(to.body, b, clear))
+            let (c, d) = (s.clear, t.clear)
+            let upright = s.out.y.abs() * 6.0 + t.out.y.abs() * 6.0
+            best.offer(s, t, pixel.pt(d.x, c.y), pixel.pt(d.x, c.y), upright + 1.0)
+            best.offer(s, t, pixel.pt(c.x, d.y), pixel.pt(c.x, d.y), upright + 1.0)
+            for i in 0..5u64 {
+                let more = upright + if i == 0 { 0.0 } else { 1.0 }
+                best.offer(s, t, pixel.pt(xs[i], c.y), pixel.pt(xs[i], d.y), more)
+                best.offer(s, t, pixel.pt(c.x, ys[i]), pixel.pt(d.x, ys[i]), more)
+            }
+        }
+    }
+    bent(corners(best), bend)
+}
+
+priv fn Grip.bounds(g: Grip) -> pixel.Box { if g.body is .Some(b) { span(b.rim()) } else { pixel.Box { x: g.aim.x, y: g.aim.y, w: 0.0, h: 0.0 } } }
+
+priv fn corners(w: Way) -> Vec<pixel.Pt> {
+    let out: Vec<pixel.Pt> = [w.pts[0]]
+    for i in 1..6u64 {
+        let p = w.pts[i]
+        if far(from_to(out[out.len() - 1], p)) < 0.01 { continue }
+        if out.len() > 1 && (out[out.len() - 2].x == p.x && out[out.len() - 1].x == p.x || out[out.len() - 2].y == p.y && out[out.len() - 1].y == p.y) { out.truncate(out.len() - 1) }
+        out.push(p)
+    }
+    if out.len() == 1 { out.push(w.pts[0]) }
+    move out
+}
+
+/// How much of a bend leaves the segment from an end `a` to a corner `b` long enough for a head.
+priv fn held_back(a: pixel.Pt, b: pixel.Pt, side: pixel.Pt, bend: f32) -> f32 {
+    let d = from_to(a, b)
+    let spare = (far(d) - ROUND).max(0.0)
+    let along = dot(unit(d), side)
+    if along > 0.5 { bend.max(-spare) } else if along < -0.5 { bend.min(spare) } else { bend }
+}
+
+priv fn bent(move pts: Vec<pixel.Pt>, asked: f32) -> Wire {
+    let bend = asked
+    let first = unit(from_to(pts[0], pts[1]))
+    let side = aside(first)
+    if pts.len() == 2 && bend != 0.0 {
+        let step = (far(from_to(pts[0], pts[1])) * 0.25).min(CLEAR)
+        let (b, c) = (plus(pts[0], first, step), plus(pts[1], first, -step))
+        pts = [pts[0], b, b, c, c, pts[1]]
+    }
+    let edge: u64 = if pts.len() > 3 { 1 } else { 0 }
+    let at = edge
+    for i in edge..pts.len() - 1 - edge { if far(from_to(pts[i], pts[i + 1])) > far(from_to(pts[at], pts[at + 1])) { at = i } }
+    if edge == 1 {
+        side = aside(unit(from_to(pts[at], pts[at + 1])))
+        if dot(side, first) < 0.0 { side = pixel.pt(-side.x, -side.y) }
+        if at == 1 { bend = held_back(pts[0], pts[1], side, bend) }
+        if at + 3 == pts.len() { bend = held_back(pts[at + 2], pts[at + 1], side, bend) }
+        pts[at] = plus(pts[at], side, bend)
+        pts[at + 1] = plus(pts[at + 1], side, bend)
+    }
+    if pts.len() == 3 { side = pixel.pt(0.0, 0.0) }
+    let n = pts.len()
+    let path: Vec<pixel.Seg> = [.Move(pts[0])]
+    for i in 1..n - 1 {
+        let (u, v) = (from_to(pts[i], pts[i - 1]), from_to(pts[i], pts[i + 1]))
+        let r = ROUND.min(far(u) * 0.5).min(far(v) * 0.5)
+        let (p, q) = (plus(pts[i], unit(u), r), plus(pts[i], unit(v), r))
+        path.push(.Line(p))
+        path.push(.Cubic { b: plus(pts[i], from_to(pts[i], p), 0.4477), c: plus(pts[i], from_to(pts[i], q), 0.4477), p: q })
+    }
+    path.push(.Line(pts[n - 1]))
+    Wire {
+        path: move path, mid: middle(pts[at], pts[at + 1]), side
+        tail: Tip { at: pts[0], dir: unit(from_to(pts[1], pts[0])) }, head: Tip { at: pts[n - 1], dir: unit(from_to(pts[n - 2], pts[n - 1])) }
+    }
+}

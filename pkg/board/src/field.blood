@@ -1,0 +1,171 @@
+namespace board
+
+@derive(Copy, Eq, Show, std.EnumTag)
+pub enum Field {
+    Kind, X, Y, W, H, Turn, Z, Text, Hue, Fill, Dash, Width, Rough, Alpha, Size, Bold, Align, Group, Link, Lock, By
+    From, To, Route, Bend, Tail, Head, Pts, Nib, Src
+}
+
+/// `kinds` has a bit for each `Kind` with the field. A number is from `lo` to `hi`, kept to `places`
+/// decimals; a text has at most `hi` bytes.
+pub struct Row { field: Field, name: str, kinds: u32, lo: f64 = 0.0, hi: f64 = 0.0, places: u64 = 0 }
+
+priv const ALL: u32 = 0x3ff
+priv const SHAPES: u32 = 0x007
+priv const NOTE: u32 = 0x010
+priv const FRAME: u32 = 0x040
+priv const ARROW: u32 = 0x080
+priv const INK: u32 = 0x100
+priv const IMAGE: u32 = 0x200
+priv const WORDED: u32 = 0x0ff
+
+/// The furthest anything can be from the middle of the plane.
+pub const FAR: f64 = 1_000_000.0
+/// The highest layer that can be asked for on a canvas that has had none above it. A new item on top
+/// may go higher, up to `LAYER_TOP`, past which an `f32` skips whole numbers.
+pub const LAYER_MAX: f64 = 8_000_000.0
+const LAYER_TOP: f64 = 16_000_000.0
+pub const TEXT_MAX: f64 = 100_000.0
+pub const INK_MAX: u64 = 10_000
+
+fn Row.most(r: Row) -> f64 { if r.field is .Z { LAYER_TOP } else { r.hi } }
+
+pub const FIELDS: [Row; 30] = [
+    Row { field: .Kind, name: "kind", kinds: ALL }
+    Row { field: .X, name: "x", kinds: ALL - ARROW, lo: -FAR, hi: FAR, places: 2 }
+    Row { field: .Y, name: "y", kinds: ALL - ARROW, lo: -FAR, hi: FAR, places: 2 }
+    Row { field: .W, name: "w", kinds: ALL - ARROW - INK, lo: 0.0, hi: 100_000.0, places: 2 }
+    Row { field: .H, name: "h", kinds: ALL - ARROW - INK, lo: 0.0, hi: 100_000.0, places: 2 }
+    Row { field: .Turn, name: "turn", kinds: ALL - ARROW, lo: -6.2832, hi: 6.2832, places: 4 }
+    Row { field: .Z, name: "z", kinds: ALL, lo: -FAR, hi: LAYER_MAX, places: 3 }
+    Row { field: .Text, name: "text", kinds: WORDED, hi: TEXT_MAX }
+    Row { field: .Hue, name: "hue", kinds: ALL }
+    Row { field: .Fill, name: "fill", kinds: SHAPES + NOTE }
+    Row { field: .Dash, name: "dash", kinds: SHAPES + FRAME + ARROW }
+    Row { field: .Width, name: "width", kinds: SHAPES + ARROW + INK, lo: 0.0, hi: 100.0, places: 2 }
+    Row { field: .Rough, name: "rough", kinds: SHAPES + ARROW, lo: 0.0, hi: 2.0, places: 2 }
+    Row { field: .Alpha, name: "alpha", kinds: ALL, lo: 0.0, hi: 1.0, places: 2 }
+    Row { field: .Size, name: "size", kinds: WORDED, lo: 4.0, hi: 400.0, places: 2 }
+    Row { field: .Bold, name: "bold", kinds: WORDED }
+    Row { field: .Align, name: "align", kinds: WORDED }
+    Row { field: .Group, name: "group", kinds: ALL, hi: 256.0 }
+    Row { field: .Link, name: "link", kinds: ALL, hi: 2000.0 }
+    Row { field: .Lock, name: "lock", kinds: ALL }
+    Row { field: .By, name: "by", kinds: ALL, hi: 64.0 }
+    Row { field: .From, name: "from", kinds: ARROW }
+    Row { field: .To, name: "to", kinds: ARROW }
+    Row { field: .Route, name: "route", kinds: ARROW }
+    Row { field: .Bend, name: "bend", kinds: ARROW, lo: -10_000.0, hi: 10_000.0, places: 2 }
+    Row { field: .Tail, name: "tail", kinds: ARROW }
+    Row { field: .Head, name: "head", kinds: ARROW }
+    Row { field: .Pts, name: "pts", kinds: INK }
+    Row { field: .Nib, name: "nib", kinds: INK }
+    Row { field: .Src, name: "src", kinds: IMAGE, hi: 128.0 }
+]
+
+fn Pass.field(mut p: Pass, f: Field, mut a: Item, b: Item) {
+    let r = FIELDS[std.EnumTag.tag(f)]
+    match f {
+        .Kind => p.pick(r, mut a.kind, b.kind)
+        .X => p.num(r, mut a.x, b.x)
+        .Y => p.num(r, mut a.y, b.y)
+        .W => p.num(r, mut a.w, b.w)
+        .H => p.num(r, mut a.h, b.h)
+        .Turn => p.num(r, mut a.turn, b.turn)
+        .Z => p.num(r, mut a.z, b.z)
+        .Text => p.word(r, .Any, mut a.text, b.text)
+        .Hue => p.pick(r, mut a.hue, b.hue)
+        .Fill => p.pick(r, mut a.fill, b.fill)
+        .Dash => p.pick(r, mut a.dash, b.dash)
+        .Width => p.num(r, mut a.width, b.width)
+        .Rough => p.num(r, mut a.rough, b.rough)
+        .Alpha => p.num(r, mut a.alpha, b.alpha)
+        .Size => p.num(r, mut a.size, b.size)
+        .Bold => p.flag(r, mut a.bold, b.bold)
+        .Align => p.pick(r, mut a.align, b.align)
+        .Group => p.word(r, .Path, mut a.group, b.group)
+        .Link => p.word(r, .Link, mut a.link, b.link)
+        .Lock => p.flag(r, mut a.lock, b.lock)
+        .By => p.word(r, .Any, mut a.by, b.by)
+        .From => p.end(r, mut a.line.from, b.line.from)
+        .To => p.end(r, mut a.line.to, b.line.to)
+        .Route => p.pick(r, mut a.line.route, b.line.route)
+        .Bend => p.num(r, mut a.line.bend, b.line.bend)
+        .Tail => p.pick(r, mut a.line.tail, b.line.tail)
+        .Head => p.pick(r, mut a.line.head, b.line.head)
+        .Pts => p.points(r, mut a.ink.pts, b.ink.pts)
+        .Nib => p.pick(r, mut a.ink.nib, b.ink.nib)
+        .Src => p.word(r, .File, mut a.src, b.src)
+    }
+}
+
+/// A set of fields, a bit each.
+@derive(Copy, Eq, Show)
+pub struct Fields { bits: u32 }
+
+pub fn Fields.none() -> Fields { Fields { bits: 0 } }
+
+pub fn Fields.add(mut s: Fields, f: Field) { s.bits |= bit(f) }
+
+pub fn Fields.drop(mut s: Fields, f: Field) { s.bits &= ~bit(f) }
+
+pub fn Fields.has(s: Fields, f: Field) -> bool { s.bits & bit(f) != 0 }
+
+pub fn Fields.is_empty(s: Fields) -> bool { s.bits == 0 }
+
+priv fn bit(f: Field) -> u32 { 1u32 << std.EnumTag.tag(f).to_u32() }
+
+pub fn Kind.fields(k: Kind) -> Fields {
+    let out = Fields.none()
+    for r in FIELDS { if r.kinds >> std.EnumTag.tag(k).to_u32() & 1 == 1 { out.add(r.field) } }
+    out
+}
+
+/// What a `Pass` does with item `a`'s field and item `b`'s.
+@derive(Copy, Eq)
+enum Task {
+    /// `a` from the JSON at `node`.
+    Read
+    /// `b` as JSON after a comma, unless it is the same as `a` and `only_new` is on.
+    Write { only_new: bool }
+    /// `a` from `b`, brought to what it would be after a trip through JSON.
+    Take
+    /// Nothing but say if they differ.
+    Same
+    /// Nothing but say why `b` couldn't be read back.
+    Check
+}
+
+struct Pass { task: Task, node: std.json.DocNode, out: std.bytes.Bytes, why: str, differs: bool }
+
+enum Form { Any, Path, Link, File }
+
+/// The words for an enum in JSON.
+pub trait Word { fn at(i: u64) -> Option<(str, Self)>; }
+
+pub const KINDS: [(str, Kind); 10] = [("rect", .Rect), ("ellipse", .Ellipse), ("diamond", .Diamond), ("card", .Card), ("note", .Note), ("text", .Text), ("frame", .Frame), ("arrow", .Arrow), ("ink", .Ink), ("image", .Image)]
+pub const HUES: [(str, Hue); 8] = [("ink", .Ink), ("grey", .Grey), ("red", .Red), ("orange", .Orange), ("yellow", .Yellow), ("green", .Green), ("blue", .Blue), ("violet", .Violet)]
+priv const FILLS: [(str, Fill); 4] = [("none", .None), ("soft", .Soft), ("solid", .Solid), ("hatch", .Hatch)]
+priv const DASHES: [(str, pixel.Dash); 3] = [("solid", .Solid), ("dashed", .Dashed), ("dotted", .Dotted)]
+priv const ALIGNS: [(str, Align); 3] = [("left", .Left), ("center", .Center), ("right", .Right)]
+priv const ROUTES: [(str, Route); 3] = [("curve", .Curve), ("straight", .Straight), ("elbow", .Elbow)]
+priv const HEADS: [(str, Head); 6] = [("none", .None), ("fang", .Fang), ("open", .Open), ("dot", .Dot), ("ring", .Ring), ("bar", .Bar)]
+priv const NIBS: [(str, Nib); 2] = [("pen", .Pen), ("marker", .Marker)]
+
+impl Word for Kind { fn at(i: u64) -> Option<(str, Kind)> { if i < KINDS.len() { .Some(KINDS[i].clone()) } else { .None } } }
+impl Word for Hue { fn at(i: u64) -> Option<(str, Hue)> { if i < HUES.len() { .Some(HUES[i].clone()) } else { .None } } }
+impl Word for Fill { fn at(i: u64) -> Option<(str, Fill)> { if i < FILLS.len() { .Some(FILLS[i].clone()) } else { .None } } }
+impl Word for pixel.Dash { fn at(i: u64) -> Option<(str, pixel.Dash)> { if i < DASHES.len() { .Some(DASHES[i].clone()) } else { .None } } }
+impl Word for Align { fn at(i: u64) -> Option<(str, Align)> { if i < ALIGNS.len() { .Some(ALIGNS[i].clone()) } else { .None } } }
+impl Word for Route { fn at(i: u64) -> Option<(str, Route)> { if i < ROUTES.len() { .Some(ROUTES[i].clone()) } else { .None } } }
+impl Word for Head { fn at(i: u64) -> Option<(str, Head)> { if i < HEADS.len() { .Some(HEADS[i].clone()) } else { .None } } }
+impl Word for Nib { fn at(i: u64) -> Option<(str, Nib)> { if i < NIBS.len() { .Some(NIBS[i].clone()) } else { .None } } }
+
+pub fn word_for<T: Word + Eq>(x: T) -> str {
+    let i: u64 = 0
+    while Word.at<T>(i) is .Some(w) {
+        if w.1 == x { return w.0.clone() }
+        i += 1
+    }
+    ""
+}

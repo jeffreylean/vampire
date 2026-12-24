@@ -1,0 +1,97 @@
+namespace board
+
+struct Story { start: Board, mine: Board, now: Board, undo: Vec<Op>, undone: Board }
+
+@derive(Copy, Eq, Show)
+enum Law { TheirsStays, PlacesGoBack, MineGoes, AloneIsExact, IsTaken }
+
+const LAWS: [Law; 5] = [Law.TheirsStays, .PlacesGoBack, .MineGoes, .AloneIsExact, .IsTaken]
+
+fn Story.of(start: Board, mine: Board, now: Board, undo: Vec<Op>) -> Story { Story { start: start.clone(), mine: mine.clone(), now: now.clone(), undo: undo.clone(), undone: with(now, unsent(undo)) } }
+
+fn Story.broken(s: Story) -> Option<Law> {
+    for l in LAWS { if !s.keeps(l) { return .Some(l) } }
+    .None
+}
+
+fn Story.keeps(s: Story, l: Law) -> bool {
+    match l {
+        .TheirsStays => s.theirs_stays()
+        .PlacesGoBack => fewest_moves(s.start, s.mine).any { mine => fewest_moves(s.mine, s.now).any { theirs => s.places_go_back(mine, theirs) } }
+        .MineGoes => s.mine_goes()
+        .AloneIsExact => s.now != s.mine || s.undone == s.start
+        .IsTaken => why_not(unsent(s.undo), s.now).is_empty() && opened_again(s.undone) == .Some(s.undone.clone())
+    }
+}
+
+fn has(b: Board, id: str) -> bool { b.find(id) is .Some(_) }
+
+fn but_layer(f: Fields) -> Fields {
+    let out = f
+    out.drop(.Z)
+    out
+}
+
+fn Story.theirs_stays(s: Story) -> bool {
+    if s.now.title != s.mine.title && s.undone.title != s.now.title { return false }
+    for q in s.now.slots {
+        let was = s.mine.copy_of(q.item.id)
+        let theirs = but_layer(if was is .Some(w) { w.differs(q.item) } else { q.item.kind.fields() })
+        if theirs.is_empty() { continue }
+        let .Some(left) = s.undone.copy_of(q.item.id) else { return false }
+        if left.differs(q.item).bits & theirs.bits != 0 { return false }
+    }
+    s.mine.slots.all { q => has(s.now, q.item.id) || !has(s.undone, q.item.id) }
+}
+
+fn shared(a: Board, b: Board, but: Vec<str>) -> Vec<str> { [a.slots[s].item.id.clone() for s in a.order if has(b, a.slots[s].item.id) && !but.contains(a.slots[s].item.id)] }
+
+fn agree(a: Board, b: Board, but: Vec<str>) -> bool { shared(a, b, but) == shared(b, a, but) }
+
+fn fewest_moves(from: Board, to: Board) -> Vec<Vec<str>> {
+    let new = [s.item.id.clone() for s in from.slots if has(to, s.item.id) && item_at(to, s.item.id).z != s.item.z]
+    let out: Vec<Vec<str>> = []
+    for size in 0..=new.len() {
+        for mask in 0..1u64 << new.len().to_u32() {
+            if mask.popcount() != size { continue }
+            let some = [new[i].clone() for i in 0..new.len() if mask >> i.to_u32() & 1 == 1]
+            if agree(from, to, some) { out.push(move some) }
+        }
+        if out.len() > 0 { break }
+    }
+    move out
+}
+
+fn Story.places_go_back(s: Story, mine: Vec<str>, theirs: Vec<str>) -> bool {
+    let others = [q.item.id.clone() for q in s.start.slots if !has(s.mine, q.item.id) && has(s.now, q.item.id)]
+    others.append_cloned(theirs)
+    let back = [id.clone() for id in mine if !theirs.contains(id)]
+    agree(s.start, s.undone, others) && agree(s.now, s.undone, back)
+}
+
+fn Story.mine_goes(s: Story) -> bool {
+    if s.mine.title == s.now.title && s.undone.title != s.start.title { return false }
+    for q in s.mine.slots {
+        let is_only_mine = !has(s.start, q.item.id) && s.now.copy_of(q.item.id) is .Some(i) && but_layer(i.differs(q.item)).is_empty()
+        if is_only_mine && has(s.undone, q.item.id) { return false }
+    }
+    for q in s.start.slots {
+        let was = q.item
+        let .Some(mine) = s.mine.copy_of(was.id) else {
+            if !has(s.now, was.id) && !(s.undone.copy_of(was.id) is .Some(u) && but_layer(u.differs(was)).is_empty()) { return false }
+            continue
+        }
+        let .Some(now) = s.now.copy_of(was.id) else { continue }
+        let .Some(undone) = s.undone.copy_of(was.id) else { return false }
+        let (theirs, had, have) = (mine.differs(now), was.kind.fields(), mine.kind.fields())
+        let goes_back = was.kind != mine.kind && !theirs.has(.Kind) && theirs.bits & have.bits & ~had.bits == 0
+        if undone.kind != (if goes_back { was.kind } else { now.kind }) { return false }
+        let shared = had.bits & have.bits & undone.kind.fields().bits
+        let due = Fields { bits: if goes_back { had.bits & ~theirs.bits & ~(shared & ~was.differs(mine).bits) } else { shared & was.differs(mine).bits & ~theirs.bits } }
+        due.drop(.Kind)
+        let rest = Fields { bits: undone.kind.fields().bits & ~due.bits }
+        rest.drop(.Kind)
+        if undone.differs(was).bits & but_layer(due).bits != 0 || undone.differs(now).bits & but_layer(rest).bits != 0 { return false }
+    }
+    true
+}

@@ -1,0 +1,106 @@
+namespace board
+
+@derive(Copy, Eq, Show, std.EnumTag)
+pub enum Kind { Rect, Ellipse, Diamond, Card, Note, Text, Frame, Arrow, Ink, Image }
+
+@derive(Copy, Eq, Show)
+pub enum Hue { Ink, Grey, Red, Orange, Yellow, Green, Blue, Violet }
+
+@derive(Copy, Eq, Show)
+pub enum Fill { None, Soft, Solid, Hatch }
+
+@derive(Copy, Eq, Show)
+pub enum Align { Left, Center, Right }
+
+@derive(Copy, Eq, Show)
+pub enum Route { Curve, Straight, Elbow }
+
+@derive(Copy, Eq, Show)
+pub enum Head { None, Fang, Open, Dot, Ring, Bar }
+
+@derive(Copy, Eq, Show)
+pub enum Nib { Pen, Marker }
+
+/// One end of an arrow. It holds on to `id`, on the side it likes best or at `spot`, a share of the
+/// box's width and height. Without an id, or when that item is gone, it is at `last`.
+@derive(Eq, Show)
+pub struct End { id: str = "", spot: Option<pixel.Pt> = .None, last: Option<pixel.Pt> = .None }
+
+/// What only arrows have.
+@derive(Eq, Show)
+pub struct Line { from: End, to: End, route: Route, bend: f32, tail: Head, head: Head }
+
+/// What only ink has: x, y and pressure for each point, from the item's own x and y.
+@derive(Eq, Show)
+pub struct Ink { pts: Vec<f32>, nib: Nib }
+
+@derive(Eq, Show)
+pub struct Item {
+    id: str
+    kind: Kind
+    x: f32
+    y: f32
+    /// 0 is fitted to the text.
+    w: f32
+    h: f32
+    turn: f32
+    z: f32
+    text: str
+    hue: Hue
+    fill: Fill
+    dash: pixel.Dash
+    width: f32
+    rough: f32
+    alpha: f32
+    size: f32
+    bold: bool
+    align: Align
+    group: str
+    link: str
+    lock: bool
+    by: str
+    line: Line
+    ink: Ink
+    src: str
+}
+
+/// An item with every field at its kind's default.
+pub fn Item.new(id: str, kind: Kind) -> Item {
+    Item {
+        id: id.clone(), kind, x: 0.0, y: 0.0, w: 0.0, h: 0.0, turn: 0.0, z: 0.0, text: "", hue: .Ink
+        fill: if kind is .Note { .Soft } else { .None }
+        dash: .Solid, width: 2.0, rough: 0.0, alpha: 1.0, size: 16.0, bold: false
+        align: if kind.is_shape() { .Center } else { .Left }
+        group: "", link: "", lock: false, by: ""
+        line: Line { from: End {}, to: End {}, route: .Curve, bend: 0.0, tail: .None, head: .Fang }
+        ink: Ink { pts: [], nib: .Pen }
+        src: ""
+    }
+}
+
+pub fn Kind.is_shape(k: Kind) -> bool { k is .Rect | .Ellipse | .Diamond }
+
+/// Some of an item's fields: `has` are given here, `clear` go back to the kind's default. `item.id`
+/// says whose they are.
+@derive(Eq, Show)
+pub struct Patch { item: Item, has: Fields, clear: Fields }
+
+pub fn Patch.of(move item: Item, fields: Vec<Field>) -> Patch {
+    let has = Fields.none()
+    for f in fields { has.add(f) }
+    Patch { item: move item, has, clear: Fields.none() }
+}
+
+@derive(Eq, Show)
+pub enum Op {
+    /// Makes or wholly replaces. With `top` the item's own `z` is not used: a new item goes above
+    /// everything and one that was there keeps its layer.
+    Put { item: Item, top: bool }
+    Set { to: Patch }
+    Del { id: str }
+    Title { to: str }
+}
+
+/// One line of the log. `t` is Unix milliseconds.
+@derive(Eq, Show)
+pub struct Entry { n: u64, t: u64, by: str, turn: str, key: str, ops: Vec<Op> }

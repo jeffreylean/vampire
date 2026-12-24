@@ -1,0 +1,243 @@
+namespace board
+
+fn trip(ops: str) -> str {
+    try {
+        let e = Entry.read("{\"ops\":[$ops]}")?
+        let out = std.bytes.Bytes.new()
+        for o in e.ops { o.write(mut out) }
+        out.to_str() ?? "not text"
+    } catch { Bad { why } => why }
+}
+
+fn trip_put(item: str) -> str { trip("{\"op\":\"put\",\"item\":$item}") }
+
+test "every row of the field table is at its own place" {
+    for i in 0..FIELDS.len() { assert std.EnumTag.tag(FIELDS[i].field) == i }
+}
+
+test "an item comes back as it was written, field by field" {
+    for item in [
+        r#"{"id":"a.B-_9","kind":"rect","x":-12.5,"y":0.07,"w":100000,"h":3,"turn":-1.5708,"z":0,"text":"Hi \"you\"\n\ttab é 🦇","hue":"grey","fill":"hatch","dash":"dashed","width":3.25,"rough":1.5,"alpha":0.4,"size":20,"bold":true,"align":"left","group":"g1/g2","link":"https://a.b/c?d","lock":true,"by":"Claude"}"#
+        r#"{"id":"b","kind":"note","z":2.125,"fill":"none","link":"canvas:other"}"#
+        r#"{"id":"c","kind":"arrow","z":1,"hue":"violet","dash":"dotted","from":"a","to":{"id":"b","u":0.3333,"v":1},"route":"elbow","bend":-40,"tail":"ring","head":"none"}"#
+        r#"{"id":"d","kind":"arrow","z":1,"from":{"x":10,"y":-20.25},"to":{"id":"b","x":1,"y":2}}"#
+        r#"{"id":"e","kind":"arrow","z":1,"from":{"id":"b","u":0,"v":0.5,"x":1,"y":2}}"#
+        r#"{"id":"f","kind":"ink","x":5,"z":1,"pts":[0,0,0.5,1.25,-3,1],"nib":"marker"}"#
+        r#"{"id":"g","kind":"image","w":10,"h":20,"z":1,"src":"a1b2.png"}"#
+        r#"{"id":"h","kind":"diamond","z":1}"#
+        r#"{"id":"i","kind":"ellipse","z":1,"dash":"dotted"}"#
+        r#"{"id":"j","kind":"card","z":1,"hue":"red"}"#
+        r#"{"id":"k","kind":"text","z":1,"align":"right"}"#
+        r#"{"id":"l","kind":"frame","z":-3,"dash":"dashed"}"#
+    ] { assert trip_put(item) == "{\"op\":\"put\",\"item\":$item}" }
+}
+
+test "defaults go unwritten, and a put without a layer stays without" {
+    assert trip_put(r#"{"id":"a","fill":"none","size":16,"align":"center","w":null,"text":""}"#) == r#"{"op":"put","item":{"id":"a","kind":"rect"}}"#
+    assert trip_put(r#"{"id":"a","kind":"note","fill":"soft","z":4}"#) == r#"{"op":"put","item":{"id":"a","kind":"note","z":4}}"#
+}
+
+test "the other ops come back too, with null for a default" {
+    for op in [
+        r#"{"op":"set","id":"a","to":{"x":100,"hue":"ink","fill":null}}"#
+        r#"{"op":"set","id":"a","to":{"kind":"card","text":"","lock":false,"from":null}}"#
+        r#"{"op":"set","id":"a","to":{}}"#
+        r#"{"op":"del","id":"a"}"#
+        r#"{"op":"title","to":"Sign-in flow"}"#
+    ] { assert trip(op) == op }
+    assert trip(r#"{"op":"set","id":"a","to":{"x":null,"x":2}}"#) == r#"{"op":"set","id":"a","to":{"x":2}}"#
+}
+
+test "numbers are written short" {
+    assert trip_put(r#"{"id":"a","x":0.1234,"y":-0.001,"w":1e2,"h":7.999,"turn":0.12346,"z":1000000}"#) == r#"{"op":"put","item":{"id":"a","kind":"rect","x":0.12,"w":100,"h":8,"turn":0.1235,"z":1000000}}"#
+}
+
+test "an entry comes back, and one without a number is a request" {
+    let text = r#"{"n":41,"t":1766500000123,"by":"me","turn":"k3-19","key":"k3-19-0","ops":[{"op":"del","id":"a"},{"op":"title","to":"T"}]}"#
+    let e = Entry.read(text)?
+    let out = std.bytes.Bytes.new()
+    e.write(mut out)
+    assert out.to_str()? == text
+    assert Entry.read_all("[$text,$text]")?.len() == 2
+    let asked = Entry.read(r#"{"by":"me","turn":"a","key":"b","ops":[]}"#)?
+    assert asked.n == 0 && asked.t == 0 && asked.key == "b"
+}
+
+test "what is wrong is said in words to act on" {
+    let kinds = "rect, ellipse, diamond, card, note, text, frame, arrow, ink, image"
+    for pair in [
+        (r#"{"id":"auth","hue":"teal"}"#, r#"op 1: item "auth": "hue" is "teal"; it can be ink, grey, red, orange, yellow, green, blue, violet"#)
+        (r#"{"id":"a","kind":"box"}"#, "op 1: item \"a\": \"kind\" is \"box\"; it can be $kinds")
+        (r#"{"id":"a","w":-5}"#, r#"op 1: item "a": "w" is -5; it can be a number from 0 to 100000"#)
+        (r#"{"id":"a","x":1e999}"#, r#"op 1: item "a": "x" is 1e999; it can be a number from -1000000 to 1000000"#)
+        (r#"{"id":"a","z":20000000}"#, r#"op 1: item "a": "z" is 20000000; it can be a number from -1000000 to 8000000"#)
+        (r#"{"id":"a","x":"12"}"#, r#"op 1: item "a": "x" is "12"; it can be a number from -1000000 to 1000000"#)
+        (r#"{"id":"a","turn":45}"#, r#"op 1: item "a": "turn" is 45; it can be a number from -6.2832 to 6.2832"#)
+        (r#"{"id":"a","bold":1}"#, r#"op 1: item "a": "bold" is 1; it can be true or false"#)
+        (r#"{"id":"a","text":["b"]}"#, r#"op 1: item "a": "text" is ["b"]; it can be a text, at most 100000 bytes"#)
+        (r#"{"id":"a","link":"javascript:x"}"#, r#"op 1: item "a": "link" is "javascript:x"; it can be "", an address that starts with https://, http:// or mailto:, or canvas:<name>, at most 2000 bytes"#)
+        (r#"{"id":"a","group":"a//b"}"#, r#"op 1: item "a": "group" is "a//b"; it can be names of a-z A-Z 0-9 _ - . with / between them, at most 256 bytes"#)
+        (r#"{"id":"a","kind":"image","src":"../x"}"#, r#"op 1: item "a": "src" is "../x"; it can be a file's name of a-z A-Z 0-9 _ - . that doesn't start with a dot, at most 128 bytes"#)
+        (r#"{"id":"a","kind":"image","colour":1}"#, r#"op 1: item "a": an item of kind "image" has no "colour"; it has kind, x, y, w, h, turn, z, hue, alpha, group, link, lock, by, src"#)
+        (r#"{"id":"a","kind":"ink"}"#, r#"op 1: item "a": "pts" is missing; an "ink" needs at least one point"#)
+        (r#"{"id":"a","kind":"ink","pts":[1,2]}"#, r#"op 1: item "a": "pts" is [1,2]; it can be 1 to 10000 points, each an x, a y and a pressure from 0 to 1, all in one list"#)
+        (r#"{"id":"a b"}"#, r#"op 1: "id" is "a b"; it must be 1 to 64 of a-z A-Z 0-9 _ - ."#)
+        (r#"{"x":1}"#, r#"op 1: "id" is missing; it must be 1 to 64 of a-z A-Z 0-9 _ - ."#)
+        ("7", "op 1: the item is 7; it must be an object")
+    ] { assert trip_put(pair.0) == pair.1 }
+    for end in [r#""""#, "3", "{}", r#"{"id":"b","u":2,"v":0}"#, r#"{"id":"b","u":0.5}"#, r#"{"u":0,"v":0}"#, r#"{"x":1}"#, r#"{"id":"b","side":"top"}"#] {
+        assert trip_put("{\"id\":\"a\",\"kind\":\"arrow\",\"to\":$end}") == "op 1: item \"a\": \"to\" is $end; it can be an item's id, {\"id\", \"u\", \"v\"} with u and v from 0 to 1, or {\"x\", \"y\"}"
+    }
+    let good = r#"{"op":"del","id":"a"}"#
+    for pair in [
+        (r#"{"op":"set","id":"a","to":{"id":"b"}}"#, r#"op 2: item "a": "id" can't be changed"#)
+        (r#"{"op":"set","id":"a","to":{"hue":"teal"}}"#, r#"op 2: item "a": "hue" is "teal"; it can be ink, grey, red, orange, yellow, green, blue, violet"#)
+        (r#"{"op":"set","id":"a","to":4}"#, r#"op 2: "to" is 4; it must be an object of the fields to change"#)
+        (r#"{"op":"set","id":"a"}"#, r#"op 2: "to" is missing"#)
+        (r#"{"op":"del","ids":["a"]}"#, r#"op 2: a "del" has no "ids"; it has op, id"#)
+        (r#"{"op":"move"}"#, r#"op 2: "op" is "move"; it can be put, set, del, title"#)
+        (r#"{"id":"a"}"#, r#"op 2: "op" is missing; it can be put, set, del, title"#)
+        ("null", "op 2: it is null; it must be an object")
+    ] { assert trip("$good,${pair.0}") == pair.1 }
+}
+
+fn refused(text: [u8]) -> str {
+    try {
+        let _ = Entry.read(text)?
+        "taken"
+    } catch { Bad { why } => why }
+}
+
+test "bad entries are refused, never a trap" {
+    assert refused(b"NaN").contains("expected")
+    assert refused(b"").contains("expected")
+    assert refused([0xff, 0xfe, 0x00]).contains("expected")
+    assert refused(r#"{"ops":[{"op":"put","item":{"id":"a","x":NaN}}]}"#).contains("expected")
+    assert refused(r#"{"ops":[{"op":"put","item":{"id":"a","x":-Infinity}}]}"#).contains("expected")
+    assert refused("[]") == "an entry is []; it must be an object with n, t, by, turn, key, ops"
+    assert refused("{}") == "\"ops\" is missing"
+    assert refused(r#"{"ops":{}}"#) == "\"ops\" is {}; it must be a list"
+    assert refused(r#"{"n":-1,"ops":[]}"#) == "\"n\" is -1; it can be a whole number from 0"
+    assert refused(r#"{"key":5,"ops":[]}"#) == "\"key\" is 5; it can be a text of at most 64 bytes"
+    assert refused(r#"{"op":[]}"#) == "an entry has no \"op\"; it has n, t, by, turn, key, ops"
+    let deep = std.bytes.Bytes.new()
+    for _ in 0..100_000u64 { deep.push_byte('[') }
+    assert refused(deep).contains("expected")
+}
+
+fn canvas_error(text: str) -> str {
+    try {
+        let _ = Canvas.read(text)?
+        "taken"
+    } catch { Bad { why } => why }
+}
+
+fn deed_error(text: str) -> str {
+    try {
+        let _ = Deed.read(text)?
+        "taken"
+    } catch { Bad { why } => why }
+}
+
+test "a list that is missing or isn't one is refused, not taken as empty" {
+    for x in ["5", "\"x\"", "{\"a\":1}", "null", "true"] {
+        assert refused("{\"ops\":$x}") == "\"ops\" is $x; it must be a list"
+        assert canvas_error("{\"items\":$x}") == "\"items\" is $x; it must be a list"
+        assert deed_error("{\"title\":[\"\",\"\"],\"was\":$x}") == "\"was\" is $x; it must be a list"
+        assert deed_error("{\"title\":$x,\"was\":[]}") == "\"title\" is $x; it must be a list"
+    }
+    for x in ["[]", "[\"a\"]", "[\"a\",\"b\",\"c\"]", "[1,2]", "[\"a\",null]"] { assert deed_error("{\"title\":$x,\"was\":[]}") == "\"title\" is $x; it must be two texts" }
+    assert canvas_error("{}") == "\"items\" is missing" && deed_error("{\"title\":[\"\",\"\"]}") == "\"was\" is missing" && deed_error("{\"was\":[]}") == "\"title\" is missing"
+    assert canvas_error("{\"items\":[]}") == "taken" && deed_error("{\"title\":[\"a\",\"b\"],\"was\":[]}") == "taken"
+}
+
+test "a deed says which other items lay beside those it moved or took away, and on what layer" {
+    let del = "{\"before\":{\"id\":\"a\",\"kind\":\"rect\"},\"then\":{\"op\":\"del\",\"id\":\"a\"}}"
+    for (beside, why) in [
+        ("{\"b\":1,\"c\":2.5}", "taken"), ("5", "\"beside\" is 5; it must be an object of layers by id")
+        ("{\"b c\":1}", "\"id\" is \"b c\"; it must be 1 to 64 of a-z A-Z 0-9 _ - ."), ("{\"a\":1}", "\"beside\" has item \"a\", which the deed already has")
+        ("{\"b\":\"top\"}", "\"beside\" has item \"b\": \"z\" is \"top\"; it can be a number from -1000000 to 8000000")
+    ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[$del],\"beside\":$beside}") == why }
+}
+
+test "what it takes to undo one item doesn't grow with the canvas" {
+    let b = blank()
+    let _ = b.apply([.Put { item: Item.new("item-$k", .Rect), top: true } for k in 0..2000u64])
+    for ops in [b.drop(["item-1000"]), b.arrange(["item-1000"], .Front)] {
+        let (now, out) = (b.clone(), std.bytes.Bytes.new())
+        now.perform(ops).write(mut out)
+        assert out.len() < 1000
+    }
+}
+
+test "a deed says of each item once what became of it" {
+    let a = "\"before\":{\"id\":\"a\",\"kind\":\"rect\",\"z\":9000000}"
+    let gone = "{$a,\"then\":{\"op\":\"del\",\"id\":\"a\"}}"
+    for (was, why) in [
+        (gone.clone(), "taken"), ("$gone,$gone", "\"was\" has item \"a\" twice")
+        ("{$a,\"then\":{\"op\":\"del\",\"id\":\"b\"}}", "\"then\" is about item \"b\", \"before\" about \"a\"")
+        ("{$a,\"then\":{\"op\":\"set\",\"id\":\"b\",\"to\":{\"x\":1}}}", "\"then\" is about item \"b\", \"before\" about \"a\"")
+    ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[$was]}") == why }
+}
+
+test "a deed holds only a title that a canvas can have" {
+    let long = "x".repeat(TITLE_MAX + 1)
+    for t in ["[\"$long\",\"\"]", "[\"\",\"$long\"]"] { assert deed_error("{\"title\":$t,\"was\":[]}").ends_with("it can be a text of at most $TITLE_MAX bytes") }
+}
+
+test "a deed holds only items that keep the rules" {
+    let r = "{\"id\":\"a\",\"kind\":\"rect\",\"link\":\"javascript:x\"}"
+    assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"before\":$r,\"then\":{\"op\":\"del\",\"id\":\"a\"}}]}").starts_with("item \"a\": \"link\" is \"javascript:x\"; it can be ")
+}
+
+test "an error stays short, however long the name or the id it is about" {
+    let long = "x".repeat(200_000)
+    for op in [
+        "{\"op\":\"X\"}",
+        "{\"op\":\"del\",\"id\":\"X\"}",
+        "{\"op\":\"del\",\"id\":\"a\",\"X\":1}",
+        "{\"op\":\"set\",\"id\":\"X\",\"to\":{\"x\":\"no\"}}",
+        "{\"op\":\"set\",\"id\":\"a\",\"to\":{\"X\":1}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"X\",\"kind\":\"rect\"}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"X\",\"kind\":\"rect\",\"x\":\"no\"}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"rect\",\"X\":1}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"X\"}}",
+        "{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"rect\",\"text\":\"a\",\"from\":\"X\"}}"
+    ] {
+        let why = refused("{\"ops\":[${op.replace("X", long)}]}")
+        assert why != "taken" && why.len() < 700
+    }
+    let more = [
+        refused("{\"ops\":[],\"$long\":1}"),
+        refused("{\"ops\":[],\"$long\":1,\"$long\":1}"),
+        refused("{\"ops\":[],\"by\":\"$long\"}"),
+        canvas_error("{\"items\":[{\"id\":\"$long\",\"kind\":\"rect\",\"x\":\"no\"}]}"),
+        deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"$long\":1}]}")
+    ]
+    for why in more { assert why != "taken" && why.len() < 700 }
+}
+
+test "sizes have limits" {
+    let long = std.bytes.Bytes.new()
+    for _ in 0..100_001u64 { long.push_byte('a') }
+    let text = long.to_str()?
+    let why = trip_put("{\"id\":\"a\",\"text\":\"$text\"}")
+    assert why.starts_with("op 1: item \"a\": \"text\" is \"aaaa") && why.ends_with("a...; it can be a text, at most 100000 bytes") && why.len() < 200
+    let most: view str = text[1..]
+    assert !trip_put("{\"id\":\"a\",\"text\":\"$most\"}").contains("it can be")
+    assert trip_put("{\"id\":\"$most\"}").contains("it must be 1 to 64")
+    let ops = "{\"op\":\"del\",\"id\":\"a\"}"
+    for _ in 0..5000u64 { ops.push(",{\"op\":\"del\",\"id\":\"a\"}") }
+    assert trip(ops) == "there are 5001 ops; an entry has at most 5000"
+    let pts = "0,0,1"
+    for _ in 0..10_000u64 { pts.push(",0,0,1") }
+    assert trip_put("{\"id\":\"a\",\"kind\":\"ink\",\"pts\":[$pts]}").contains("1 to 10000 points")
+}
+
+test "a new item without a maker gets one, and one with a maker keeps it" {
+    let e = Entry.read("{\"by\":\"me\",\"turn\":\"t\",\"key\":\"k\",\"ops\":[{\"op\":\"put\",\"item\":{\"id\":\"a\",\"kind\":\"rect\"}},{\"op\":\"put\",\"item\":{\"id\":\"b\",\"kind\":\"rect\",\"by\":\"claude\"}}]}")?
+    let b = Board.new(pixel.Measure.even())
+    let _ = b.apply(stamp(e.ops.clone(), e.by))
+    assert (b.copy_of("a") ?? Item.new("", .Rect)).by == "me"
+    assert (b.copy_of("b") ?? Item.new("", .Rect)).by == "claude"
+}

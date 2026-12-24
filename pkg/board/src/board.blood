@@ -1,0 +1,305 @@
+namespace board
+
+/// An item and where it sits, before it is turned.
+pub struct Slot { item: Item, box: pixel.Box }
+
+pub struct Board {
+    title: str
+    slots: Vec<Slot>
+    /// Which slots, lowest first: by z, then id.
+    order: Vec<u64>
+    highest_ever: f32
+    /// Each id's slot.
+    at: Map<str, u64>
+    /// The arrows holding on to each id, whether it is here or not.
+    held: Map<str, Vec<str>>
+    measure: pixel.Measure
+}
+
+/// Two boards are the same when they show the same things in the same places.
+impl Eq for Board {
+    fn eq(a: Board, b: Board) -> bool {
+        if a.title != b.title || a.len() != b.len() { return false }
+        for i in 0..a.len() {
+            let s = a.slots[a.order[i]]
+            let t = b.slots[b.order[i]]
+            if s.item != t.item || s.box != t.box { return false }
+        }
+        true
+    }
+}
+
+pub fn Board.new(move measure: pixel.Measure) -> Board {
+    Board { title: "", slots: [], order: [], highest_ever: 0.0, at: Map.new(), held: Map.new(), measure: move measure }
+}
+
+pub fn Board.len(b: Board) -> u64 { b.slots.len() }
+
+/// The slot an id is in.
+pub fn Board.find(b: Board, id: str) -> Option<u64> { .Some(b.at.values_view()[b.at.index_of_opt(id)?]) }
+
+/// Where an item sits, before it is turned.
+pub fn Board.box_of(b: Board, id: str) -> Option<pixel.Box> { .Some(b.slots[b.find(id)?].box) }
+
+/// Do the ops, in order. Answers the ids that look different for it: those changed, made or gone,
+/// and the arrows that hold on to them.
+pub fn Board.apply(mut b: Board, ops: Vec<Op>) -> Vec<str> {
+    let moved: Set<str> = Set.new()
+    for o in ops {
+        match o {
+            .Put { item, top } => if is_id(item.id) {
+                let i = Item.new(item.id, item.kind)
+                let _ = i.take(item, item.kind.fields())
+                let was = b.find(item.id)
+                if top { i.z = if was is .Some(s) { b.slots[s].item.z } else { b.layer_on_top() } }
+                if was is .Some(s) && b.slots[s].item == i { continue }
+                b.put_unmeasured(move i)
+                moved.insert(item.id.clone())
+            }
+            .Set { to } => if b.find(to.item.id) is .Some(s) {
+                let i = b.slots[s].item.clone()
+                if i.patch(to) {
+                    b.put_unmeasured(move i)
+                    moved.insert(to.item.id.clone())
+                }
+            }
+            .Del { id } => if b.remove(id) { moved.insert(id.clone()) }
+            .Title { to } => b.title = to.clone()
+        }
+    }
+    b.settle(move moved)
+}
+
+priv fn Board.layer_on_top(b: Board) -> f32 {
+    let n = b.order.len()
+    if n == 0 { 0.0 } else { (b.slots[b.order[n - 1]].item.z + 1.0).floor().min(LAYER_TOP.to_f32()) }
+}
+
+/// Copy some fields from another item, those this one's kind has. Answers whether any was different.
+fn Item.take(mut i: Item, from: Item, fields: Fields) -> bool {
+    let doc = std.json.Doc.new()
+    let p = Pass.over(.Take, doc)
+    let its = i.kind.fields()
+    for r in FIELDS { if fields.has(r.field) && its.has(r.field) { p.field(r.field, mut i, from) } }
+    p.differs
+}
+
+fn Item.differs(i: Item, from: Item) -> Fields {
+    let doc = std.json.Doc.new()
+    let p = Pass.over(.Same, doc)
+    let a = i.clone()
+    let out = Fields.none()
+    for r in FIELDS {
+        p.differs = false
+        p.field(r.field, mut a, from)
+        if p.differs { out.add(r.field) }
+    }
+    out
+}
+
+fn Patch.kind_after(p: Patch, was: Kind) -> Kind { if p.has.has(.Kind) { p.item.kind } else if p.clear.has(.Kind) { .Rect } else { was } }
+
+/// Answers whether anything changed.
+fn Item.patch(mut i: Item, p: Patch) -> bool {
+    let kind = p.kind_after(i.kind)
+    let turned = kind != i.kind
+    if turned {
+        let next = Item.new(i.id, kind)
+        let keep = i.kind.fields()
+        keep.drop(.Kind)
+        let _ = next.take(i, keep)
+        i = move next
+    }
+    let given = i.take(p.item, p.has)
+    let clear = p.clear
+    clear.drop(.Kind)
+    let cleared = !clear.is_empty() && i.take(Item.new(i.id, kind), clear)
+    turned || given || cleared
+}
+
+priv fn Board.rank(b: Board, z: f32, id: str) -> u64 { b.rank_in(b.order, z, id) }
+
+priv fn Board.put_unmeasured(mut b: Board, move i: Item) {
+    let slot = b.find(i.id) ?? b.slots.len()
+    let z = i.z
+    b.highest_ever = b.highest_ever.max(z)
+    let id = i.id.clone()
+    if slot < b.slots.len() {
+        b.let_go(slot)
+        if b.slots[slot].item.z == z {
+            b.slots[slot].item = move i
+            b.hold(slot)
+            return
+        }
+        let was = b.rank(b.slots[slot].item.z, id)
+        let _ = b.order.try_remove(was)
+        b.slots[slot].item = move i
+    } else {
+        b.slots.push(Slot { item: move i, box: pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+        b.at.insert(id.clone(), slot)
+    }
+    let rank = b.rank(z, id)
+    b.order.insert(rank, slot) ?? ()
+    b.hold(slot)
+}
+
+priv fn Board.remove(mut b: Board, id: str) -> bool {
+    let .Some(slot) = b.find(id) else { return false }
+    b.let_go(slot)
+    let rank = b.rank(b.slots[slot].item.z, id)
+    let last = b.slots.len() - 1
+    if slot != last {
+        let mover = b.slots[last].item.id.clone()
+        let its = b.rank(b.slots[last].item.z, mover)
+        b.order[its] = slot
+        b.at.insert(move mover, slot)
+    }
+    let _ = b.order.try_remove(rank)
+    let _ = b.at.remove(id)
+    b.slots.swap(slot, last)
+    b.slots.truncate(last)
+    true
+}
+
+priv fn Board.hold(mut b: Board, slot: u64) {
+    if !(b.slots[slot].item.kind is .Arrow) { return }
+    let id = b.slots[slot].item.id.clone()
+    let ends = b.slots[slot].item.line.held()
+    for e in ends { b.held.push_entry(e.clone(), id.clone()) }
+}
+
+priv fn Board.let_go(mut b: Board, slot: u64) {
+    if !(b.slots[slot].item.kind is .Arrow) { return }
+    let id = b.slots[slot].item.id.clone()
+    let ends = b.slots[slot].item.line.held()
+    for e in ends {
+        let arrows = b.held.take_or_default(e)
+        arrows.retain { a => a != id }
+        if arrows.len() > 0 { b.held.insert(e.clone(), move arrows) }
+    }
+}
+
+priv fn Line.held(l: Line) -> Vec<str> {
+    let out: Vec<str> = []
+    if !l.from.id.is_empty() { out.push(l.from.id.clone()) }
+    if !l.to.id.is_empty() && l.to.id != l.from.id { out.push(l.to.id.clone()) }
+    move out
+}
+
+priv fn Board.settle(mut b: Board, move moved: Set<str>) -> Vec<str> {
+    let ids: Vec<str> = moved.items()
+    for i in 0..ids.len() {
+        if b.held.get_view(ids[i]) is .Some(arrows) { for a in arrows.view_of() { if moved.insert(a.clone()) { ids.push(a.clone()) } } }
+    }
+    for arrows in [false, true] {
+        for id in ids {
+            if b.find(id) is .Some(s) && b.slots[s].item.kind is .Arrow == arrows {
+                b.slots[s].box = if arrows { b.reach(b.slots[s].item) } else { b.slots[s].item.fit(b.measure) }
+            }
+        }
+    }
+    move ids
+}
+
+/// What a canvas showed at a time.
+pub fn replay(entries: Vec<Entry>, t: u64, move measure: pixel.Measure) -> Board {
+    let b = Board.new(move measure)
+    for e in entries {
+        if e.t > t { break }
+        let _ = b.apply(e.ops)
+    }
+    move b
+}
+
+priv fn named(ops: Vec<Op>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for o in ops {
+        match o {
+            .Put { item, top: _ } => out.insert(item.id.clone())
+            .Set { to } => out.insert(to.item.id.clone())
+            .Del { id } => out.insert(id.clone())
+            .Title { to: _ } => false
+        }
+    }
+    move out
+}
+
+/// What some ops did, kept for undoing them. It has each item once: in `was` if the ops named it, or in
+/// `beside`, with its layer, if it lay next to one that they moved or took away.
+pub struct Deed { changed: Vec<str>, priv was: Vec<Was>, priv beside: Map<str, f32>, title: (str, str) }
+
+/// An item before some ops and after them; `.None` where it wasn't there.
+pub struct Was { id: str, before: Option<Item>, after: Option<Item> }
+
+pub fn Board.copy_of(b: Board, id: str) -> Option<Item> { .Some(b.slots[b.find(id)?].item.clone()) }
+
+/// `apply`, keeping what it takes to undo it.
+pub fn Board.perform(mut b: Board, ops: Vec<Op>) -> Deed {
+    let was: Vec<Was> = []
+    for id in named(ops).items_view() { was.push(Was { id: id.clone(), before: b.copy_of(id), after: .None }) }
+    let title = b.title.clone()
+    let changed = b.apply(ops)
+    for w in mut was { w.after = b.copy_of(w.id) }
+    let beside = b.beside(was)
+    Deed { changed: move changed, was: move was, beside: move beside, title: (move title, b.title.clone()) }
+}
+
+priv fn given_back(before: Item, after: Item, now: Item) -> Fields {
+    let (had, have, theirs) = (before.kind.fields().bits, after.kind.fields().bits, now.differs(after).bits)
+    let mine = Fields { bits: before.differs(after).bits & ~theirs }
+    mine.drop(.Z)
+    if mine.has(.Kind) && theirs & ~had == 0 { return Fields { bits: (mine.bits | ~have) & had } }
+    mine.drop(.Kind)
+    Fields { bits: mine.bits & had & have & now.kind.fields().bits }
+}
+
+fn Board.is_as_made_but_for_layer(b: Board, w: Was) -> bool {
+    let .Some(s) = b.find(w.id) else { return false }
+    let .Some(after) = w.after else { return false }
+    let now = b.slots[s].item
+    w.before is .None && now == Item { z: now.z, ..after.clone() }
+}
+
+/// The ops that undo a deed on the board as it is now. Only what still is as the deed left it goes
+/// back, so nobody else's change is lost. To undo several, do the latest first and apply each
+/// before working out the next.
+pub fn Board.inverse(b: Board, d: Deed) -> Vec<Op> {
+    let out: Vec<Op> = []
+    let layers = b.layers_back(d)
+    for w in d.was {
+        let now = b.copy_of(w.id)
+        let .Some(before) = w.before else {
+            if b.is_as_made_but_for_layer(w) { out.push(.Del { id: w.id.clone() }) }
+            continue
+        }
+        let item = before.clone()
+        if layers.lookup(w.id) is .Some(z) { item.z = z }
+        let .Some(after) = w.after else {
+            if now is .None {
+                let _ = layers.remove(w.id)
+                out.push(.Put { item: move item, top: false })
+            }
+            continue
+        }
+        let .Some(n) = now else { continue }
+        let has = given_back(before, after, n)
+        if layers.remove(w.id) is .Some(z) && z != n.z { has.add(.Z) }
+        if !has.is_empty() { out.push(.Set { to: Patch { item: move item, has, clear: Fields.none() } }) }
+    }
+    let others = [s for s in b.order if layers.contains(b.slots[s].item.id)]
+    out.append_move(b.layers(others, [layers.lookup(b.slots[s].item.id) ?? 0.0 for s in others]))
+    if d.title.0 != d.title.1 && b.title == d.title.1 { out.push(.Title { to: d.title.0.clone() }) }
+    b.vouch(move out)
+}
+
+/// Make this board the same as `truth` again, given every id they may differ by: all that `apply`
+/// has answered for either since they were last the same.
+pub fn Board.reset_to(mut b: Board, truth: Board, ids: Vec<str>) -> Vec<str> {
+    let back: Vec<Op> = [.Title { to: truth.title.clone() }]
+    let done: Set<str> = Set.new()
+    for id in ids {
+        if !done.insert(id.clone()) { continue }
+        back.push(if truth.copy_of(id) is .Some(i) { .Put { item: move i, top: false } } else { .Del { id: id.clone() } })
+    }
+    b.apply(back)
+}

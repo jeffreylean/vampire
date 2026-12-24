@@ -1,0 +1,111 @@
+namespace board
+
+/// What is wrong with an entry or some JSON, for whoever wrote it. Ops are counted from 1.
+@derive(Eq, Show)
+pub struct Bad { why: str }
+
+pub const OPS_MAX: u64 = 5000
+/// The most a request may measure as JSON; the server reads no more than this.
+pub const ENTRY_BYTES: u64 = 8 * 1024 * 1024
+pub const TITLE_MAX: u64 = 200
+const NAME_MAX: u64 = 64
+
+const ID: str = "it must be 1 to $NAME_MAX of a-z A-Z 0-9 _ - ."
+
+/// An entry that can be read back, and leaves a canvas that can be.
+@derive(Eq, Show)
+pub struct Checked { priv e: Entry }
+
+pub fn Checked.entry(c: Checked) -> view Entry { c.e }
+
+/// `on` is the board the entry goes on next.
+pub fn Entry.check(move e: Entry, on: Board) -> Checked fails { Bad } {
+    e.keeps_rules()?
+    on.allows(e.ops)?
+    Checked { e: move e }
+}
+
+fn Board.vouch(b: Board, move ops: Vec<Op>) -> Vec<Op> {
+    let fault: Option<Bad> = try {
+        keep_rules(ops)?
+        b.allows(ops)?
+        .None
+    } catch { Bad { why } => .Some(Bad { why }) }
+    vouched(move ops, fault)
+}
+
+priv fn vouched(move ops: Vec<Op>, fault: Option<Bad>) -> Vec<Op>
+    requires fault is .None
+{ ops }
+
+priv fn Board.allows(b: Board, ops: Vec<Op>) fails { Bad } {
+    let kinds: Map<str, Option<Kind>> = Map.new()
+    for i in 0..ops.len() { try { b.allows_next(ops[i], mut kinds)? } catch { Bad { why } => fail Bad { why: "op ${i + 1}: $why" } } }
+}
+
+priv fn Board.allows_next(b: Board, o: Op, mut kinds: Map<str, Option<Kind>>) fails { Bad } {
+    match o {
+        .Put { item, top } => {
+            if !top { b.allows_layer(item)? }
+            kinds.insert(item.id.clone(), .Some(item.kind))
+        }
+        .Del { id } => kinds.insert(id.clone(), .None)
+        .Title { to: _ } => {}
+        .Set { to } => {
+            if to.has.has(.Z) { b.allows_layer(to.item)? }
+            let id = to.item.id
+            let here = kinds.get(id) ?? if b.find(id) is .Some(s) { .Some(b.slots[s].item.kind) } else { .None }
+            let .Some(was) = here else { return }
+            let kind = to.kind_after(was)
+            if kind is .Ink && !to.has.has(.Pts) && (!(was is .Ink) || to.clear.has(.Pts)) {
+                let is = if to.clear.has(.Pts) { "null" } else { "missing" }
+                fail Bad { why: "item \"$id\": \"pts\" is $is; an \"ink\" needs at least one point" }
+            }
+            kinds.insert(id.clone(), .Some(kind))
+        }
+    }
+}
+
+priv fn Board.allows_layer(b: Board, i: Item) fails { Bad } {
+    if i.z.to_f64() > b.layer_max() { fail Bad { why: "item \"${i.id}\": \"z\" is ${short(i.z.to_f64())}; it can be ${FIELDS[std.EnumTag.tag(Field.Z)].range()}" } }
+}
+
+fn Entry.keeps_rules(e: Entry) fails { Bad } {
+    check_length("by", e.by, NAME_MAX)?
+    check_length("turn", e.turn, NAME_MAX)?
+    check_length("key", e.key, NAME_MAX)?
+    if e.ops.len() > OPS_MAX { fail Bad { why: "there are ${e.ops.len()} ops; an entry has at most $OPS_MAX" } }
+    keep_rules(e.ops)?
+}
+
+priv fn keep_rules(ops: Vec<Op>) fails { Bad } { for i in 0..ops.len() { try { ops[i].keeps_rules()? } catch { Bad { why } => fail Bad { why: "op ${i + 1}: $why" } } } }
+
+fn Op.keeps_rules(o: Op) fails { Bad } {
+    match o {
+        .Put { item, top: _ } => item.keeps_rules(item.kind.fields())?
+        .Set { to } => {
+            for r in FIELDS { if to.has.has(r.field) && to.clear.has(r.field) { fail Bad { why: "item ${quoted(to.item.id)}: \"${r.name}\" is given and put back to its default; it can be one of the two" } } }
+            to.item.keeps_rules(to.has)?
+        }
+        .Del { id } => check_id(id)?
+        .Title { to } => check_length("to", to, TITLE_MAX)?
+    }
+}
+
+fn Item.keeps_rules(i: Item, has: Fields) fails { Bad } {
+    check_id(i.id)?
+    let doc = std.json.Doc.new()
+    let p = Pass.over(.Check, doc)
+    let spare = Item.new("", .Rect)
+    for r in FIELDS {
+        if !has.has(r.field) { continue }
+        p.field(r.field, mut spare, i)
+        if !p.why.is_empty() { fail Bad { why: "item \"${i.id}\": ${p.why}" } }
+    }
+}
+
+fn check_id(id: str) fails { Bad } { if !is_id(id) { fail Bad { why: "\"id\" is ${quoted(id)}; $ID" } } }
+
+fn check_length(name: str, text: str, most: u64) fails { Bad } { if text.len() > most { fail too_long(name, quoted(text), most) } }
+
+fn too_long(name: str, is: str, most: u64) -> Bad { Bad { why: "\"$name\" is $is; it can be a text of at most $most bytes" } }

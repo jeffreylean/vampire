@@ -1,0 +1,324 @@
+namespace board
+
+fn Pass.new(task: Task, node: std.json.DocNode) -> Pass { Pass { task, node, out: std.bytes.Bytes.new(), why: "", differs: false } }
+
+fn Pass.over(task: Task, doc: std.json.Doc) -> Pass { Pass.new(task, doc.root()) }
+
+fn Pass.refuse(mut p: Pass, name: str, is: str, can: str) { p.why = "\"$name\" is $is; it can be $can" }
+
+fn Pass.refuse_node(mut p: Pass, name: str, can: str) {
+    let is = shown(p.node)
+    p.refuse(name, is, can)
+}
+
+/// Whether a field that `differs` or not is written; if so its name has been.
+fn Pass.opens(mut p: Pass, name: str, differs: bool) -> bool {
+    if p.task is .Write { only_new: true } && !differs { return false }
+    p.out.push_str(",\"")
+    p.out.push_str(name)
+    p.out.push_str("\":")
+    true
+}
+
+fn Pass.num(mut p: Pass, r: Row, mut a: f32, b: f32) {
+    match p.task {
+        .Read => {
+            if number(p.node, r.lo, r.most(), r.places) is .Some(v) {
+                a = v
+                return
+            }
+            p.refuse_node(r.name, r.range())
+        }
+        .Write { only_new: _ } => if p.opens(r.name, a != b) { push_num(mut p.out, kept(b, a, r.lo, r.most(), r.places), r.places) }
+        .Take => {
+            let v = kept(b, a, r.lo, r.most(), r.places)
+            p.differs = p.differs || a != v
+            a = v
+        }
+        .Same => p.differs = p.differs || a != b
+        .Check => if std.f32.is_nan(b) { p.refuse(r.name, "NaN", r.range()) }
+    }
+}
+
+fn Row.range(r: Row) -> str { "a number from ${short(r.lo)} to ${short(r.hi)}" }
+
+fn Pass.flag(mut p: Pass, r: Row, mut a: bool, b: bool) {
+    match p.task {
+        .Read => if p.node.as_bool() is .Some(v) { a = v } else { p.refuse_node(r.name, "true or false") }
+        .Write { only_new: _ } => if p.opens(r.name, a != b) { p.out.push_str(if b { "true" } else { "false" }) }
+        .Take => {
+            p.differs = p.differs || a != b
+            a = b
+        }
+        .Same => p.differs = p.differs || a != b
+        .Check => {}
+    }
+}
+
+fn Pass.pick<T: Word + Eq + std.Clone>(mut p: Pass, r: Row, mut a: T, b: T) {
+    match p.task {
+        .Read => {
+            let s = p.node.as_str() ?? ""
+            let names: Vec<str> = []
+            while Word.at<T>(names.len()) is .Some(w) {
+                if w.0 == s {
+                    a = w.1.clone()
+                    return
+                }
+                names.push(w.0.clone())
+            }
+            let can = names_text(names)
+            p.refuse_node(r.name, can)
+        }
+        .Write { only_new: _ } => if p.opens(r.name, a != b) { std.json.push_str(mut p.out, word_for(b)) }
+        .Take => {
+            p.differs = p.differs || a != b
+            a = b.clone()
+        }
+        .Same => p.differs = p.differs || a != b
+        .Check => {}
+    }
+}
+
+fn Pass.word(mut p: Pass, r: Row, form: Form, mut a: str, b: str) {
+    let most = r.hi.to_u64()
+    match p.task {
+        .Read => if p.node.as_str() is .Some(s) { a = move s } else { p.refuse_node(r.name, form.can(most)) }
+        .Write { only_new: _ } => if p.opens(r.name, a != b) { std.json.push_str(mut p.out, b) }
+        .Take => if a != b {
+            p.differs = true
+            a = b.clone()
+        }
+        .Same => p.differs = p.differs || a != b
+        .Check => if b.len() > most || !b.is_empty() && !form.fits(b) { p.refuse(r.name, quoted(b), form.can(most)) }
+    }
+}
+
+priv fn Form.can(f: Form, most: u64) -> str {
+    let what = match f {
+        .Any => "a text"
+        .Path => "names of a-z A-Z 0-9 _ - . with / between them"
+        .Link => "\"\", an address that starts with https://, http:// or mailto:, or canvas:<name>"
+        .File => "a file's name of a-z A-Z 0-9 _ - . that doesn't start with a dot"
+    }
+    "$what, at most $most bytes"
+}
+
+priv fn Form.fits(f: Form, s: str) -> bool {
+    match f {
+        .Any => true
+        .Path => is_path(s)
+        .Link => s.starts_with("https://") || s.starts_with("http://") || s.starts_with("mailto:") || s.starts_with("canvas:") && is_name(s[7..])
+        .File => is_name(s) && !s.starts_with(".")
+    }
+}
+
+fn Pass.end(mut p: Pass, r: Row, mut a: End, b: End) {
+    match p.task {
+        .Read => {
+            let e = End {}
+            let n = p.node
+            if n.as_str() is .Some(id) {
+                if is_id(id) {
+                    a = End { id: move id }
+                    return
+                }
+            } else if n.is_object() && n.len() > 0 {
+                let it = n.fields()
+                let ok = true
+                while it.next(n) is .Some(f) { ok = ok && (f.key_eq("id") || f.key_eq("u") || f.key_eq("v") || f.key_eq("x") || f.key_eq("y")) }
+                if n.get("id") is .Some(id) {
+                    e.id = id.as_str() ?? ""
+                    ok = ok && is_id(e.id)
+                }
+                if n.get("u") is .Some(_) || n.get("v") is .Some(_) {
+                    e.spot = pair(n, "u", "v", 0.0, 1.0, 4)
+                    ok = ok && e.spot is .Some(_) && !e.id.is_empty()
+                }
+                if n.get("x") is .Some(_) || n.get("y") is .Some(_) {
+                    e.last = pair(n, "x", "y", -FAR, FAR, 2)
+                    ok = ok && e.last is .Some(_)
+                }
+                if ok {
+                    a = move e
+                    return
+                }
+            }
+            p.refuse_node(r.name, END)
+        }
+        .Write { only_new: _ } => if p.opens(r.name, a != b) { push_end(mut p.out, b.tidy()) }
+        .Take => {
+            let e = b.tidy()
+            p.differs = p.differs || a != e
+            a = move e
+        }
+        .Same => p.differs = p.differs || a != b
+        .Check => if !b.id.is_empty() && !is_id(b.id) || has_nan(b.spot) || has_nan(b.last) {
+            push_end(mut p.out, b)
+            let is = clipped(p.out)
+            p.refuse(r.name, is, END)
+        }
+    }
+}
+
+priv const END: str = "an item's id, {\"id\", \"u\", \"v\"} with u and v from 0 to 1, or {\"x\", \"y\"}"
+
+priv fn has_nan(p: Option<pixel.Pt>) -> bool { p is .Some(q) && std.f32.is_nan(q.x + q.y) }
+
+fn Pass.points(mut p: Pass, r: Row, mut a: Vec<f32>, b: Vec<f32>) {
+    match p.task {
+        .Read => {
+            let n = p.node
+            let ok = n.is_array()
+            let out: Vec<f32> = []
+            let it = n.elems()
+            while ok && it.next(n) is .Some(e) {
+                let press = out.len() % 3 == 2
+                if number(e, if press { 0.0 } else { -FAR }, if press { 1.0 } else { FAR }, 2) is .Some(v) { out.push(v) } else { ok = false }
+            }
+            if ok { a = move out } else { p.refuse_node(r.name, POINTS) }
+        }
+        .Write { only_new: _ } => if p.opens(r.name, a != b) { push_points(mut p.out, b) }
+        .Take => {
+            let out = tidy_points(b)
+            p.differs = p.differs || a != out
+            a = move out
+        }
+        .Same => p.differs = p.differs || a != b
+        .Check => if b.len() == 0 || b.len() % 3 != 0 || b.len() > INK_MAX * 3 || b.any({ v => std.f32.is_nan(v) }) {
+            push_points(mut p.out, b)
+            let is = clipped(p.out)
+            p.refuse(r.name, is, POINTS)
+        }
+    }
+}
+
+priv const POINTS: str = "1 to $INK_MAX points, each an x, a y and a pressure from 0 to 1, all in one list"
+
+priv fn push_points(mut out: std.bytes.Bytes, b: Vec<f32>) {
+    out.push_byte('[')
+    let pts = tidy_points(b)
+    for i in 0..pts.len() {
+        if i > 0 { out.push_byte(',') }
+        push_num(mut out, pts[i], 2)
+    }
+    out.push_byte(']')
+}
+
+/// A number as it is kept: whole hundredths and the like, so memory holds what a file would.
+fn tidy(v: f64, places: u64) -> f32 {
+    let k = SCALE[places]
+    // Adding zero turns -0 into 0.
+    ((v * k).round() / k + 0.0).to_f32()
+}
+
+priv const SCALE: [f64; 5] = [1.0, 10.0, 100.0, 1000.0, 10_000.0]
+
+fn End.tidy(e: End) -> End {
+    let out = End { id: e.id.clone() }
+    if e.spot is .Some(s) && !e.id.is_empty() { out.spot = .Some(pixel.pt(kept(s.x, 0.5, 0.0, 1.0, 4), kept(s.y, 0.5, 0.0, 1.0, 4))) }
+    if e.last is .Some(s) { out.last = .Some(pixel.pt(kept(s.x, 0.0, -FAR, FAR, 2), kept(s.y, 0.0, -FAR, FAR, 2))) }
+    move out
+}
+
+priv fn tidy_points(pts: Vec<f32>) -> Vec<f32> { [if i % 3 == 2 { kept(pts[i], 1.0, 0.0, 1.0, 2) } else { kept(pts[i], 0.0, -FAR, FAR, 2) } for i in 0..pts.len()] }
+
+priv fn kept(v: f32, fallback: f32, lo: f64, hi: f64, places: u64) -> f32 {
+    if std.f32.is_nan(v) { fallback } else { tidy(v.to_f64().max(lo).min(hi), places) }
+}
+
+priv fn number(n: std.json.DocNode, lo: f64, hi: f64, places: u64) -> Option<f32> {
+    if n.as_f64() is .Some(v) && v >= lo && v <= hi { .Some(tidy(v, places)) } else { .None }
+}
+
+priv fn pair(n: std.json.DocNode, x: str, y: str, lo: f64, hi: f64, places: u64) -> Option<pixel.Pt> {
+    let a = number(n.get(x)?, lo, hi, places)?
+    let b = number(n.get(y)?, lo, hi, places)?
+    .Some(pixel.pt(a, b))
+}
+
+fn push_num(mut out: std.bytes.Bytes, v: f32, places: u64) {
+    let k = SCALE[places].to_u64()
+    let n = (v.to_f64().abs() * SCALE[places]).round().to_u64()
+    if v < 0.0 && n > 0 { out.push_byte('-') }
+    out.push_u64(n / k)
+    let rest = n % k
+    while rest > 0 {
+        if rest == n % k { out.push_byte('.') }
+        rest *= 10
+        out.push_u64(rest / k)
+        rest %= k
+    }
+}
+
+priv fn push_end(mut out: std.bytes.Bytes, e: End) {
+    if e.id.is_empty() && e.last is .None {
+        out.push_str("null")
+        return
+    }
+    if e.spot is .None && e.last is .None {
+        std.json.push_str(mut out, e.id)
+        return
+    }
+    out.push_byte('{')
+    if !e.id.is_empty() {
+        out.push_str("\"id\":")
+        std.json.push_str(mut out, e.id)
+    }
+    if e.spot is .Some(s) {
+        out.push_str(",\"u\":")
+        push_num(mut out, s.x, 4)
+        out.push_str(",\"v\":")
+        push_num(mut out, s.y, 4)
+    }
+    if e.last is .Some(s) {
+        out.push_str(if e.id.is_empty() { "\"x\":" } else { ",\"x\":" })
+        push_num(mut out, s.x, 2)
+        out.push_str(",\"y\":")
+        push_num(mut out, s.y, 2)
+    }
+    out.push_byte('}')
+}
+
+fn short(v: f64) -> str {
+    let out = std.bytes.Bytes.new()
+    push_num(mut out, v.to_f32(), 4)
+    out.to_str() ?? ""
+}
+
+fn shown(n: std.json.DocNode) -> str { clipped(n.raw_bytes()) }
+
+fn quoted(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    clipped(out)
+}
+
+priv fn clipped(text: [u8]) -> str {
+    let raw = std.text.from_utf8_lossy(text)
+    if raw.len() <= 60 { return move raw }
+    let head: view str = raw[0..raw.floor_char_boundary(57)]
+    "$head..."
+}
+
+fn names_text(names: [str]) -> str {
+    let out = ""
+    for n in names {
+        if !out.is_empty() { out.push(", ") }
+        out.push(n)
+    }
+    move out
+}
+
+priv fn is_name(s: view str) -> bool {
+    let b: [u8] = s
+    for c in b { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') { return false } }
+    b.len() > 0
+}
+
+fn is_id(s: str) -> bool { s.len() <= 64 && is_name(s) }
+
+priv fn is_path(s: str) -> bool {
+    for part in s.split("/") { if !is_name(part) { return false } }
+    true
+}

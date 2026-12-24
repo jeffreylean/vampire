@@ -1,0 +1,115 @@
+namespace board
+
+/// Take items away. Arrows that held on to them stay, with loose ends where they last were.
+pub fn Board.drop(b: Board, ids: Vec<str>) -> Vec<Op> {
+    let gone: Set<str> = Set.new()
+    for id in ids { if b.find(id) is .Some(_) { gone.insert(id.clone()) } }
+    let out: Vec<Op> = []
+    let done: Set<str> = Set.new()
+    for id in gone.items_view() {
+        let .Some(arrows) = b.held.get_view(id) else { continue }
+        for a in arrows.view_of() {
+            if gone.contains(a) || !done.insert(a.clone()) { continue }
+            let .Some(s) = b.find(a) else { continue }
+            let i = b.slots[s].item.clone()
+            let w = b.wire_of(i)
+            let has = Fields.none()
+            if gone.contains(i.line.from.id) {
+                i.line.from = End { last: .Some(w.tail.at) }
+                has.add(.From)
+            }
+            if gone.contains(i.line.to.id) {
+                i.line.to = End { last: .Some(w.head.at) }
+                has.add(.To)
+            }
+            let now = b.wire_of(i)
+            if far(from_to(now.tail.at, w.tail.at)) > 0.02 {
+                i.line.from = b.pinned(i.line.from, w.tail.at)
+                has.add(.From)
+            }
+            if far(from_to(now.head.at, w.head.at)) > 0.02 {
+                i.line.to = b.pinned(i.line.to, w.head.at)
+                has.add(.To)
+            }
+            out.push(.Set { to: Patch { item: move i, has, clear: Fields.none() } })
+        }
+    }
+    for id in gone.items_view() { out.push(.Del { id: id.clone() }) }
+    b.vouch(move out)
+}
+
+priv fn Board.pinned(b: Board, e: End, at: pixel.Pt) -> End {
+    let .Some(s) = b.holder(e) else { return End { last: .Some(at), ..e.clone() } }
+    let (box, turn) = (b.slots[s].box, b.slots[s].item.turn)
+    let p = spin(at, center(box), -turn)
+    End { spot: .Some(pixel.pt(share(p.x - box.x, box.w), share(p.y - box.y, box.h))), ..e.clone() }
+}
+
+priv fn share(at: f32, side: f32) -> f32 { if side > 0.0 { (at / side).max(0.0).min(1.0) } else { 0.5 } }
+
+@derive(Copy, Eq, Show)
+pub enum Shift { Front, Back, Forward, Backward }
+
+/// Move items to another layer, keeping their own order. One step forward or backward is past the
+/// next item they overlap, so that something is seen to happen.
+pub fn Board.arrange(b: Board, ids: Vec<str>, to: Shift) -> Vec<Op> {
+    let picked = Vec.filled(b.slots.len(), false)
+    for id in ids { if b.find(id) is .Some(s) { picked[s] = true } }
+    let moving = [s for s in b.order if picked[s]]
+    let rest = [s for s in b.order if !picked[s]]
+    let .Some(box) = b.bounds_of(ids) else { return [] }
+    let under: u64 = match to {
+        .Front => rest.len()
+        .Back => 0
+        .Forward => {
+            let top = b.order.index_of(moving[moving.len() - 1]) ?? 0
+            let at: u64 = 0
+            while at < rest.len() && !((b.order.index_of(rest[at]) ?? 0) > top && meets(box, b.bounds(rest[at]))) { at += 1 }
+            if at == rest.len() { return [] }
+            at + 1
+        }
+        .Backward => {
+            let low = b.order.index_of(moving[0]) ?? 0
+            let at = rest.len()
+            while at > 0 && !((b.order.index_of(rest[at - 1]) ?? 0) < low && meets(box, b.bounds(rest[at - 1]))) { at -= 1 }
+            if at == 0 { return [] }
+            at - 1
+        }
+    }
+    let all: Vec<u64> = []
+    for i in 0..under { all.push(rest[i]) }
+    for s in moving { all.push(s) }
+    for i in under..rest.len() { all.push(rest[i]) }
+    if all == b.order { return [] }
+    let push: Push = if to is .Front || to is .Forward { .Above } else { .Below }
+    b.layers(all, b.numbered([b.slots[s].item.z for s in all], [if picked[s] { .Some(push) } else { .None } for s in all]))
+}
+
+fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {
+    let out: Vec<Op> = []
+    for i in 0..slots.len() {
+        let it = b.slots[slots[i]].item
+        if it.z == z[i] { continue }
+        let to = Item.new(it.id, it.kind)
+        to.z = z[i]
+        out.push(.Set { to: Patch.of(move to, [.Z]) })
+    }
+    b.vouch(move out)
+}
+
+/// Put a maker's name on the new items that have none. The page does this before it shows its own
+/// ops and the server before it logs anyone's, so both have the same items.
+pub fn stamp(move ops: Vec<Op>, by: str) -> Vec<Op> {
+    let out: Vec<Op> = []
+    for o in move ops {
+        match move o {
+            .Put { item, top } => {
+                let i = move item
+                if i.by.is_empty() { i.by = by.clone() }
+                out.push(.Put { item: move i, top })
+            }
+            other => out.push(move other)
+        }
+    }
+    move out
+}

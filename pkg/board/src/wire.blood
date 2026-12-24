@@ -1,0 +1,186 @@
+namespace board
+
+/// An end of an arrow: where it is, and which way a head drawn there points.
+@derive(Copy, Eq, Show)
+pub struct Tip { at: pixel.Pt, dir: pixel.Pt }
+
+/// `mid` is the point `bend` moves, one unit along `side` for each unit of bend; `side` is zero for
+/// an elbow with a single corner, which can't bend, and any elbow bends only as far as its ends
+/// allow. The label goes about `mid`.
+pub struct Wire { path: Vec<pixel.Seg>, tail: Tip, head: Tip, mid: pixel.Pt, side: pixel.Pt }
+
+@derive(Copy)
+struct Bow { a: pixel.Pt, b: pixel.Pt, c: pixel.Pt, d: pixel.Pt }
+
+fn Bow.at(q: Bow, t: f32) -> pixel.Pt {
+    let u = 1.0 - t
+    let (i, j, k, l) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+    pixel.pt(q.a.x * i + q.b.x * j + q.c.x * k + q.d.x * l, q.a.y * i + q.b.y * j + q.c.y * k + q.d.y * l)
+}
+
+@derive(Copy)
+struct Port { at: pixel.Pt, out: pixel.Pt }
+
+struct Grip { ports: Vec<Port>, aim: pixel.Pt, body: Option<Body>, chosen_by_hand: bool }
+
+priv const AXES: [pixel.Pt; 4] = [pixel.Pt { x: 1.0, y: 0.0 }, pixel.Pt { x: -1.0, y: 0.0 }, pixel.Pt { x: 0.0, y: 1.0 }, pixel.Pt { x: 0.0, y: -1.0 }]
+
+priv const LEAST_SEEN: f32 = 24.0
+
+priv const ROOM_FOR_AN_END: f32 = 120.0
+
+priv fn Grip.loose(p: pixel.Pt) -> Grip { Grip { ports: [Port { at: p, out: a } for a in AXES], aim: p, body: .None, chosen_by_hand: true } }
+
+priv fn Grip.on(b: Body, spot: Option<pixel.Pt>) -> Grip {
+    let c = center(b.box)
+    if spot is .Some(s) {
+        let p = spin(pixel.pt(b.box.x + b.box.w * s.x, b.box.y + b.box.h * s.y), c, b.turn)
+        let (dx, dy) = (s.x - 0.5, s.y - 0.5)
+        let out: pixel.Pt = if dx.abs() >= dy.abs() { pixel.pt(if dx < 0.0 { -1.0 } else { 1.0 }, 0.0) } else { pixel.pt(0.0, if dy < 0.0 { -1.0 } else { 1.0 }) }
+        let at = if b.depth(p) < 0.999 { p } else { b.edge(p) }
+        return Grip { ports: [Port { at, out: spin(out, pixel.pt(0.0, 0.0), b.turn) }], aim: at, body: .Some(b), chosen_by_hand: true }
+    }
+    let ports: Vec<Port> = []
+    for a in AXES {
+        let out = spin(a, pixel.pt(0.0, 0.0), b.turn)
+        ports.push(Port { at: b.edge(plus(c, out, 1.0)), out })
+    }
+    Grip { ports: move ports, aim: c, body: .Some(b), chosen_by_hand: false }
+}
+
+fn Board.holder(b: Board, e: End) -> Option<u64> { if b.find(e.id) is .Some(s) && !(b.slots[s].item.kind is .Arrow) { .Some(s) } else { .None } }
+
+/// What an end holds, or the point it was last at; `.None` when it has neither.
+priv fn Board.grip(b: Board, e: End) -> Option<Grip> {
+    if b.holder(e) is .Some(s) { return .Some(Grip.on(b.slots[s].body(), e.spot)) }
+    .Some(Grip.loose(e.last?))
+}
+
+priv fn Grip.beside(g: Grip, way: f32) -> Grip {
+    let half = if g.body is .Some(b) { b.box.w * 0.5 } else { 0.0 }
+    Grip.loose(pixel.pt(g.aim.x + (half + ROOM_FOR_AN_END) * way, g.aim.y))
+}
+
+priv fn Grip.holds(g: Grip, h: Grip) -> bool {
+    let .Some(b) = g.body else { return false }
+    if b.depth(h.aim) >= 1.0 { return false }
+    if h.body is .Some(c) { for p in c.rim() { if b.depth(p) > 1.0 { return false } } }
+    true
+}
+
+priv fn Grip.turn_in(mut g: Grip) {
+    for p in mut g.ports { p.out = pixel.pt(-p.out.x, -p.out.y) }
+    g.body = .None
+}
+
+pub fn Board.wire(b: Board, id: str) -> Option<Wire> {
+    let s = b.find(id)?
+    if b.slots[s].item.kind is .Arrow { .Some(b.wire_of(b.slots[s].item)) } else { .None }
+}
+
+/// The way an arrow would go that isn't on the board, such as one being drawn.
+pub fn Board.wire_of(b: Board, i: Item) -> Wire {
+    let l = i.line
+    let (from, to) = match (b.grip(l.from), b.grip(l.to)) {
+        (.Some(f), .Some(t)) => (f.clone(), t.clone())
+        (.Some(f), .None) => (f.clone(), f.beside(1.0))
+        (.None, .Some(t)) => (t.beside(-1.0), t.clone())
+        (.None, .None) => (Grip.loose(pixel.pt(0.0, 0.0)), Grip.loose(pixel.pt(ROOM_FOR_AN_END, 0.0)))
+    }
+    if from.body is .Some(own) && l.from.id == l.to.id { return own.loop_wire(from, to, l) }
+    let (inner, outer) = (from.holds(to), to.holds(from))
+    if l.route is .Straight { return straight(from, to, inner, outer, l.bend) }
+    if inner { from.turn_in() }
+    if outer { to.turn_in() }
+    if l.route is .Elbow { elbow(from, to, l.bend) } else { best_bow(from, to).wire(l.bend) }
+}
+
+priv fn Body.loop_wire(b: Body, from: Grip, to: Grip, l: Line) -> Wire {
+    let (w, h) = (b.box.w.max(1.0), b.box.h.max(1.0))
+    let f = if from.chosen_by_hand { from.clone() } else { Grip.on(b, .Some(pixel.pt(1.0, (28.0 / h).min(0.4)))) }
+    let t = if to.chosen_by_hand { to.clone() } else { Grip.on(b, .Some(pixel.pt(1.0 - (28.0 / w).min(0.4), 0.0))) }
+    if l.route is .Elbow { return elbow(f, t, l.bend) }
+    let (p, q) = (f.ports[0], t.ports[0])
+    let reach = (far(from_to(p.at, q.at)) * 0.6).max(72.0)
+    Bow { a: p.at, b: plus(p.at, p.out, reach), c: plus(q.at, q.out, reach), d: q.at }.wire(l.bend)
+}
+
+priv fn Bow.between(p: Port, q: Port) -> Bow {
+    let d = from_to(p.at, q.at)
+    let least = (far(d) * 0.5).min(36.0)
+    let (f, t) = ((dot(d, p.out).abs() * 0.5).max(least).min(220.0), (dot(d, q.out).abs() * 0.5).max(least).min(220.0))
+    Bow { a: p.at, b: plus(p.at, p.out, f), c: plus(q.at, q.out, t), d: q.at }
+}
+
+priv fn best_bow(from: Grip, to: Grip) -> Bow {
+    let best = Bow.between(from.ports[0], to.ports[0])
+    let least: f32 = std.f32.MAX
+    for p in from.ports {
+        for q in to.ports {
+            let c = Bow.between(p, q)
+            let (cost, was): (f32, pixel.Pt) = ((LEAST_SEEN - far(from_to(c.a, c.d))).max(0.0) * 20.0, c.a)
+            for i in 1..=8u64 {
+                let at = c.at(i.to_f32() / 8.0)
+                cost += far(from_to(was, at))
+                was = at
+                if i < 8 {
+                    if from.body is .Some(b) && b.depth(at) < 0.99 { cost += 200.0 }
+                    if to.body is .Some(b) && b.depth(at) < 0.99 { cost += 200.0 }
+                }
+            }
+            let across = dot(p.out, q.out)
+            cost *= if across.abs() < 0.5 { 1.12 } else if p.out.y.abs() > 0.7 { 1.04 } else { 1.0 }
+            if cost < least {
+                least = cost
+                best = c
+            }
+        }
+    }
+    best
+}
+
+priv fn Bow.wire(q: Bow, bend: f32) -> Wire {
+    let side = aside(unit(from_to(q.a, q.d)))
+    let (tail, head) = (Tip { at: q.a, dir: unit(from_to(q.b, q.a)) }, Tip { at: q.d, dir: unit(from_to(q.c, q.d)) })
+    let mid = plus(q.at(0.5), side, bend)
+    if bend == 0.0 { return Wire { path: [.Move(q.a), .Cubic { b: q.b, c: q.c, p: q.d }], tail, head, mid, side } }
+    let (ab, bc, cd) = (middle(q.a, q.b), middle(q.b, q.c), middle(q.c, q.d))
+    let hand = plus(pixel.pt(0.0, 0.0), from_to(middle(ab, bc), middle(bc, cd)), 0.5 + (bend.abs() / 80.0).min(0.5))
+    let (l, r) = (plus(mid, hand, -1.0), plus(mid, hand, 1.0))
+    Wire { path: [.Move(q.a), .Cubic { b: ab, c: l, p: mid }, .Cubic { b: r, c: cd, p: q.d }], tail, head, mid, side }
+}
+
+priv fn straight(from: Grip, to: Grip, inner: bool, outer: bool, bend: f32) -> Wire {
+    let side = aside(unit(from_to(from.aim, to.aim)))
+    let peak = plus(middle(from.aim, to.aim), side, bend * 2.0)
+    let (a, d) = if bend == 0.0 { (from.toward(to.aim), to.toward(from.aim)) } else { (from.toward(peak), to.toward(peak)) }
+    if inner { d = to.toward(a) } else if outer { a = from.toward(d) } else if dot(from_to(a, d), from_to(from.aim, to.aim)) <= 0.0 {
+        let q = best_bow(from, to)
+        a = q.a
+        d = q.d
+    }
+    side = aside(unit(from_to(a, d)))
+    let mid = plus(middle(a, d), side, bend)
+    if bend == 0.0 {
+        let way = unit(from_to(a, d))
+        return Wire { path: [.Move(a), .Line(d)], tail: Tip { at: a, dir: pixel.pt(-way.x, -way.y) }, head: Tip { at: d, dir: way }, mid, side }
+    }
+    peak = plus(middle(a, d), side, bend * 2.0)
+    let (b, c) = (plus(a, from_to(a, peak), 2.0 / 3.0), plus(d, from_to(d, peak), 2.0 / 3.0))
+    Wire { path: [.Move(a), .Cubic { b, c, p: d }], tail: Tip { at: a, dir: unit(from_to(b, a)) }, head: Tip { at: d, dir: unit(from_to(c, d)) }, mid, side }
+}
+
+priv fn Grip.toward(g: Grip, p: pixel.Pt) -> pixel.Pt { if g.body is .Some(b) && !g.chosen_by_hand { b.edge(p) } else { g.aim } }
+
+/// An arrow's label and where it goes.
+pub fn Board.label(b: Board, id: str) -> Option<Words> {
+    let w = b.wire(id)?
+    b.slots[b.find(id)?].item.label(w.mid, b.measure)
+}
+
+/// The box around an arrow's path and label, without its heads.
+fn Board.reach(b: Board, i: Item) -> pixel.Box {
+    let w = b.wire_of(i)
+    let box = span(flat(w.path))
+    if i.label(w.mid, b.measure) is .Some(l) { both(box, l.box) } else { box }
+}

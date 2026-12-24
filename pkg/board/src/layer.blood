@@ -1,0 +1,177 @@
+namespace board
+
+const NOTED_ON_EACH_SIDE: u64 = 8
+
+priv fn is_lower(z: f32, id: str, than: f32, other: str) -> bool { z < than || z == than && id < other }
+
+fn Board.rank_in(b: Board, order: Vec<u64>, z: f32, id: str) -> u64 {
+    std.slice.partition_point(order, { s => is_lower(b.slots[s].item.z, b.slots[s].item.id, z, id) })
+}
+
+priv fn Board.layer_of(b: Board, id: str) -> Option<f32> { .Some(b.slots[b.find(id)?].item.z) }
+
+fn Board.layer_max(b: Board) -> f64 { LAYER_MAX.max(b.highest_ever.to_f64()) }
+
+@derive(Copy)
+enum Push { Above, Below }
+
+fn Board.numbered(b: Board, move z: Vec<f32>, needs: Vec<Option<Push>>) -> Vec<f32> {
+    let (from, n): (u64, u64) = (0, z.len())
+    while from < n {
+        let .Some(push) = needs[from] else {
+            from += 1
+            continue
+        }
+        let (to, more): (u64, u64) = (from, 1)
+        loop {
+            while to < n && needs[to] is .Some(_) { to += 1 }
+            if b.fits(mut z, from, to) { break }
+            if push is .Above && to < n || from == 0 { to = std.num.min(n, to + more) } else { from -= std.num.min(from, more) }
+            more *= 2
+        }
+        from = to
+    }
+    move z
+}
+
+priv fn Board.fits(b: Board, mut z: Vec<f32>, from: u64, to: u64) -> bool {
+    let n = (to - from).to_f64()
+    let high = if to < z.len() { z[to].to_f64() } else if from > 0 { z[from - 1].to_f64() + n + 1.0 } else { n }
+    let low = if from > 0 { z[from - 1].to_f64() } else { high - n - 1.0 }
+    let (out, last): (Vec<f32>, f64) = ([], low)
+    for i in 1..=to - from {
+        let next = tidy((low + (high - low) * i.to_f64() / (n + 1.0)).max(-FAR).min(b.layer_max()), 3)
+        if next.to_f64() <= last || next.to_f64() >= high { return false }
+        out.push(next)
+        last = next.to_f64()
+    }
+    for i in 0..out.len() { z[from + i] = out[i] }
+    true
+}
+
+priv fn Was.is_moved_or_gone(w: Was) -> bool {
+    let .Some(before) = w.before else { return false }
+    !(w.after is .Some(after) && after.z == before.z)
+}
+
+fn Board.beside(b: Board, was: Vec<Was>) -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    if !was.any({ w => w.is_moved_or_gone() }) { return move out }
+    let named = Vec.filled(b.slots.len(), false)
+    for w in was { if b.find(w.id) is .Some(s) { named[s] = true } }
+    let rest = [s for s in b.order if !named[s]]
+    let near = Vec.filled(rest.len(), false)
+    for w in was {
+        if !w.is_moved_or_gone() { continue }
+        for i in [w.before.clone(), w.after.clone()] {
+            let .Some(i) = i else { continue }
+            let at = b.rank_in(rest, i.z, i.id)
+            for r in at - std.num.min(at, NOTED_ON_EACH_SIDE)..std.num.min(rest.len(), at + NOTED_ON_EACH_SIDE) { near[r] = true }
+        }
+    }
+    for r in 0..rest.len() { if near[r] { out.insert(b.slots[rest[r]].item.id.clone(), b.slots[rest[r]].item.z) } }
+    move out
+}
+
+priv struct Spot { id: str, old: f32, now: f32, mine: bool = false }
+
+priv fn lowest_first(mut spots: Vec<Spot>) { spots.sort_by { (a: Spot, b: Spot) -> Ordering => if is_lower(a.old, a.id, b.old, b.id) { .Less } else { .Greater } } }
+
+priv fn unmoved(mut spots: Vec<Spot>) -> Set<str> {
+    lowest_first(mut spots)
+    let n = spots.len()
+    let (after, rank) = ([i for i in 0..n], Vec.filled(n, 0u64))
+    after.sort_by { (a: u64, b: u64) -> Ordering => if is_lower(spots[a].now, spots[a].id, spots[b].now, spots[b].id) { .Less } else { .Greater } }
+    for r in 0..n { rank[after[r]] = r }
+    let none = n
+    let (fenwick, before, weight, heaviest) = (Vec.filled(n, none), Vec.filled(n, none), Vec.filled(n + 1, 0u64), none)
+    for i in 0..n {
+        let r = rank[i]
+        while r > 0 {
+            if weight[fenwick[r - 1]] > weight[before[i]] { before[i] = fenwick[r - 1] }
+            r &= r - 1
+        }
+        let (one, a_tie_is_mine) = (n + 1, if spots[i].mine { 1u64 } else { 0 })
+        let more_than_all_others = n * (one + 1) + 1
+        weight[i] = weight[before[i]] + if spots[i].old == spots[i].now { more_than_all_others } else { one + a_tie_is_mine }
+        if weight[i] > weight[heaviest] { heaviest = i }
+        r = rank[i]
+        while r < n {
+            if weight[i] > weight[fenwick[r]] { fenwick[r] = i }
+            r |= r + 1
+        }
+    }
+    let out: Set<str> = Set.new()
+    while heaviest != none {
+        out.insert(spots[heaviest].id.clone())
+        heaviest = before[heaviest]
+    }
+    move out
+}
+
+priv struct Moves { by_nobody: Vec<Spot>, by_me_alone: Set<str> }
+
+priv fn Board.moves(b: Board, d: Deed) -> Moves {
+    let (mine, since): (Vec<Spot>, Vec<Spot>) = ([], [])
+    d.beside.for_each { id, z => mine.push(Spot { id: id.clone(), old: z, now: z }) }
+    for w in d.was { if w.before is .Some(before) && w.after is .Some(after) { mine.push(Spot { id: w.id.clone(), old: before.z, now: after.z }) } }
+    let not_by_me = unmoved(mut mine)
+    for s in mine { if b.layer_of(s.id) is .Some(now) { since.push(Spot { id: s.id.clone(), old: s.now, now, mine: !not_by_me.contains(s.id) }) } }
+    for w in d.was { if w.before is .None && w.after is .Some(after) && b.layer_of(w.id) is .Some(now) { since.push(Spot { id: w.id.clone(), old: after.z, now }) } }
+    let not_since = unmoved(mut since)
+    let out = Moves { by_nobody: [], by_me_alone: Set.new() }
+    for s in mine {
+        let .Some(now) = b.layer_of(s.id) else { continue }
+        if !not_since.contains(s.id) { continue }
+        if not_by_me.contains(s.id) { out.by_nobody.push(Spot { now, ..s.clone() }) } else { out.by_me_alone.insert(s.id.clone()) }
+    }
+    move out
+}
+
+priv fn Board.seat(b: Board, rest: Vec<u64>, by_nobody: Vec<Spot>, i: Spot) -> u64 {
+    let over = std.slice.partition_point(by_nobody, { s => is_lower(s.old, s.id, i.old, i.id) })
+    let out = b.rank_in(rest, i.old, i.id)
+    if over > 0 { out = std.num.max(out, b.rank_in(rest, by_nobody[over - 1].now, by_nobody[over - 1].id) + 1) }
+    if over < by_nobody.len() { out = std.num.min(out, b.rank_in(rest, by_nobody[over].now, by_nobody[over].id)) }
+    out
+}
+
+fn Board.layers_back(b: Board, d: Deed) -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    if !d.was.any({ w => w.is_moved_or_gone() }) { return move out }
+    let moves = b.moves(d)
+    let (old, is_lifted) = ([s.item.z for s in b.slots], Vec.filled(b.slots.len(), false))
+    let back: Vec<Spot> = []
+    for w in d.was {
+        let here = b.find(w.id)
+        let .Some(before) = w.before else {
+            if here is .Some(s) && b.is_as_made_but_for_layer(w) { is_lifted[s] = true }
+            continue
+        }
+        if here is .Some(s) && w.after is .Some(after) {
+            if old[s] == after.z { old[s] = before.z }
+            if !moves.by_me_alone.contains(w.id) { continue }
+            is_lifted[s] = true
+        } else if here is .Some(_) || w.after is .Some(_) { continue }
+        back.push(Spot { id: w.id.clone(), old: before.z, now: b.layer_of(w.id) ?? before.z })
+    }
+    lowest_first(mut back)
+    let rest = [s for s in b.order if !is_lifted[s]]
+    let (all, needs, next): (Vec<Spot>, Vec<Option<Push>>, u64) = ([], [], 0)
+    let seats = [b.seat(rest, moves.by_nobody, i) for i in back]
+    for r in 0..=rest.len() {
+        while next < back.len() && seats[next] == r {
+            all.push(back[next].clone())
+            needs.push(.Some(if b.rank_in(rest, back[next].now, back[next].id) > r { .Below } else { .Above }))
+            next += 1
+        }
+        if r == rest.len() { break }
+        all.push(Spot { id: b.slots[rest[r]].item.id.clone(), old: old[rest[r]], now: b.slots[rest[r]].item.z })
+        needs.push(.None)
+    }
+    let old_fit = all.all { s => s.old.to_f64() <= b.layer_max() }
+    for i in 1..all.len() { old_fit = old_fit && is_lower(all[i - 1].old, all[i - 1].id, all[i].old, all[i].id) }
+    let z = if old_fit { [s.old for s in all] } else { b.numbered([s.now for s in all], needs) }
+    for i in 0..all.len() { if needs[i] is .Some(_) || z[i] != all[i].now { out.insert(all[i].id.clone(), z[i]) } }
+    move out
+}

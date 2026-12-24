@@ -1,0 +1,334 @@
+namespace board
+
+fn blank() -> Board { Board.new(pixel.Measure.even()) }
+
+fn ops(text: str) -> Vec<Op> fails { Bad } { Entry.read("{\"ops\":[$text]}")?.ops.clone() }
+
+fn item_at(b: Board, id: str) -> Item { b.copy_of(id) ?? Item.new("missing", .Rect) }
+
+fn box_at(b: Board, id: str) -> pixel.Box { b.box_of(id) ?? pixel.Box { x: 0.0, y: 0.0, w: -1.0, h: -1.0 } }
+
+fn stacked(b: Board) -> str { std.text.join([b.slots[s].item.id.clone() for s in b.order], " ") }
+
+fn check_books(b: Board) -> bool {
+    let fresh = blank()
+    let all: Vec<Op> = [.Title { to: b.title.clone() }]
+    for s in b.slots { all.push(.Put { item: s.item.clone(), top: false }) }
+    let _ = fresh.apply(all)
+    for i in 0..b.slots.len() { if b.find(b.slots[i].item.id) != Option.Some(i) { return false } }
+    b == fresh
+}
+
+test "put makes and replaces, and says what changed" {
+    let b = blank()
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"a","x":5,"text":"A"}},{"op":"put","item":{"id":"b","hue":"red"}}"#)?) == ["a", "b"]
+    assert stacked(b) == "a b"
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"a","y":7}}"#)?) == ["a"]
+    let a = item_at(b, "a")
+    assert a.x == 0.0 && a.y == 7.0 && a.text.is_empty() && stacked(b) == "a b"
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"a","y":7}}"#)?).len() == 0
+}
+
+test "set changes what it names, null takes it back, and nothing happens to what isn't there" {
+    let b = blank()
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","kind":"note","x":5,"fill":"solid"}}"#)?)
+    assert b.apply(ops(r#"{"op":"set","id":"a","to":{"y":9,"fill":null}}"#)?) == ["a"]
+    let a = b.slots[0].item
+    assert a.x == 5.0 && a.y == 9.0 && a.fill is .Soft
+    assert b.apply(ops(r#"{"op":"set","id":"a","to":{"y":9}},{"op":"set","id":"z","to":{"y":9}},{"op":"del","id":"z"}"#)?).len() == 0
+}
+
+test "a new kind keeps the fields it has and drops the rest" {
+    let b = blank()
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","x":5,"width":9,"text":"A"}},{"op":"set","id":"a","to":{"kind":"text","head":"dot"}},{"op":"set","id":"a","to":{"kind":"rect"}}"#)?)
+    let a = b.slots[0].item
+    assert a.x == 5.0 && a.text == "A" && a.width == 2.0 && a.line.head is .Fang
+}
+
+test "drawing order is by layer, then id" {
+    let b = blank()
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"c","z":1}},{"op":"put","item":{"id":"b","z":1}},{"op":"put","item":{"id":"a","z":2}},{"op":"put","item":{"id":"d"}}"#)?)
+    assert stacked(b) == "b c a d"
+    let _ = b.apply(ops(r#"{"op":"set","id":"a","to":{"z":-1}},{"op":"del","id":"c"}"#)?)
+    assert stacked(b) == "a b d" && check_books(b)
+}
+
+test "arrows are redone with what they hold, in whatever order they come" {
+    let b = blank()
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"w","kind":"arrow","from":"a","to":"b"}}"#)?) == ["w"]
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"a","w":100,"h":50}},{"op":"put","item":{"id":"b","x":300,"w":100,"h":50}}"#)?) == ["a", "b", "w"]
+    assert box_at(b, "w") == pixel.Box { x: 100.0, y: 25.0, w: 200.0, h: 0.0 }
+    assert b.apply(ops(r#"{"op":"set","id":"b","to":{"x":400}}"#)?) == ["b", "w"]
+    assert box_at(b, "w").w == 300.0
+    assert b.apply(ops(r#"{"op":"set","id":"w","to":{"to":{"x":150,"y":25}}},{"op":"set","id":"b","to":{"x":0}}"#)?) == ["w", "b"]
+    assert b.apply(ops(r#"{"op":"del","id":"a"}"#)?) == ["a", "w"]
+}
+
+test "a canvas comes back" {
+    let b = Board.new(pixel.Measure.even())
+    let _ = b.apply(Entry.read(r#"{"ops":[{"op":"title","to":"T"},{"op":"put","item":{"id":"b","text":"x"}},{"op":"put","item":{"id":"a","kind":"arrow","from":"b"}}]}"#)?.ops)
+    let out = std.bytes.Bytes.new()
+    b.write("t-1", 7, 1766500000123, mut out)
+    let c = Canvas.read(out)?
+    assert c.n == 7 && c.t == 1766500000123 && c.name == "t-1"
+    assert Board.of(move c, pixel.Measure.even()) == b
+}
+
+test "replay stops at its time" {
+    let log = Entry.read_all(r#"[{"n":1,"t":10,"ops":[{"op":"put","item":{"id":"a"}}]},{"n":2,"t":20,"ops":[{"op":"put","item":{"id":"b"}}]},{"n":3,"t":30,"ops":[{"op":"del","id":"a"}]}]"#)?
+    assert stacked(replay(log, 9, pixel.Measure.even())) == ""
+    assert stacked(replay(log, 20, pixel.Measure.even())) == "a b"
+    assert stacked(replay(log, 99, pixel.Measure.even())) == "b"
+}
+
+test "undo leaves alone what someone else did since" {
+    let b = blank()
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","x":1,"y":1,"hue":"red"}},{"op":"title","to":"One"}"#)?)
+    let mine = b.perform(ops(r#"{"op":"set","id":"a","to":{"x":2,"y":2}},{"op":"title","to":"Two"},{"op":"put","item":{"id":"b"}},{"op":"put","item":{"id":"c"}}"#)?)
+    let _ = b.apply(ops(r#"{"op":"set","id":"a","to":{"y":3,"hue":"blue"}},{"op":"title","to":"Three"},{"op":"set","id":"b","to":{"text":"mine now"}}"#)?)
+    let _ = b.apply(b.inverse(mine))
+    let a = item_at(b, "a")
+    assert a.x == 1.0 && a.y == 3.0 && a.hue is .Blue && b.title == "Three" && stacked(b) == "a b"
+}
+
+fn undone(start: str, mine: str, since: str) -> Item fails { Bad } {
+    let b = made("{\"id\":\"a\",$start}")?
+    let deed = b.perform(ops("{\"op\":\"set\",\"id\":\"a\",\"to\":{$mine}}")?)
+    let _ = b.apply(ops("{\"op\":\"set\",\"id\":\"a\",\"to\":{$since}}")?)
+    let _ = b.apply(b.inverse(deed))
+    item_at(b, "a")
+}
+
+fn one(fields: str) -> Item fails { Bad } { item_at(made("{\"id\":\"a\",$fields}")?, "a") }
+
+test "undoing a change of kind takes along nothing that somebody wrote since" {
+    let (text, to_rect) = (r#""kind":"text","x":5,"text":"hi""#, r#""kind":"rect","x":9,"dash":"dotted""#)
+    assert undone(text, to_rect, r#""hue":"blue""#)? == one(r#""kind":"text","x":5,"text":"hi","hue":"blue""#)?
+    assert undone(text, to_rect, r#""fill":"soft","width":4"#)? == one(r#""kind":"rect","x":5,"text":"hi","align":"left","dash":"dotted","fill":"soft","width":4"#)?
+    let (rect, to_ink) = (r#""w":80,"h":80"#, r#""kind":"ink","pts":[0,0,1]"#)
+    assert undone(rect, to_ink, r#""x":3"#)? == one(r#""x":3,"w":80,"h":80"#)?
+    assert undone(rect, to_ink, r#""pts":[0,0,1,9,9,1]"#)? == one(r#""kind":"ink","pts":[0,0,1,9,9,1]"#)?
+    assert undone(rect, to_ink, r#""kind":"note","text":"yo""#)? == one(r#""kind":"note","text":"yo""#)?
+}
+
+test "an undo puts nothing on another layer" {
+    let high = r#"{"id":"a","z":5},{"id":"mid","z":7},{"id":"top","z":1000000}"#
+    let four = r#"{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"}"#
+    for q in [
+        (high.clone(), r#"{"op":"set","id":"a","to":{"x":10}},{"op":"put","item":{"id":"new"}}"#, "", "a mid top")
+        (high.clone(), r#"{"op":"del","id":"mid"},{"op":"put","item":{"id":"new"}}"#, "", "a mid top")
+        (high.clone(), r#"{"op":"set","id":"a","to":{"z":9}}"#, r#"{"op":"set","id":"mid","to":{"z":3}},{"op":"set","id":"top","to":{"z":4}}"#, "a mid top")
+        (four.clone(), r#"{"op":"del","id":"b"}"#, r#"{"op":"set","id":"a","to":{"z":7}},{"op":"set","id":"d","to":{"z":8}},{"op":"set","id":"c","to":{"z":9}}"#, "a b d c")
+        (four.clone(), r#"{"op":"set","id":"d","to":{"z":-1}}"#, r#"{"op":"put","item":{"id":"e"}}"#, "a b c d e")
+        (four.clone(), r#"{"op":"set","id":"b","to":{"z":-1}}"#, r#"{"op":"set","id":"b","to":{"z":4}}"#, "a c d b")
+        (r#"{"id":"a","z":1},{"id":"b","z":3}"#, r#"{"op":"set","id":"b","to":{"z":2}}"#, r#"{"op":"put","item":{"id":"c","z":2.5}}"#, "a b c")
+    ] {
+        let b = made(q.0)?
+        let mine = b.perform(ops(q.1)?)
+        let _ = b.apply(ops(q.2)?)
+        let _ = b.apply(b.inverse(mine))
+        assert stacked(b) == q.3 && check_books(b)
+    }
+}
+
+fn heap(items: [(str, u64)]) -> Board fails { Bad } { made(std.text.join([ "{\"id\":\"$id\",\"z\":$z,\"w\":50,\"h\":50}" for (id, z) in items ], ","))? }
+
+test "an undo puts nothing over what it lay under all along, also when all layers are other ones now" {
+    let b = heap([("p", 6), ("q", 7), ("t", 7), ("u", 8), ("v", 9)])?
+    let mine = b.perform(b.arrange(["p"], .Forward))
+    assert stacked(b) == "q p t u v"
+    let _ = b.apply(b.drop(["q"]))
+    let _ = b.apply(b.inverse(mine))
+    assert stacked(b) == "p t u v"
+
+    let c = heap([("p", 6), ("q", 7), ("t", 7), ("u", 8), ("v", 9)])?
+    let gone = c.perform(c.drop(["p"]))
+    let _ = c.apply(ops(r#"{"op":"set","id":"q","to":{"z":0}},{"op":"set","id":"u","to":{"z":1}},{"op":"set","id":"t","to":{"z":2}},{"op":"set","id":"v","to":{"z":3}}"#)?)
+    let _ = c.apply(c.drop(["q"]))
+    let _ = c.apply(c.inverse(gone))
+    assert stacked(c) == "u p t v"
+}
+
+test "an undo still puts an item back when it can't be told whether that one or another was moved since, or that it was lifted over something newer" {
+    let b = heap([("a", 0), ("b", 1), ("c", 2)])?
+    let mine = b.perform(b.arrange(["a"], .Front))
+    let _ = b.apply(ops(r#"{"op":"set","id":"b","to":{"z":11}},{"op":"set","id":"a","to":{"z":12}},{"op":"set","id":"c","to":{"z":13}}"#)?)
+    let _ = b.apply(b.inverse(mine))
+    assert stacked(b) == "a b c"
+
+    let c = heap([("a", 0), ("b", 1)])?
+    let to_front = c.perform(c.arrange(["a"], .Front))
+    let _ = c.apply(ops(r#"{"op":"put","item":{"id":"n","w":50,"h":50}}"#)?)
+    let _ = c.apply(c.arrange(["a"], .Front))
+    let _ = c.apply(c.inverse(to_front))
+    assert stacked(c) == "a b n"
+}
+
+test "a redo takes along no order that others made after an undo that had no room" {
+    let b = heap([("a", 0), ("b", 0), ("c", 0), ("d", 0), ("e", 0)])?
+    let mine = b.perform(b.arrange(["b"], .Front))
+    let _ = b.apply(ops(std.text.join([ "{\"op\":\"set\",\"id\":\"$id\",\"to\":{\"z\":$z}}" for (id, z) in [("a", 5u64), ("c", 5), ("d", 5), ("e", 5), ("b", 6)] ], ","))?)
+    let undo = b.perform(b.inverse(mine))
+    assert stacked(b) == "a b c d e"
+    let _ = b.apply(b.arrange(["c"], .Forward))
+    let _ = b.apply(b.inverse(undo))
+    assert stacked(b) == "a d c e b"
+}
+
+test "an item I made goes when all I did is undone, also if it has another layer now" {
+    let b = heap([("a", 0), ("b", 0), ("c", 0), ("t", 1)])?
+    let made_n = b.perform(ops(r#"{"op":"put","item":{"id":"n","w":50,"h":50}}"#)?)
+    let c_back = b.perform(b.arrange(["c"], .Backward))
+    let n_back = b.perform(b.arrange(["n"], .Back))
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"k","w":50,"h":50}}"#)?)
+    for deed in [n_back, c_back, made_n] { let _ = b.apply(b.inverse(deed)) }
+    assert stacked(b) == "a b c t k"
+}
+
+test "undoing twice in turn goes all the way back, and undoing the undo comes forward" {
+    let b = blank()
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","x":1}}"#)?)
+    let start = b.clone()
+    let one = b.perform(ops(r#"{"op":"set","id":"a","to":{"x":2}}"#)?)
+    let two = b.perform(ops(r#"{"op":"set","id":"a","to":{"x":3}},{"op":"del","id":"a"}"#)?)
+    let end = b.clone()
+    let back_two = b.perform(b.inverse(two))
+    let back_one = b.perform(b.inverse(one))
+    assert b == start
+    let _ = b.apply(b.inverse(back_one))
+    let _ = b.apply(b.inverse(back_two))
+    assert b == end
+}
+
+struct Dice { at: u64 }
+
+@overflow(wrap)
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.at = d.at * 6364136223846793005 + 1442695040888963407
+    (d.at >> 33) % n
+}
+
+fn Dice.float(mut d: Dice, reach: f32) -> f32 { (d.roll(20001).to_f32() / 10000.0 - 1.0) * reach }
+
+fn Dice.id(mut d: Dice) -> str { "i${d.roll(9)}" }
+
+fn Dice.end(mut d: Dice) -> End {
+    let e = End {}
+    if d.roll(4) > 0 { e.id = d.id() }
+    if !e.id.is_empty() && d.roll(3) == 0 { e.spot = .Some(pixel.pt(d.float(1.0).abs(), d.float(1.0).abs())) }
+    if d.roll(3) == 0 { e.last = .Some(pixel.pt(d.float(500.0), d.float(500.0))) }
+    move e
+}
+
+fn Dice.item(mut d: Dice) -> Item {
+    let i = Item.new(d.id(), KINDS[d.roll(10)].1)
+    i.x = d.float(500.0)
+    i.y = d.float(500.0)
+    i.w = d.float(200.0).max(0.0)
+    i.h = d.float(200.0).max(0.0)
+    if d.roll(3) == 0 { i.turn = d.float(3.0) }
+    i.z = d.roll(4).to_f32()
+    i.text = ["", "Auth", "Auth\nChecks the token and more", "a b\n\nc"][d.roll(4)].clone()
+    i.hue = HUES[d.roll(8)].1
+    i.width = d.float(9.0).abs()
+    i.size = 10.0 + d.float(5.0)
+    i.bold = d.roll(2) == 0
+    i.lock = d.roll(5) == 0
+    i.group = ["", "g", "g/h"][d.roll(3)].clone()
+    i.line = Line { from: d.end(), to: d.end(), route: [Route.Curve, .Straight, .Elbow][d.roll(3)], bend: d.float(60.0).max(0.0), tail: .None, head: .Dot }
+    for _ in 0..d.roll(5) + 1 { for v in [d.float(90.0), d.float(90.0), d.float(1.0)] { i.ink.pts.push(v) } }
+    move i
+}
+
+fn Dice.op(mut d: Dice) -> Op {
+    match d.roll(8) {
+        0 => .Del { id: d.id() }
+        1 => .Title { to: d.id() }
+        2 | 3 | 4 => .Put { item: d.item(), top: false }
+        5 => .Put { item: d.item(), top: true }
+        _ => {
+            let has = Fields { bits: d.roll(1 << 30).to_u32() & d.roll(1 << 30).to_u32() }
+            let clear = Fields { bits: d.roll(1 << 30).to_u32() & d.roll(1 << 30).to_u32() & d.roll(1 << 30).to_u32() & ~has.bits }
+            .Set { to: Patch { item: d.item(), has, clear } }
+        }
+    }
+}
+
+fn Dice.ops(mut d: Dice, most: u64) -> Vec<Op> { [d.op() for _ in 0..d.roll(most) + 1] }
+
+fn sent(o: Vec<Op>) -> Vec<Op> {
+    let out = std.bytes.Bytes.new()
+    Entry { n: 0, t: 0, by: "", turn: "", key: "", ops: o.clone() }.write(mut out)
+    try { Entry.read(out)?.ops.clone() } catch { Bad { why } => [.Title { to: move why }] }
+}
+
+test "any ops: twice is once, undo is exact, JSON changes nothing, and the books agree" (seed: u64) {
+    let d = Dice { at: seed * 7919 + 1 }
+    let b = blank()
+    for _ in 0..60u64 {
+        let before = b.clone()
+        let o = d.allowed(b, 1)[0].clone()
+        let _ = b.apply([o.clone()])
+        let once = b.clone()
+        assert b.apply([o.clone()]).len() == 0 && b == once
+
+        let twin = move before
+        let _ = twin.apply(sent([o.clone()]))
+        assert twin == b
+
+        let many = d.allowed(b, 6)
+        let deed = b.perform(many)
+        assert check_books(b)
+        let after = b.clone()
+        let back = b.perform(b.inverse(deed))
+        assert b == once
+        let _ = b.apply(b.inverse(back))
+        assert b == after
+    }
+}
+
+test "a new item goes on top, also when something is on the highest layer" {
+    let b = blank()
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"y","z":8000000}},{"op":"put","item":{"id":"z","z":8000000}},{"op":"put","item":{"id":"low","z":-1000000}}"#)?)
+    assert b.apply(ops(r#"{"op":"put","item":{"id":"b"}}"#)?) == ["b"]
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a"}}"#)?)
+    assert stacked(b) == "low y z b a" && check_books(b)
+}
+
+fn Dice.high_ops(mut d: Dice, most: u64) -> Vec<Op> {
+    let out: Vec<Op> = []
+    for o in d.ops(most) {
+        let high = o.clone()
+        if high is .Put { item, top } && d.roll(4) == 0 { high = .Put { item: Item { z: LAYER_MAX.to_f32(), ..item.clone() }, top } }
+        out.push(move high)
+    }
+    move out
+}
+
+test "a page with entries of its own under way ends up as the log says" (seed: u64) {
+    let d = Dice { at: seed * 104729 + 5 }
+    let (server, truth, shown) = (blank(), blank(), blank())
+    let pending: Vec<Vec<Op>> = []
+    let ids: Vec<str> = []
+    for _ in 0..80u64 {
+        if d.roll(2) == 0 {
+            let mine = d.high_ops(3)
+            ids.append_move(shown.apply(mine))
+            pending.push(move mine)
+            continue
+        }
+        let ours = pending.len() > 0 && d.roll(2) == 0
+        let entry = if ours { pending[0].clone() } else { d.high_ops(3) }
+        let _ = server.apply(sent(entry))
+        ids.append_move(truth.apply(sent(entry)))
+        if ours { pending = pending.slice(1, pending.len()) }
+        let _ = shown.reset_to(truth, ids)
+        assert shown == truth
+        ids.clear()
+        for p in pending { ids.append_move(shown.apply(p)) }
+        let fresh = truth.clone()
+        for p in pending { let _ = fresh.apply(p) }
+        assert shown == fresh
+    }
+    assert truth == server
+}

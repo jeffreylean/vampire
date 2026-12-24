@@ -44,7 +44,7 @@ them, so an agent's typo never passes silently.
 | `x` `y` | all but `arrow` | top left |
 | `w` `h` | all but `arrow` `ink` | 0 means fitted to its text; a box is never smaller than its text needs |
 | `turn` | all but `arrow` | 0 |
-| `z` | all | layer, higher on top, ties by id. A `put` without it goes on top |
+| `z` | all | layer, from -1000000 to 8000000, higher on top, ties by id. A `put` without it goes on top if new, higher than that if need be, and keeps its layer if not. A layer above the limit can be asked for once there has been one as high. Nothing gets another layer unless an op gives it one |
 | `text` | all but `ink` `image` | `""`. A card's first line is its title. On an arrow it is the label |
 | `hue` | all | `ink` `grey` `red` `orange` `yellow` `green` `blue` `violet` |
 | `fill` | shapes, note | `none` `soft` `solid` `hatch`; a note's default is `soft` |
@@ -56,9 +56,9 @@ them, so an agent's typo never passes silently.
 | `bold` | with text | false |
 | `align` | with text | `left` `center` `right`; `center` in shapes |
 | `group` | all | `""`. Nested groups are a path, outermost first: `"g1/g2"` |
-| `link` | all | `""`, a web address, or `canvas:<name>` |
+| `link` | all | `""`, a web address, a mail address after `mailto:`, or `canvas:<name>` |
 | `lock` | all | false |
-| `by` | all | who made it; set by the server |
+| `by` | all | who made it; `board.stamp` fills in the entry's `by` when it is left out |
 | `from` `to` | arrow | an end, below |
 | `route` | arrow | `curve` `straight` `elbow` |
 | `bend` | arrow | 0; how far the middle is pushed aside |
@@ -71,7 +71,8 @@ them, so an agent's typo never passes silently.
 holds a spot on its box, as a share of its width and height. `{"x": 10, "y": 20}` is loose. An end
 also remembers the point it was last at (`"x"`, `"y"` beside `"id"`), and falls back to it if its item
 is gone, so an arrow with a missing end still draws. Nothing breaks when items and arrows arrive in
-any order.
+any order. An arrow can't hold on to an arrow. Take items away with `Board.drop`, which leaves the
+arrows that held them where they were.
 
 **Frames** hold what lies wholly inside them. That is worked out from geometry when it is needed, never
 stored.
@@ -87,7 +88,9 @@ stored.
 
 `put` makes or wholly replaces. `set` changes only the fields it names; `null` puts one back to its
 default. `set` and `del` of an item that isn't there do nothing. Every op can be applied twice with
-the same result.
+the same result. A `put` with a field its kind doesn't have is refused; a `set` ignores one. An `ink`
+always has a point, so a `set` that would leave it none is refused too. `Entry.check` has all such rules,
+for an entry read from JSON and for one made in memory.
 
 A `Patch` in `board` is an `Item` and a set of fields. One codec and one table of fields serve reading,
 writing, `set`, defaults and undo; there is no second list of fields anywhere.
@@ -109,7 +112,59 @@ One gesture is one entry. A drag sends its result when it ends, not every step.
 
 **Undo** is an entry too: the inverse of the ops being undone, worked out from the board they were
 applied to. An inverse `set` gives a field back only if it still holds the value being undone, so
-undoing never takes back what someone else did since.
+undoing never takes back what someone else did since. To undo a turn, take its entries latest first,
+and apply each inverse before working out the next.
+
+Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
+too, so a page and the server never differ by a rounding.
+
+`drop`, `arrange` and `inverse` answer as many ops as it takes. That can be more than the 5,000 an
+entry may have. Whoever sends them splits them into several entries of one `turn`.
+
+**What an undo gives back.** For any board, any entry of yours and any entries of others after it, your
+undo changes nothing they wrote and puts back only what you changed. With nobody in between it brings the
+board back exactly, layers and all. A redo is the undo of an undo, and all of this holds for it too.
+
+A kind goes back only if nobody has since written a field that the old kind doesn't have. Say you turn a
+text into a box and someone fills the box. Undo that, and the person sees the box stay, with its fill and with
+the dashes you gave it. What text and box both have, such as the place and the words, goes back.
+
+An item you made goes if nobody wrote anything to it but its layer. A layer isn't content: it changes when
+somebody makes room next to it.
+
+**Where a layer goes back to.** What counts is which items lie over and under which. A number is only how a
+place is written down. So of all items that nobody else has moved, made or taken away since, an undo puts
+those you moved or took away over and under the same ones as before. The order of all items that you didn't
+move stays as others left it.
+
+A `Deed` has the items its ops named, as they were before and after. If they moved or took away an item, it
+also has the 8 nearest others on each side of the places the item lay at before and after, by id with their
+layer (`beside`). For one item that is less than 1 kB of JSON, however big the canvas. When all items
+of a canvas are on one layer, though, one step forward gives another layer to all that lie above, and then
+the deed has all of those.
+
+From these the undo works out who was moved, first by you and then since. An item with the layer it had
+wasn't moved. Of the others, as few were moved as explain the order now. An item that goes back goes over all
+that lay under it and under all that lay over it, of those that nobody moved, and between them where its old
+layer says. The old layers come back if they give that order. Otherwise only the items that go back get other
+ones, and where there is no room for them their neighbours do.
+
+This works because an item that is passed keeps its layer. `arrange` and `inverse` give other layers only to
+what they move and, if there is no room, to what lies next to that on the far side. Keep to this in anything
+else that writes layers.
+
+**Where an undo can't tell.** It sees the board, not who did what. In the first two cases one board has two
+histories, and they ask for different things:
+
+- `a`, `b`, `c` lie in that order and you bring `a` to the front: `b c a`. Then others set another layer on
+  all three, and they lie `b a c`. Either somebody moved `a` down, and it should stay, or somebody moved `c`
+  up, and `a` should go back under `b`. It goes back: an undo that does nothing, without a word, is worse than
+  one that moves your own item once more. Between two items of others, either may be taken for the moved one.
+  `arrange` alone never leads here in one step, since it leaves a layer to all but those it moves and pushes.
+- You bring `a` over `b`, somebody puts a new `n` on top and lifts `a` over that. To all that your deed knows,
+  `a` lies where you left it, so it goes back under `b`.
+- All 8 noted on one side have been taken away or moved, and those beyond have other layers by now. Then the
+  item may go back to the wrong side of those beyond.
 
 ## The API
 
@@ -130,6 +185,7 @@ The server listens on loopback only, port 1897. It refuses a request whose `Host
 | `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP |
 | `GET /api/canvases/:name/assets/:src` | the file |
 | `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture |
+| `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures |
 
 A page opens `live` first, then reads the canvas, then applies events with a higher `n`. When an event's
 `n` isn't the next one, it asks for `log?after=`.

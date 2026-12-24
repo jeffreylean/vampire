@@ -1,0 +1,150 @@
+namespace board
+
+struct Scene { start: Board, entries: Vec<Vec<Op>>, others_after_each_of_mine: Vec<u64>, laws: Vec<Law>, fault: Fault = .None }
+
+@derive(Copy, Eq, Show)
+enum Fault { None, ForgetsNeighbours, GivesNumbersBack, AlwaysGivesKindBack, TakesALayerForContent }
+
+@derive(Copy, Eq, Show)
+enum Act { Write { entry: u64 }, Arrange { slot: u64, to: Shift } }
+
+@derive(Copy, Eq)
+struct Step { mine: bool, act: Act }
+
+struct Did { before: Board, after: Board, deed: Deed }
+
+@derive(Eq, Hash)
+struct Key { mine: Vec<u8>, now: Vec<u8>, others: u64 }
+
+struct Moment { mine: Vec<Did>, now: Board, key: Key }
+
+impl Eq for Moment { fn eq(a: Moment, b: Moment) -> bool { a.key == b.key } }
+
+impl std.Hash for Moment { fn hash(m: Moment) -> u64 { m.key.hash() } }
+
+fn as_json(b: Board) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    b.write("", 0, 0, mut out)
+    out.push_u64(b.highest_ever.to_u64())
+    out.into_vec()
+}
+
+fn Scene.ops(s: Scene, b: Board, a: Act) -> Vec<Op> {
+    match a {
+        .Write { entry } => s.entries[entry].clone()
+        .Arrange { slot, to } => if slot < b.len() { b.arrange([b.slots[slot].item.id.clone()], to) } else { [] }
+    }
+}
+
+fn Scene.undo(s: Scene, b: Board, d: Deed) -> Vec<Op> {
+    let worse = d.clone()
+    if s.fault is .ForgetsNeighbours { worse.beside = Map.new() }
+    let out = b.inverse(worse)
+    if s.fault is .TakesALayerForContent { out.retain { o => !(o is .Del { id } && d.was.any({ w => w.id == id && w.after != b.copy_of(id) })) } }
+    for w in d.was {
+        if w.before is .Some(before) && w.after is .Some(after) && b.copy_of(w.id) is .Some(now) {
+            if s.fault is .GivesNumbersBack && now.z == after.z && before.z != after.z { out.push(.Set { to: Patch.of(before.clone(), [.Z]) }) }
+            if s.fault is .AlwaysGivesKindBack && now.kind == after.kind && before.kind != after.kind { out.push(.Set { to: Patch { item: before.clone(), has: before.kind.fields(), clear: Fields.none() } }) }
+        }
+    }
+    move out
+}
+
+impl verify.Model<Moment, Step> for Scene {
+    fn init(s: Scene, mut out: Vec<Moment>) {
+        out.push(Moment { mine: [], now: s.start.clone(), key: Key { mine: [], now: as_json(s.start), others: 0 } })
+    }
+
+    fn actions(s: Scene, m: Moment, mut out: Vec<Step>) {
+        let n = m.mine.len()
+        for mine in [true, false] {
+            if if mine { n == s.others_after_each_of_mine.len() } else { n == 0 || m.key.others == s.others_after_each_of_mine[n - 1] } { continue }
+            for entry in 0..s.entries.len() { out.push(Step { mine, act: .Write { entry } }) }
+            for slot in 0..m.now.len() { for to in [Shift.Front, .Back, .Forward, .Backward] { out.push(Step { mine, act: .Arrange { slot, to } }) } }
+        }
+    }
+
+    fn step(s: Scene, was: Moment, a: Step) -> Option<Moment> {
+        let ops = s.ops(was.now, a.act)
+        if !why_not(asked(ops), was.now).is_empty() { return .None }
+        let m = was.clone()
+        let deed = m.now.perform(ops)
+        if deed.changed.len() == 0 { return .None }
+        m.key.now = as_json(m.now)
+        if a.mine {
+            m.key.mine.append_cloned(was.key.now)
+            let out = std.bytes.Bytes.new()
+            deed.write(mut out)
+            m.key.mine.append_cloned(out.into_vec())
+            m.mine.push(Did { before: was.now.clone(), after: m.now.clone(), deed: move deed })
+            m.key.others = 0
+        } else { m.key.others += 1 }
+        .Some(move m)
+    }
+
+    fn check(s: Scene, m: Moment, mut broken: Vec<verify.FailureId>) {
+        let now = m.now.clone()
+        for back in 1..=m.mine.len() {
+            let did = m.mine[m.mine.len() - back]
+            let told = Story.of(did.before, did.after, now, s.undo(now, did.deed))
+            for l in s.laws { if !told.keeps(l) { broken.push(verify.FailureId.invariant("an undo breaks a law", .Custom(std.text.show(l)))) } }
+            now = told.undone.clone()
+        }
+    }
+}
+
+const TIED: str = r#"{"id":"a"},{"id":"b"},{"id":"c"}"#
+const HIGH: str = r#"{"id":"a","z":5},{"id":"b","z":7},{"id":"c","z":8000000}"#
+const CROWDED: str = r#"{"id":"a","z":5},{"id":"b","z":6},{"id":"c","z":6}"#
+const PAIR_TIED: str = r#"{"id":"b","z":3},{"id":"a","z":3}"#
+const KINDS_APART: str = r#"{"id":"a","kind":"text","text":"hi"},{"id":"b","w":9,"h":9,"z":1},{"id":"c","kind":"ink","pts":[0,0,1],"z":2}"#
+
+const ANY: [str; 10] = [
+    r#"{"op":"set","id":"a","to":{"x":10}},{"op":"put","item":{"id":"n"}}"#
+    r#"{"op":"del","id":"b"},{"op":"put","item":{"id":"n"}}"#
+    r#"{"op":"del","id":"a"}"#
+    r#"{"op":"set","id":"a","to":{"z":1}}"#
+    r#"{"op":"set","id":"b","to":{"z":0}},{"op":"set","id":"c","to":{"z":-1}}"#
+    r#"{"op":"set","id":"a","to":{"kind":"rect","fill":"soft"}}"#
+    r#"{"op":"set","id":"a","to":{"fill":"solid","x":3}}"#
+    r#"{"op":"set","id":"b","to":{"kind":"ink","pts":[0,0,1]}}"#
+    r#"{"op":"set","id":"b","to":{"pts":[1,1,1],"hue":"red"}}"#
+    r#"{"op":"put","item":{"id":"b","kind":"note","text":"yo"}}"#
+]
+const RENUMBER: str = r#"{"op":"set","id":"a","to":{"z":11}},{"op":"set","id":"b","to":{"z":12}},{"op":"set","id":"c","to":{"z":13}}"#
+const FEW: [str; 3] = [r#"{"op":"put","item":{"id":"n"}}"#, r#"{"op":"del","id":"b"}"#, RENUMBER]
+
+fn scene(start: str, entries: [str], others: [u64], laws: [Law]) -> Scene fails { Bad } {
+    let all = [ ops(entry)? for entry in entries ]
+    let on = made(start)?
+    on.measure = pixel.Measure { light: Vec.filled(128, 0.6), heavy: Vec.filled(128, 0.6), ..on.measure.clone() }
+    Scene { start: move on, entries: move all, others_after_each_of_mine: others.to_vec(), laws: laws.to_vec() }
+}
+
+fn explored(s: Scene) -> verify.Proof<Step> { verify.spec<Scene, Moment, Step>(s.clone()).try_explore(.{ name: "undo" }).verdict }
+
+test "whatever I and then two others do to items on one layer, my undo changes nothing they wrote and puts back only what I moved" { explored(scene(TIED, ANY, [2], LAWS)?).assert_proved() }
+
+test "whatever I and then two others do where the highest layer is taken, my undo changes nothing they wrote and puts back only what I moved" { explored(scene(HIGH, ANY, [2], LAWS)?).assert_proved() }
+
+test "whatever I and then two others do to a text, a box and ink, my undo changes nothing they wrote and puts back only what I moved" { explored(scene(KINDS_APART, ANY, [2], LAWS)?).assert_proved() }
+
+test "whatever I do twice to items on one layer, with someone else at work after each, both undone keep the same laws" { explored(scene(TIED, FEW, [1, 1], LAWS)?).assert_proved() }
+
+test "whatever I do twice to items on two layers, with someone else at work after each, both undone keep the same laws" { explored(scene(CROWDED, FEW, [1, 1], LAWS)?).assert_proved() }
+
+test "whatever I do twice to a pair on one layer, with two others at work in between and one after, both undone keep the same laws" { explored(scene(PAIR_TIED, FEW, [2, 1], LAWS)?).assert_proved() }
+
+test "those proofs catch an undo that forgets the neighbours, gives numbers or the kind back whatever happened, or keeps what I made when only its layer is new" {
+    let caught: Vec<verify.BreakVerdict> = []
+    for (start, entry, fault, law) in [
+        (TIED, RENUMBER, Fault.ForgetsNeighbours, Law.PlacesGoBack), (HIGH, ANY[3], .GivesNumbersBack, .PlacesGoBack)
+        (KINDS_APART, ANY[6], .AlwaysGivesKindBack, .TheirsStays), (TIED, ANY[0], .TakesALayerForContent, .MineGoes)
+    ] {
+        let entries = ANY.to_vec()
+        entries.push(entry.clone())
+        let worse = Scene { fault, ..scene(start, entries, [1], [law])? }
+        caught.push(verify.breaks(std.text.show(fault), explored(worse), kind: .Some(.Custom(std.text.show(law)))))
+    }
+    verify.assert_all_break(caught)
+}

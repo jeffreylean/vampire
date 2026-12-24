@@ -1,0 +1,140 @@
+namespace board
+
+test "a hit follows outlines, turns, words and lines" {
+    let b = made(r##"{"id":"open","w":100,"h":100,"text":"hi"},{"id":"full","x":200,"w":100,"h":100,"fill":"soft","kind":"ellipse"},{"id":"bar","x":400,"y":45,"w":100,"h":10,"fill":"solid","turn":1.5708},{"id":"pen","kind":"ink","x":600,"pts":[0,0,1,100,100,1]},{"id":"arc","kind":"arrow","from":{"x":0,"y":300},"to":{"x":200,"y":300},"text":"label"},{"id":"zone","kind":"frame","x":800,"w":100,"h":100,"text":"Zone"}"##)?
+    for q in [
+        (50.0f32, 50.0f32, "open"), (20.0, 20.0, ""), (1.0, 50.0, "open"), (-3.0, 50.0, "open"), (-9.0, 50.0, "")
+        (250.0, 50.0, "full"), (205.0, 5.0, "")
+        (450.0, 5.0, "bar"), (405.0, 50.0, "")
+        (650.0, 52.0, "pen"), (650.0, 80.0, "")
+        (20.0, 302.0, "arc"), (100.0, 308.0, "arc"), (20.0, 312.0, "")
+        (850.0, 50.0, ""), (900.0, 50.0, "zone"), (810.0, -15.0, "zone"), (890.0, -15.0, "")
+    ] { assert (b.hit(pixel.pt(q.0, q.1), 3.0) ?? "") == q.2 }
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"over","kind":"note","x":200,"y":0}}"#)?)
+    assert b.hit(pixel.pt(250.0, 50.0), 3.0) == Option.Some("over")
+}
+
+test "every line of a frame's title is part of it, also once it is turned" {
+    for turn in ["0", "1.5708"] {
+        let b = made("{\"id\":\"f\",\"kind\":\"frame\",\"w\":300,\"h\":200,\"turn\":$turn,\"text\":\"one\\ntwo\\nthree\\nfour\"}")?
+        let title = item_at(b, "f").words(box_at(b, "f"), b.measure)[0].box
+        for line in 0..4u64 {
+            let p = spin(pixel.pt(title.x + 10.0, title.y + title.h * (line.to_f32() + 0.5) / 4.0), pixel.pt(150.0, 100.0), item_at(b, "f").turn)
+            assert b.hit(p, 3.0) == Option.Some("f")
+        }
+        assert b.hit(pixel.pt(150.0, 100.0), 3.0) is .None && b.hit(spin(pixel.pt(150.0, title.y - 10.0), pixel.pt(150.0, 100.0), item_at(b, "f").turn), 3.0) is .None
+    }
+}
+
+test "a box and a lasso take what is wholly inside" {
+    let b = made(r#"{"id":"a","w":50,"h":50},{"id":"b","x":100,"w":50,"h":50},{"id":"c","x":200,"w":60,"h":20,"turn":1.5708},{"id":"w","kind":"arrow","from":"a","to":"b"}"#)?
+    assert b.within(pixel.Box { x: -1.0, y: -1.0, w: 152.0, h: 60.0 }) == ["a", "b", "w"]
+    assert b.within(pixel.Box { x: 210.0, y: -30.0, w: 40.0, h: 80.0 }) == ["c"]
+    assert b.within(pixel.Box { x: 10.0, y: 10.0, w: 500.0, h: 5.0 }).len() == 0
+    assert b.inside([pixel.pt(-5.0, -5.0), pixel.pt(60.0, -5.0), pixel.pt(60.0, 100.0), pixel.pt(90.0, 100.0), pixel.pt(120.0, -5.0), pixel.pt(160.0, -5.0), pixel.pt(160.0, 200.0), pixel.pt(-5.0, 200.0)]) == ["a"]
+}
+
+fn notched(box: pixel.Box, tip: pixel.Pt) -> Vec<pixel.Pt> {
+    let (x0, x1, y0, y1) = (box.x - 9.0, box.x + box.w + 9.0, box.y - 9.0, box.y + box.h + 9.0)
+    [pixel.pt(x0, y0), pixel.pt(tip.x - 1.0, y0), tip, pixel.pt(tip.x + 1.0, y0), pixel.pt(x1, y0), pixel.pt(x1, y1), pixel.pt(x0, y1)]
+}
+
+test "a loop takes nothing that a notch in it cuts" (seed: u64) {
+    let d = Dice { at: seed * 7001 + 3 }
+    for _ in 0..100u64 {
+        let i = d.item()
+        i.id = "a"
+        i.text = ""
+        let b = blank()
+        let _ = b.apply([.Put { item: move i, top: false }])
+        let (box, rim) = (b.bounds(0), b.rim(0))
+        let at = d.roll(rim.len())
+        let p = middle(rim[at], rim[pixel.most(at, 1) - 1])
+        assert b.inside(notched(box, pixel.pt(p.x, box.y - 5.0))) == ["a"]
+        assert b.inside(notched(box, pixel.pt(p.x, p.y + 4.0))).len() == 0
+    }
+}
+
+test "a loop with a notch across an item leaves it, and takes the one beside the notch" {
+    let b = made(r#"{"id":"a","w":100,"h":100},{"id":"b","x":200,"w":100,"h":100}"#)?
+    assert b.inside([pixel.pt(-10.0, -10.0), pixel.pt(40.0, -10.0), pixel.pt(40.0, 50.0), pixel.pt(60.0, 50.0), pixel.pt(60.0, -10.0), pixel.pt(310.0, -10.0), pixel.pt(310.0, 110.0), pixel.pt(-10.0, 110.0)]) == ["b"]
+}
+
+test "a family is whole groups and what frames hold" {
+    let b = made(r#"{"id":"f","kind":"frame","w":300,"h":300},{"id":"in","x":10,"y":10,"w":50,"h":50,"group":"g/x"},{"id":"mate","x":900,"w":50,"h":50,"group":"g/y"},{"id":"half","x":280,"y":10,"w":50,"h":50},{"id":"out","x":900,"y":900,"w":50,"h":50,"group":"gg"}"#)?
+    assert b.family(["f"]) == ["f", "in", "mate"]
+    assert b.family(["mate"]) == ["in", "mate"]
+    assert b.family(["out", "gone"]) == ["out"]
+}
+
+test "a frame holds an arrow only with its label" {
+    let b = made(r#"{"id":"f","kind":"frame","w":300,"h":200},{"id":"high","kind":"arrow","from":{"x":20,"y":2},"to":{"x":250,"y":2},"text":"label"},{"id":"low","kind":"arrow","from":{"x":20,"y":50},"to":{"x":250,"y":50},"text":"label"}"#)?
+    assert b.family(["f"]) == ["f", "low"]
+}
+
+test "dropping what an arrow holds leaves both its ends where they were" (seed: u64) {
+    let d = Dice { at: seed * 4001 + 7 }
+    for _ in 0..200u64 {
+        let b = blank()
+        let (one, two) = (d.item(), d.item())
+        one.id = "a"
+        two.id = "b"
+        if one.kind is .Arrow { one.kind = .Rect }
+        if two.kind is .Arrow { two.kind = .Diamond }
+        let w = Item.new("w", .Arrow)
+        w.line.route = [Route.Curve, .Straight, .Elbow][d.roll(3)]
+        w.line.from.id = "a"
+        if d.roll(4) > 0 { w.line.to.id = "b" }
+        w.line.bend = if d.roll(2) == 0 { 0.0 } else { d.float(200.0) }
+        let _ = b.apply([.Put { item: move one, top: false }, .Put { item: move two, top: false }, .Put { item: move w, top: true }])
+        let was = wire_at(b, "w")
+        let _ = b.apply(b.drop([if d.roll(2) == 0 { "a" } else { "b" }]))
+        let now = wire_at(b, "w")
+        assert near(now.tail.at, was.tail.at.x, was.tail.at.y) && near(now.head.at, was.head.at.x, was.head.at.y)
+    }
+}
+
+test "dropping an item leaves its arrows where they were" {
+    let b = made("$PAIR,{\"id\":\"w\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"b\"},{\"id\":\"v\",\"kind\":\"arrow\",\"from\":\"a\",\"to\":\"a\"}")?
+    let (box, start) = (box_at(b, "w"), b.clone())
+    let deed = b.perform(b.drop(["a", "v", "gone"]))
+    assert stacked(b) == "b w" && item_at(b, "w").line.from == End { last: .Some(pixel.pt(120.0, 30.0)) } && item_at(b, "w").line.to.id == "b"
+    assert box_at(b, "w") == box
+    let _ = b.apply(b.inverse(deed))
+    assert b == start
+}
+
+test "items change layers together and keep their own order" {
+    let items = [ "{\"id\":\"$id\",\"z\":$z,\"w\":50,\"h\":50}" for (id, z) in [("a", 1u64), ("b", 2), ("c", 3), ("d", 4), ("e", 5)]]
+    let text = std.text.join(items, ",")
+    for q in [
+        ("b d", Shift.Front, "a c e b d"), ("b d", .Back, "b d a c e"), ("b", .Forward, "a c b d e")
+        ("a c", .Forward, "b d a c e"), ("d", .Backward, "a b d c e"), ("e", .Front, "a b c d e"), ("a", .Backward, "a b c d e")
+    ] {
+        let b = made(text)?
+        let ops = b.arrange(q.0.split(" "), q.1)
+        let _ = b.apply(ops)
+        assert stacked(b) == q.2 && check_books(b) && ops.len() == (if q.2 == "a b c d e" { 0 } else { q.0.split(" ").len() })
+    }
+}
+
+test "a step makes room without another layer for what it passes, and skips what isn't touched" {
+    let b = made(r#"{"id":"a","w":50,"h":50},{"id":"b","w":50,"h":50},{"id":"c","w":50,"h":50},{"id":"far","x":500,"w":50,"h":50,"z":-1}"#)?
+    let _ = b.apply(b.arrange(["a"], .Forward))
+    assert stacked(b) == "far b a c" && item_at(b, "b").z == 0.0
+    assert b.arrange(["b"], .Backward).len() == 0
+    assert b.arrange(["gone"], .Front).len() == 0
+}
+
+test "where two layers leave no room between them, only what lies next to them gets another one" {
+    let b = heap([("a", 1), ("b", 2), ("d", 4), ("e", 5), ("f", 6)])?
+    let _ = b.apply([.Put { item: Item { w: 50.0, h: 50.0, z: 2.001, ..Item.new("c", .Rect) }, top: false }])
+    let deed = b.perform(b.arrange(["a"], .Forward))
+    assert stacked(b) == "b a c d e f" && deed.changed.len() == 2
+}
+
+test "nothing is done to items that already lie where they are asked to go" {
+    let b = heap([("a", 1), ("b", 1), ("c", 2)])?
+    for (id, to) in [("c", Shift.Front), ("a", .Back), ("c", .Forward), ("a", .Backward)] { assert b.arrange([id.clone()], to).len() == 0 }
+    assert b.arrange(["b", "c"], .Front).len() == 0
+}
