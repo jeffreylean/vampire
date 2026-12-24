@@ -60,7 +60,6 @@ priv fn Plates.soil_lifted(mut p: Plates) {
 pub fn Plates.update(mut p: Plates, b: board.Board, ids: Vec<str>) {
     if ids.len() == 0 { return }
     for id in ids { p.soil(id) }
-    p.soil_lifted()
     for id in ids {
         let had = p.at.lookup(id)
         let .Some(slot) = b.find(id) else {
@@ -80,6 +79,7 @@ pub fn Plates.update(mut p: Plates, b: board.Board, ids: Vec<str>) {
         }
         p.soil(id)
     }
+    p.soil_lifted()
     p.stack(b)
     p.soil_lifted()
 }
