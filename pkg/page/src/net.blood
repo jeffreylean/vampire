@@ -252,7 +252,7 @@ priv fn Page.read(mut p: Page, i: u64, text: str) needs { Browser, std.sys.Clock
     let had = p.seats[i].ready
     let last = Taken { n: c.n, t: c.t }
     let d = new_desk(board.Board.of(move c, p.glass.type.measure.clone()), last.n)
-    let _ = d.feed(.Size { w: p.w, h: p.h, top: p.sides.0, right: p.sides.1, bottom: p.sides.2, left: p.sides.3 })
+    let _ = d.feed(p.size())
     d.view = p.seats[i].desk.view
     d.resume(p.seats[i].unsent()) catch { board.Bad { why: _ } => {
         // The log has grown past what was left, so the canvas can be had as it was then.

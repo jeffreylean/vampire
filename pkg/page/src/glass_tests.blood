@@ -103,7 +103,7 @@ test "a frame drawn in parts is the same as one drawn whole" (seed: u64) {
                 if !b.feed(e, mut d) { let _ = d.feed(e) }
             }
             for a in d.take_asks() { b.ask(a, mut d) }
-            if b.tick(d) is .Some(part) { g.soil_page(part) }
+            if b.tick(mut d) is .Some(part) { g.soil_page(part) }
             if d.is_busy() { let _ = d.feed(.Tick) }
             let _ = g.frame(mut d, mut b)
             let fresh = glass_on(d, fonts, dpr)

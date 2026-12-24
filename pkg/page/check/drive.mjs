@@ -436,6 +436,23 @@ const parts = {
     return t
   },
 
+  async drops(s, b) {
+    const { t, name } = await canvas(s, b, [], { w: 1280, h: 800, at: [0, 0] })
+    const file = await red(t, 160, 120)
+    // The style of the last one is open on the left. What is dropped on it can still be seen, and below it is free canvas.
+    for (const [x, y, covered] of [[900, 300], [150, 250, true], [150, 640]]) {
+      const was = (await s.items(name)).map(i => i.id)
+      await t.drop(x, y, file)
+      const i = (await has(s, name, all => all.length === was.length + 1, "one more picture")).find(i => !was.includes(i.id))
+      if (covered) assert(i.x > 300, `it is under the style, at ${i.x}`)
+      else { near(i.x + i.w / 2, x, 2); near(i.y + i.h / 2, y, 2) }
+      await t.button("Close the style")
+      await t.still()
+    }
+    await shots(t, "dropped")
+    return t
+  },
+
   async pages(s, b) {
     const { t, name } = await canvas(s, b)
     const u = await tab(b, `${s.url}/#${name}`)

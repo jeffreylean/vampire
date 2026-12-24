@@ -22,18 +22,16 @@ pub fn Page.place(mut p: Page, canvas: str, w: f32, h: f32, at: Option<pixel.Pt>
     if name_of(bytes) is .Some(src) && p.has_canvas() && Name.of(canvas) is .Some(name) {
         p.fetch(name)
         Browser.own(src, bytes)
-        if p.seat(name) is .Some(i) { p.seats[i].put_down(src, w, h, at, nth) }
+        let seen: Option<pixel.Pt> = if at is .Some(k) && p.bars.covers(k) { .None } else { at }
+        if p.seat(name) is .Some(i) { p.seats[i].put_down(src, w, h, seen, nth) }
     }
     p.rouse()
 }
 
 priv fn Seat.put_down(mut s: Seat, src: str, w: f32, h: f32, at: Option<pixel.Pt>, nth: u32) {
-    let was = s.desk.hand.at
-    let on = at ?? if board.holds(s.desk.clear, was) { was } else { board.center(s.desk.clear) }
+    let on = at ?? s.desk.landing()
     let by = nth.to_f32() * 24.0
-    s.desk.hand.at = pixel.pt(on.x + by, on.y + by)
-    s.desk.place_image(src, w, h)
-    s.desk.hand.at = was
+    s.desk.place_image(src, w, h, pixel.pt(on.x + by, on.y + by))
 }
 
 fn Seat.owe(mut s: Seat, src: str) { if !s.pics.contains(src) && !s.owed.any({ o => o.src == src }) { s.owed.push(Owed { src: src.clone(), tried: false, again: 0.0 }) } }
