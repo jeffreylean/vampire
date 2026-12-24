@@ -153,7 +153,7 @@ priv fn Store.found(s: Store, name: str, title: str, log: [u8], n: u64, t: u64, 
     std.sys.Fs.make_dir_all("$made/assets")?
     if assets is .Some(from) {
         let copied: Vec<str> = []
-        for f in std.sys.Fs.list(from)? {
+        for f in if std.sys.Fs.exists(from)? { std.sys.Fs.list(from)? } else { [] } {
             if type_of(f.name) is .None { continue }
             let to = "$made/assets/${f.name}"
             let _ = std.sys.Fs.copy_file("$from/${f.name}", to)?

@@ -113,6 +113,19 @@ test "a request that would leave a canvas nobody can read is refused, and the ca
     }
 }
 
+test "a canvas without its folder of pictures, as some backups leave it, can still be copied" {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
+        let tmp = std.r#test.TempDir.with_prefix("vampire")?
+        defer tmp.close()?
+        let s = Store.new(tmp.path())?
+        let _ = s.make("c")?
+        let _ = s.add("c", put("a", "1"))?
+        std.sys.Fs.remove_tree("${s.folder("c")?}/assets")?
+        let copy = s.double("c")?.name
+        assert ids(s.open[s.at(copy)?]) == "a"
+    }
+}
+
 test "a bad line in the middle leaves the canvas as it was before it, and the whole log beside it" {
     provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Test } {
         let tmp = std.r#test.TempDir.with_prefix("vampire")?
