@@ -90,7 +90,7 @@ fn Bars.roll(b: Bars, mut p: Pane, from: f32, full: f32, by: f32) {
     // Keep a cut row clear of the corners. At either end the list has its own padding.
     let at = inset(p.box, 1.0)
     let top = from.max(at.y).max(p.box.y + by.min(EDGE))
-    let bottom = end - (if p.name is .Panel { 1.0 } else { (travel - by).min(EDGE).max(1.0) })
+    let bottom = end - (travel - by).min(EDGE).max(1.0)
     let visible = box(at.x, top, at.w, (bottom - top).max(0.0))
     p.roll = .Some(Roll { box: visible, full: travel + visible.h })
     for c in mut p.coats { if c.rolls { c.clip = .Some(if c.clip is .Some(a) { shared(a, visible) } else { visible }) } }

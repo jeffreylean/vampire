@@ -130,7 +130,7 @@ test "what a selection has two of shows none chosen, and only what it has is sho
 
 test "the panel arranges, locks and copies" {
     provide { std.sys.Clock.Test } {
-        let s = sit(PAIR, 1280.0, 1000.0)?
+        let s = sit(PAIR, 1280.0, 1040.0)?
         s.d.pick(["a", "b"])
         let _ = s.frame(16)
         assert s.press("Align left") && s.item("a").x == s.item("b").x && s.press("Group") && !s.item("a").group.is_empty() && s.press("Ungroup")

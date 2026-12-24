@@ -243,6 +243,19 @@ test "the outline of the arrow menu continues around its point" {
     }
 }
 
+/// Whether nothing of a pane's list is drawn over the lowest rows of its sheet, where the corners are round.
+priv fn Seat.ends_inside(s: Seat, name: Name, mut t: pixel.Type) -> bool {
+    let p = s.b.panes[s.b.panes.find_index({ a => a.name == name }) ?? 0]
+    let bare = Pane.new(name)
+    s.b.back(mut bare, p.box, 12.0)
+    let empty = pixel.Surface.new(s.b.page.x.to_u64(), s.b.page.y.to_u64())
+    let page = pixel.Surface.new(empty.w, empty.h)
+    bare.draw(mut empty, 1.0, mut t, pixel.Pictures.new())
+    p.draw(mut page, 1.0, mut t, pixel.Pictures.new())
+    let end = (p.box.y + p.box.h).to_u64() * page.w
+    p.name == name && empty.px[end - page.w * 5..end] == page.px[end - page.w * 5..end]
+}
+
 test "the shelf tiles and scroll bar stay inside the rounded edge" {
     provide { std.sys.Clock.Test } {
         let t = pixel.Type.new()
@@ -253,16 +266,23 @@ test "the shelf tiles and scroll bar stay inside the rounded edge" {
             for by in [0.0f32, 39.0, 5000.0] {
                 s.b.scroll(.Shelf, by)
                 let _ = s.frame(16)
-                let p = s.b.panes[s.b.panes.find_index({ a => a.name is .Shelf }) ?? 0]
-                assert p.name is .Shelf
-                let bare = Pane.new(.Shelf)
-                s.b.back(mut bare, p.box, 12.0)
-                let empty = pixel.Surface.new(w.to_u64(), 600)
-                let end = (p.box.y + p.box.h).to_u64() * empty.w
-                bare.draw(mut empty, 1.0, mut t, pixel.Pictures.new())
-                let page = pixel.Surface.new(empty.w, empty.h)
-                p.draw(mut page, 1.0, mut t, pixel.Pictures.new())
-                for i in end - page.w * 5..end { assert empty.px[i] == page.px[i] }
+                assert s.ends_inside(.Shelf, mut t)
+            }
+        }
+    }
+}
+
+test "the style of a selection stays inside the rounded edge" {
+    provide { std.sys.Clock.Test } {
+        let t = pixel.Type.new()
+        for h in [640.0f32, 760.0, 800.0, 820.0] {
+            let s = sit(PAIR, 1280.0, h)?
+            s.d.pick(["a"])
+            let _ = s.frame(16)
+            for _ in 0..20u64 {
+                assert s.ends_inside(.Panel, mut t)
+                s.b.scroll(.Panel, 7.0)
+                let _ = s.frame(16)
             }
         }
     }
