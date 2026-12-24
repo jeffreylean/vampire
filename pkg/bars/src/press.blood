@@ -41,6 +41,8 @@ enum Do {
     Hush
 }
 
+fn Do.links(does: Do) -> bool { does is .LinkNew { .. } || does is .LinkTo { to, .. } && !to.is_empty() }
+
 fn Bars.narrow(b: Bars) -> bool { b.page.x < 640.0 }
 
 fn Bars.pane_at(b: Bars, p: pixel.Pt) -> Option<u64> {
@@ -302,11 +304,6 @@ fn Bars.typed(mut b: Bars, text: str, mut d: desk.Desk) -> bool {
     } }
     b.rolls[roll_of(.Pop)] = 0.0
     b.here.front is .Some(_)
-}
-
-fn is_web(text: str) -> bool {
-    let s = text.trim()
-    s.starts_with("http://") || s.starts_with("https://") || s.contains(".") && !s.contains(" ") && !s.starts_with(".") && !s.ends_with(".")
 }
 
 fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {

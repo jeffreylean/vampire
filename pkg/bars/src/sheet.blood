@@ -167,17 +167,16 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     b.blank(mut p, .Link, box(at.x + pad, at.y + 40.0, inner, b.field_high()))
     let y = at.y + 40.0 + b.field_high() + 6.0
     let from = y
-    let words: str = f.words.trim()
-    let web = is_web(words)
+    let read = desk.read_link(f.words)
     let list: Vec<(Do, Icon, str, str)> = []
-    if web { list.push((.LinkTo { to: words.clone(), title: words.clone() }, .Open, b.cut(words, 13.5, 0, inner - 130.0), "Web address")) } else {
-        for k in b.matching() {
-            if k.name == b.facts.name { continue }
-            let when = ago(b.minute * 60_000, k.changed)
-            list.push((.LinkTo { to: "canvas:${k.name}", title: title_of(k) }, if had == "canvas:${k.name}" { .Tick } else { .Canvas }, b.cut(title_of(k), 13.5, 0, inner - 150.0), when))
-        }
+    if read is .Link { to, leads } { list.push((.LinkTo { to: "$to", title: f.words.trim() }, .Open, "$to", match leads { .Web => "Web address", .Mail => "Mail address", .Canvas => "Canvas" })) }
+    if read is .Refused { why } { list.push((.Stand, .Close, why.clone(), "")) }
+    for k in b.matching() {
+        if k.name == b.facts.name { continue }
+        let when = ago(b.minute * 60_000, k.changed)
+        list.push((.LinkTo { to: "canvas:${k.name}", title: title_of(k) }, if had == "canvas:${k.name}" { .Tick } else { .Canvas }, title_of(k), when))
     }
-    if !web {
+    if read is .Words {
         let (new, title) = b.new_name(inner - 50.0)
         list.push((.LinkNew { title }, .Plus, new, ""))
     }
@@ -188,15 +187,17 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let by = rolled(b.rolls[2], full, h)
     p.rolls(true)
     y -= by
-    let first = b.first_link(list.len(), words)
+    let first = if f.words.trim().is_empty() || f.on is .Some(_) { list.len() } else { list.find_index({ x => x.0.links() }) ?? list.len() }
     for i in 0..list.len() {
         let (does, icon, name, more) = list[i].clone()
         let t = box(at.x + pad, y, inner, line)
-        if first == i && f.on is .None { p.fill(t, 8.0, b.tone(0.07)) }
-        let ink = b.tap(mut p, Tap { does: move does, label: name.clone(), box: t }, .Line)
+        if first == i { p.fill(t, 8.0, b.tone(0.07)) }
+        let off = does is .Stand
+        let ink = b.tap(mut p, Tap { does: move does, label: name.clone(), box: t, off }, .Line)
         p.icon(icon, pixel.pt(t.x + 17.0, y + line * 0.5), b.icon_size(), if icon is .Tick { c.accent } else { ink })
-        b.say(mut p, name, t.x + 36.0, y + line * 0.5, 13.5, 0, ink)
-        b.say(mut p, more, t.x + t.w - 10.0 - b.wide(more, 11.5, 0), y + line * 0.5, 11.5, 0, c.muted)
+        let aside = b.wide(more, 11.5, 0) + 10.0
+        b.say(mut p, b.cut(name, 13.5, 0, t.w - 40.0 - aside), t.x + 36.0, y + line * 0.5, 13.5, 0, ink)
+        b.say(mut p, more, t.x + t.w - aside, y + line * 0.5, 11.5, 0, c.muted)
         y += line
     }
     let sheet = box(at.x, at.y, w, from + h - at.y)
@@ -204,8 +205,6 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     b.roll(mut p, box(sheet.x + 1.0, from, w - 2.0, h - 1.0), full, by)
     move p
 }
-
-priv fn Bars.first_link(b: Bars, n: u64, words: str) -> u64 { if words.is_empty() { n } else { 0 } }
 
 const FILES: [(File, str); 3] = [(.Png, "PNG"), (.Svg, "SVG"), (.Pdf, "PDF")]
 

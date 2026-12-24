@@ -62,6 +62,28 @@ test "linking to an address, to a canvas, to a new one, and to nothing" {
     }
 }
 
+test "the link sheet says where an address leads, or why it can't, and Enter does as it says" {
+    provide { std.sys.Clock.Test } {
+        for q in [
+            ("localhost:3000/x", "http://localhost:3000/x"), ("me@example.com", "mailto:me@example.com"), ("mailto:me@example.com", "mailto:me@example.com"), ("HTTPS://EXAMPLE.COM", "https://EXAMPLE.COM"), ("//example.com", "https://example.com")
+            ("javascript:alert(1.5)", ""), ("file:///etc/hosts.txt", ""), ("data:text/html,<b>1.5</b>", ""), ("https://", "")
+        ] {
+            let s = sit(PAIR, 1280.0, 1000.0)?
+            s.d.pick(["a"])
+            assert !s.key("k", CMD) && s.type(q.0) && s.button("New canvas “${q.0}”") is .None
+            if q.1.is_empty() {
+                let .Refused { why } = desk.read_link(q.0) else { fail board.Bad { why: "${q.0} is read as a link" } }
+                assert s.button(why) is .Some(x) && x.off && s.key("Enter", NONE) && s.undos() == 0 && s.front() is .Some(.Link)
+            } else { assert s.button(q.1) is .Some(_) && s.key("Enter", NONE) && s.item("a").link == q.1 && s.front() is .None }
+        }
+        let s = sit(PAIR, 1280.0, 1000.0)?
+        s.d.pick(["a"])
+        s.d.set_link("canvas:week", "")
+        assert !s.key("k", CMD) && s.type("javascript:x") && s.key("Enter", NONE) && s.item("a").link == "canvas:week"
+        assert s.type("notes about v1.2") && s.key("Enter", NONE) && s.wishes.contains(.Make { title: "notes about v1.2", link: true })
+    }
+}
+
 const SHELF: str = r#"{"id":"n","kind":"note","x":0,"y":0,"w":100,"h":100,"text":"To do"},{"id":"g1","kind":"card","x":300,"y":0,"w":120,"text":"One","group":"g"},{"id":"g2","kind":"card","x":500,"y":0,"w":120,"text":"Two","group":"g"},{"id":"gw","kind":"arrow","from":"g1","to":"g2","group":"g"},{"id":"f","kind":"frame","x":0,"y":300,"w":300,"h":200,"text":"Week"},{"id":"in","kind":"rect","x":50,"y":350,"w":50,"h":50}"#
 
 test "things from the shelf, by pressing and by dragging" {

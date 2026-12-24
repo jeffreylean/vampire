@@ -219,7 +219,7 @@ priv fn Bars.first(b: Bars, pane: u64) -> Option<Do> {
     let all = b.panes[pane].taps
     let i = match f.what {
         .Canvases => all.find_index({ t => t.does is .Visit { .. } }) ?? all.find_index({ t => t.does is .New { .. } })?
-        .Link => all.find_index({ t => t.does is .LinkTo { .. } | .LinkNew { .. } })?
+        .Link => all.find_index({ t => t.does.links() })?
         .Keys => all.find_index({ t => t.does is .Act { .. } })?
         .Export | .List { .. } => return .None
     }
