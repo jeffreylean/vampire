@@ -316,17 +316,19 @@ priv fn Desk.ungroup(mut d: Desk) {
 /// The selection's parts with what they carry, leaving out arrows that follow and what another part
 /// carries already.
 priv fn Desk.parts(d: Desk) -> Vec<Vec<str>> {
-    let out: Vec<Vec<str>> = []
-    let seen: Map<str, u64> = Map.new()
     let units = d.units()
     let all = [d.carried_of(u) for u in units]
-    for a in all { for id in a { seen.insert(id.clone(), (seen.get(id) ?? 0) + 1) } }
-    for i in 0..units.len() {
-        if all[i].len() == 0 || (seen.get(units[i][0]) ?? 0) > 1 && all[i].len() == units[i].len() { continue }
+    let largest_first = [i for i in 0..units.len()]
+    largest_first.sort_by { (a: u64, b: u64) -> std.Ordering => all[b].len().cmp(all[a].len()) }
+    let carried: Set<str> = Set.new()
+    let apart: Set<u64> = Set.new()
+    for i in largest_first {
+        if all[i].len() == 0 || units[i].any({ id => carried.contains(id) }) { continue }
         if units[i].len() == 1 && d.shown.find(units[i][0]) is .Some(s) && follows(d.shown, s) { continue }
-        out.push(all[i].clone())
+        for id in all[i] { carried.insert(id.clone()) }
+        apart.insert(i)
     }
-    move out
+    [all[i].clone() for i in 0..units.len() if apart.contains(i)]
 }
 
 priv fn Desk.align(mut d: Desk, to: Edge) {

@@ -35,6 +35,38 @@ test "spacing out makes the gaps alike, with a group as one thing" {
     }
 }
 
+fn Hands.lefts(h: Hands, ids: [str]) -> Vec<f32> { [h.box(id).x for id in ids] }
+
+test "what lies in a frame in a frame keeps its place there when all of it is lined up or spaced out" {
+    provide { std.sys.Clock.Test } {
+        let nest = r#"{"id":"outer","kind":"frame","w":500,"h":500},{"id":"inner","kind":"frame","x":50,"y":100,"w":300,"h":300,"z":1},{"id":"held","x":80,"y":150,"w":100,"h":60,"z":2},{"id":"a","x":-150,"y":600,"w":100,"h":60,"z":3}"#
+        for order in ["outer inner held a", "a held inner outer", "inner a outer held"] {
+            let picked = [id.clone() for id in order.split(" ")]
+            let h = sit("$nest,{\"id\":\"b\",\"x\":900,\"w\":100,\"h\":60}", 1.0)?
+            h.d.pick(picked)
+            h.d.act(.Align { to: .Left })
+            assert h.lefts(["a", "outer", "inner", "held"]) == [-150.0, -150.0, -100.0, -70.0]
+            h.undo()
+            h.d.pick(picked)
+            let _ = h.d.picked.insert("b")
+            h.d.act(.Spread { upright: false })
+            assert h.lefts(["a", "outer", "inner", "held", "b"]) == [-150.0, 175.0, 225.0, 255.0, 900.0]
+        }
+        let h = sit(nest, 1.0)?
+        h.d.pick(["outer", "inner"])
+        assert !h.d.can(.Align { to: .Left })
+    }
+}
+
+test "two frames in the same place are spaced out as one" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(r#"{"id":"a","kind":"frame","x":150,"w":300,"h":300},{"id":"b","kind":"frame","x":150,"w":300,"h":300,"z":1},{"id":"c","y":600,"w":100,"h":60,"z":2},{"id":"d","x":900,"w":100,"h":60,"z":3}"#, 1.0)?
+        h.d.act(.SelectAll)
+        h.d.act(.Spread { upright: false })
+        assert h.lefts(["c", "a", "b", "d"]) == [0.0, 350.0, 350.0, 900.0]
+    }
+}
+
 test "layers four ways" {
     provide { std.sys.Clock.Test } {
         let h = sit("{\"id\":\"a\",\"w\":50,\"h\":50,\"fill\":\"solid\"},{\"id\":\"b\",\"w\":50,\"h\":50,\"z\":1},{\"id\":\"c\",\"w\":50,\"h\":50,\"z\":2}", 1.0)?
