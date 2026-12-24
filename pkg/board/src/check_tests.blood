@@ -181,33 +181,3 @@ test "a deed that was written down can still be undone, and only as far as nobod
         assert b.inverse(Deed.read(out)?) == b.inverse(deed)
     }
 }
-
-test "what was done twice over is undone all the way, but for what others did in between" (seed: u64) {
-    let d = Dice { at: seed * 7919 + 5 }
-    let b = blank()
-    let _ = b.apply(d.allowed(b, 9))
-    for _ in 0..40u64 {
-        let ops = d.allowed(b, 3)
-        let first = b.perform(ops)
-        let back = b.inverse(first)
-        let twice = b.perform(ops).or(first)
-        assert b.inverse(twice) == back
-    }
-    let c = blank()
-    let _ = c.apply([.Put { item: Item.new("a", .Rect), top: false }])
-    let there: Vec<Op> = [.Set { to: Patch.of(Item { x: 10.0, y: 10.0, ..Item.new("a", .Rect) }, [.X, .Y]) }]
-    let first = c.perform(there)
-    let _ = c.apply([.Set { to: Patch.of(Item { x: 77.0, ..Item.new("a", .Rect) }, [.X]) }])
-    let twice = c.perform(there).or(first)
-    let _ = c.apply(c.inverse(twice))
-    assert c.copy_of("a") is .Some(a) && a.x == 77.0 && a.y == 0.0
-}
-
-test "an item that was made by what was done twice over is gone once that is undone" {
-    let b = blank()
-    let made_after_set = ops(r#"{"op":"set","id":"new","to":{"z":7}},{"op":"put","item":{"id":"new"}}"#)?
-    let first = b.perform(made_after_set)
-    let twice = b.perform(made_after_set).or(first)
-    let _ = b.apply(b.inverse(twice))
-    assert b.len() == 0
-}

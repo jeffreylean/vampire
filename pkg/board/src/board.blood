@@ -244,35 +244,6 @@ pub fn Board.perform(mut b: Board, ops: Vec<Op>) -> Deed {
     Deed { changed: move changed, was: move was, title: (move title, b.title.clone()) }
 }
 
-/// What ops did that were done twice over, `d` being the second time: field by field what they changed
-/// then, or else what they changed the `first` time.
-pub fn Deed.or(move d: Deed, first: Deed) -> Deed {
-    for w in mut d.was { if first.was.find_index({ f => f.id == w.id }) is .Some(i) { w.fill(first.was[i]) } }
-    if d.title.0 == d.title.1 { d.title = (first.title.0.clone(), first.title.1.clone()) }
-    move d
-}
-
-priv fn Was.fill(mut w: Was, first: Was) {
-    if w.before == w.after {
-        w = first.clone()
-        return
-    }
-    if w.before == first.after {
-        w.before = first.before.clone()
-        if first.gap is .Some(_) { w.gap = first.gap.clone() }
-        return
-    }
-    let .Some(now) = w.after else { return }
-    let .Some(before) = w.before else { return }
-    let .Some(then) = first.after else { return }
-    let .Some(old) = first.before else { return }
-    let has = Fields { bits: then.differs(old).bits & ~now.differs(before).bits }
-    let from = before.clone()
-    let _ = from.patch(.{ item: old.clone(), has, clear: Fields.none() })
-    if has.has(.Z) { w.gap = first.gap.clone() }
-    w.before = .Some(move from)
-}
-
 priv fn given_back(before: Item, after: Item, now: Item) -> Fields {
     let (had, have, theirs) = (before.kind.fields().bits, after.kind.fields().bits, now.differs(after).bits)
     let mine = Fields { bits: before.differs(after).bits & ~theirs }
