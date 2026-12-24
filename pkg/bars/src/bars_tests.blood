@@ -230,7 +230,7 @@ test "whatever a finger can press is as large as a finger" {
                 let _ = s.frame(16)
                 for p in s.b.panes { for t in p.taps { assert t.does is .Stand || t.box.w > 43.9 && t.box.h > 43.9 } }
             }
-            s.b.shut()
+            s.b.shut(mut s.d)
             let _ = s.press("Shelf")
             for p in s.b.panes { if p.name is .Shelf { for t in p.taps { assert t.box.w > 43.9 && t.box.h > 43.9 } } }
         }

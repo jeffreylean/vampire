@@ -1,0 +1,78 @@
+namespace bars
+
+/// The new name of the canvas, typed and not yet settled.
+fn renaming(words: str) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    let s = sit(PAIR, 1280.0, 1000.0)?
+    assert s.press("Canvases") && s.press("What to do with Bats") && s.press("Rename") && s.field() == "rename" && s.type(words)
+    move s
+}
+
+fn linking(words: str) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    let s = sit(PAIR, 1280.0, 1000.0)?
+    s.d.pick(["a"])
+    assert !s.key("k", CMD) && s.type(words)
+    move s
+}
+
+fn Seat.keeps(s: Seat, name: str) -> bool { s.d.shown.title == name && s.undos() == 1 || s.field() == "rename" && s.b.typed_so_far(.Rename) == name }
+
+test "a new name is kept whatever is pressed next, and only Escape drops it" {
+    provide { std.sys.Clock.Test } {
+        let labels = [x.label.clone() for x in (renaming("Owls")?).b.buttons()]
+        assert labels.len() > 20
+        for l in labels {
+            let s = renaming("Owls")?
+            let _ = s.press(l)
+            assert s.keeps("Owls")
+        }
+        for key in ["Tab", "Enter", "ArrowDown", "ArrowUp"] {
+            let s = renaming("Owls")?
+            assert s.key(key, NONE) && s.keeps("Owls")
+        }
+        let s = renaming("Owls")?
+        s.click(pixel.pt(900.0, 700.0), 0)
+        assert s.front() is .None && s.d.shown.title == "Owls" && s.undos() == 1
+        let u = renaming("Owls")?
+        u.b.show(.Export, mut u.d)
+        assert u.d.shown.title == "Owls"
+        let v = renaming("Owls")?
+        assert v.key("Escape", NONE) && v.d.shown.title == "Bats" && v.undos() == 0 && v.field() == "canvas" && v.b.typed_so_far(.Canvas).is_empty()
+        for same in ["Bats", " Bats ", "  ", ""] {
+            let w = renaming(same)?
+            w.click(pixel.pt(900.0, 700.0), 0)
+            assert w.front() is .None && w.d.shown.title == "Bats" && w.undos() == 0
+        }
+    }
+}
+
+test "leaving the field for a new name leaves none of it in the search" {
+    provide { std.sys.Clock.Test } {
+        for to in [Blank.Canvas, .Rename] {
+            let s = renaming("Owls")?
+            if to is .Canvas { assert s.press("Find a canvas") } else { assert s.key("Tab", NONE) && s.key("Escape", NONE) }
+            assert s.d.shown.title == "Owls" && s.b.typed_so_far(.Canvas).is_empty()
+        }
+    }
+}
+
+test "an address is kept by a click elsewhere, and only Escape drops it" {
+    provide { std.sys.Clock.Test } {
+        let s = linking("example.com")?
+        s.click(pixel.pt(900.0, 900.0), 0)
+        assert s.front() is .None && s.item("a").link == "https://example.com" && s.undos() == 1
+        assert !s.key("k", CMD)
+        s.click(pixel.pt(900.0, 900.0), 0)
+        assert s.front() is .None && s.undos() == 1
+        let u = linking("example.com")?
+        assert u.press("Export") && u.front() is .Some(.Export) && u.item("a").link == "https://example.com"
+        let v = linking("example.com")?
+        assert v.key("Escape", NONE) && v.item("a").link.is_empty() && v.undos() == 0
+        for words in ["week", "javascript:x", ""] {
+            let w = linking(words)?
+            w.click(pixel.pt(900.0, 900.0), 0)
+            assert w.front() is .None && w.item("a").link.is_empty() && w.undos() == 0
+        }
+        let n = linking("example.com")?
+        assert n.key("ArrowDown", NONE) && n.key("Enter", NONE) && n.item("a").link == "https://example.com" && n.undos() == 1
+    }
+}

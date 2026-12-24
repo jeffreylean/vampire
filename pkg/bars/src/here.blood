@@ -59,7 +59,7 @@ fn Bars.in_front(mut b: Bars, change: |mut Front| -> ()) {
 }
 
 fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
-    b.shut()
+    b.shut(mut d)
     b.hush()
     if !d.is_dragging() { d.finish() }
     let f = Front { what, at: .None, sub: .None, soon: .None, field: .None, on: .None, words: "", row: "", going: false }
@@ -84,8 +84,37 @@ fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
 
 priv fn Open.field(o: Open) -> Option<Blank> { match o { .Canvases => .Some(.Canvas), .Link => .Some(.Link), .Keys => .Some(.Keys), .Export | .List { .. } => .None } }
 
-fn Bars.shut(mut b: Bars) {
+/// Close what is in front. What is typed there to set something, such as a name, is set.
+pub fn Bars.shut(mut b: Bars, mut d: desk.Desk) {
+    b.settle(mut d)
+    b.drop_front()
+}
+
+fn Bars.drop_front(mut b: Bars) {
     if b.here.front.take() is .None { return }
     b.hover = .None
     b.stale = true
+}
+
+priv fn Bars.settle(b: Bars, mut d: desk.Desk) {
+    let .Some(f) = b.here.front else { return }
+    let words = f.words.trim()
+    if f.field is .Some(.Rename) { if !words.is_empty() && words != d.shown.title { d.rename(words) } } else if f.what is .Link && desk.read_link(words) is .Link { to, .. } {
+        if d.only_picked() is .Some(i) && i.link == "$to" { return }
+        d.set_link(words, words)
+    }
+}
+
+/// Take the caret to another field of what is in front, or out of all of them.
+fn Bars.type_in(mut b: Bars, to: Option<Blank>, mut d: desk.Desk) {
+    let from = b.typing()
+    if from == to { return }
+    let renames = to is .Some(.Rename)
+    let words: Option<str> = if renames { .Some(d.shown.title.clone()) } else if from is .Some(.Rename) { .Some("") } else { .None }
+    if from is .Some(.Rename) { b.settle(mut d) }
+    b.in_front() { mut f =>
+        f.field = to
+        if words is .Some(w) { f.words = w.clone() }
+        if renames { f.row = "" }
+    }
 }

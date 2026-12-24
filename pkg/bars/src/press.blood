@@ -76,7 +76,7 @@ fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d
     b.hush()
     let .Some(on) = b.pane_at(at) else {
         let open = b.here.front is .Some(_)
-        b.shut()
+        b.shut(mut d)
         b.keys_to(.Canvas)
         if open && button == 0 {
             b.ours.push(id)
@@ -89,7 +89,7 @@ fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d
     if b.here.held is .Some(_) || button != 0 { return true }
     let grab: Grab = .Nothing
     let tap = b.tap_at(at)
-    if !(b.panes[on].name is .Pop | .Sub) && !(tap is .Some(t) && t.does is .Show { .. }) { b.shut() }
+    if !(b.panes[on].name is .Pop | .Sub) && !(tap is .Some(t) && t.does is .Show { .. }) { b.shut(mut d) }
     if tap is .Some(t) {
         grab = .Tap { does: t.does.clone() }
         if t.off { grab = .Nothing } else if t.does is .Slide { field } { grab = .Slide { field, box: t.box } } else if t.does is .Take { id: thing } && !touch { grab = .Thing { id: thing.clone() } }
@@ -224,7 +224,7 @@ fn Bars.scroll(mut b: Bars, pane: Name, by: f32) {
 
 fn Bars.wheel(mut b: Bars, at: pixel.Pt, dy: f32, mods: desk.Mods) -> bool {
     let .Some(i) = b.pane_at(at) else {
-        if b.is_list() { b.shut() }
+        if b.is_list() { b.drop_front() }
         return false
     }
     if !mods.cmd {
@@ -253,7 +253,7 @@ fn Bars.show_shelf(mut b: Bars, on: bool) {
 }
 
 fn Bars.search(mut b: Bars, mut d: desk.Desk) {
-    b.shut()
+    b.shut(mut d)
     if b.here.hunt is .None { b.here.hunt = .Some(Hunt { text: "", hits: [], at: 0, view: d.view, picked: d.picked.items() }) }
     b.keys_to(.Search)
     b.stale = true
@@ -311,33 +311,24 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
     b.hush()
     match does {
         .Act { act } => {
-            if b.is_list() || b.is_open(.Keys) { b.shut() }
+            if b.is_list() || b.is_open(.Keys) { b.shut(mut d) }
             d.act(act)
         }
         .Show { open } => {
-            if b.is_open(open) { b.shut() } else { b.show(open, mut d) }
+            if b.is_open(open) { b.shut(mut d) } else { b.show(open, mut d) }
         }
         .Beside { menu } => b.open_beside(menu)
         .Back => b.in_front() { mut f => f.sub = .None }
-        .Close => b.shut()
+        .Close => b.shut(mut d)
         .Light => {
-            b.shut()
+            b.shut(mut d)
             b.wishes.push(.Light { dark: !b.facts.dark })
         }
         .Upload | .Snapshot => {
-            b.shut()
+            b.shut(mut d)
             b.wishes.push(if does is .Upload { .Upload } else { .Snapshot })
         }
-        .Type { blank } => if blank is .Find { b.keys_to(.Search) } else {
-            let title = d.shown.title.clone()
-            b.in_front() { mut f =>
-                f.field = .Some(blank)
-                if blank is .Rename {
-                    f.words = title.clone()
-                    f.row = ""
-                }
-            }
-        }
+        .Type { blank } => if blank is .Find { b.keys_to(.Search) } else { b.type_in(.Some(blank), mut d) }
         .Style { field, at } => b.restyle(field, at, mut d)
         .Slide { .. } | .Stand => {}
         .Hush => b.note = .None
@@ -346,7 +337,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             if b.low { b.shelf = false }
         }
         .UnlockAll => {
-            b.shut()
+            b.shut(mut d)
             d.pick([s.item.id.clone() for s in d.shown.slots if s.item.lock])
             d.act(.Lock)
         }
@@ -354,11 +345,11 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         .Go { back } => b.go(back, mut d)
         .EndHunt => b.end_hunt(false, mut d)
         .New { title } => {
-            b.shut()
+            b.shut(mut d)
             b.wishes.push(.Make { title: title.clone(), link: false })
         }
         .Visit { name } => {
-            b.shut()
+            b.shut(mut d)
             if name != b.facts.name { b.wishes.push(.Open { name: name.clone() }) }
         }
         .Row { name } => b.in_front() { mut f =>
@@ -366,7 +357,7 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             f.going = false
         }
         .Double { name } => {
-            b.shut()
+            b.shut(mut d)
             b.wishes.push(.Double { name: name.clone() })
         }
         .Doubt { name } => b.in_front() { mut f =>
@@ -381,16 +372,16 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             }
         }
         .LinkTo { to, title } => {
-            b.shut()
+            b.drop_front()
             d.set_link(to, title)
         }
         .LinkNew { title } => {
-            b.shut()
+            b.drop_front()
             b.wishes.push(.Make { title: title.clone(), link: true })
         }
         .Shelf => b.show_shelf(!b.shelf)
         .Stow => {
-            b.shut()
+            b.shut(mut d)
             b.wishes.push(.Stow)
             if !b.shelf { b.show_shelf(true) }
         }
@@ -401,16 +392,16 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         .Night { dark } => b.night = dark
         .Save => {
             b.wishes.push(.Save { as: b.file, picked: b.some, dark: b.night })
-            b.shut()
+            b.shut(mut d)
         }
         .SaveAs { file, picked } => {
-            b.shut()
+            b.shut(mut d)
             b.wishes.push(.Save { as: file, picked, dark: b.facts.dark })
         }
         .CopyPicture => {
             let sheet = b.is_open(.Export)
             b.wishes.push(if sheet { .CopyPicture { picked: b.some, dark: b.night } } else { .CopyPicture { picked: d.picked.len() > 0, dark: b.facts.dark } })
-            b.shut()
+            b.shut(mut d)
         }
     }
 }

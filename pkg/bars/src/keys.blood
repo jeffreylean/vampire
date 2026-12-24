@@ -48,11 +48,11 @@ priv fn Bars.key_in_front(mut b: Bars, key: str, mods: desk.Mods, mut d: desk.De
     }
     if mods.cmd || mods.alt { return false }
     if key == "Tab" {
-        b.tab(mods.shift)
+        b.tab(mods.shift, mut d)
         return true
     }
     if way_of(key) is .Some(way) && (way.y != 0.0 || !typing) {
-        b.arrow(way, d)
+        b.arrow(way, mut d)
         return true
     }
     if key == "Enter" {
@@ -74,7 +74,7 @@ priv fn Bars.escape(mut b: Bars, mut d: desk.Desk) -> bool {
                 f.field = field
                 f.words = ""
             }
-        } else if f.sub is .Some(_) { b.close_beside() } else { b.shut() }
+        } else if f.sub is .Some(_) { b.close_beside() } else { b.drop_front() }
         return true
     }
     if b.is_hunting() {
@@ -101,19 +101,17 @@ fn Bars.lit(b: Bars) -> Option<Spot> { if b.here.front is .Some(f) { f.on.clone(
 
 priv fn Bars.light(mut b: Bars, pane: Name, does: Do) { b.in_front() { mut f => f.on = .Some(Spot { pane, does: does.clone() }) } }
 
-priv fn Bars.light_first(mut b: Bars, d: desk.Desk) {
+priv fn Bars.light_first(mut b: Bars, mut d: desk.Desk) {
     let .Some(p) = (if b.has_side() && b.sub() is .Some(_) { b.beside(d) } else { b.popup(d) }) else { return }
-    if p.taps.find_index({ t => !t.off && !(t.does is .Back) }) is .Some(k) { b.go_to(p.name, p.taps[k].does.clone()) }
+    if p.taps.find_index({ t => !t.off && !(t.does is .Back) }) is .Some(k) { b.go_to(p.name, p.taps[k].does.clone(), mut d) }
 }
 
-priv fn Bars.go_to(mut b: Bars, pane: Name, does: Do) {
+priv fn Bars.go_to(mut b: Bars, pane: Name, does: Do, mut d: desk.Desk) {
     if does is .Type { blank } {
-        b.in_front() { mut f =>
-            f.field = .Some(blank)
-            f.on = .None
-        }
+        b.type_in(.Some(blank), mut d)
+        b.in_front() { mut f => f.on = .None }
     } else {
-        b.in_front() { mut f => f.field = .None }
+        b.type_in(.None, mut d)
         b.light(pane, does)
     }
 }
@@ -128,13 +126,13 @@ priv fn Bars.now_on(b: Bars, pane: u64) -> Option<u64> {
     p.taps.find_index({ t => t.does is .Type { blank } && blank == field })
 }
 
-priv fn Bars.tab(mut b: Bars, back: bool) {
+priv fn Bars.tab(mut b: Bars, back: bool, mut d: desk.Desk) {
     let .Some(i) = b.front_pane() else { return }
     let at = [k for k in 0..b.panes[i].taps.len() if !b.panes[i].taps[k].off]
     if at.len() == 0 { return }
     let now: Option<u64> = if b.now_on(i) is .Some(k) { at.find_index({ x => x == k }) } else { .None }
     let to = at[if now is .Some(k) { (k + (if back { at.len() - 1 } else { 1 })) % at.len() } else if back { at.len() - 1 } else { 0 }]
-    b.go_to(b.panes[i].name, b.panes[i].taps[to].does.clone())
+    b.go_to(b.panes[i].name, b.panes[i].taps[to].does.clone(), mut d)
     b.reveal(i, to)
 }
 
@@ -146,11 +144,11 @@ priv fn Bars.reveal(mut b: Bars, pane: u64, tap: u64) {
     b.scroll(b.panes[pane].name, by)
 }
 
-priv fn Bars.arrow(mut b: Bars, way: pixel.Pt, d: desk.Desk) {
+priv fn Bars.arrow(mut b: Bars, way: pixel.Pt, mut d: desk.Desk) {
     let .Some(i) = b.front_pane() else { return }
     let now = b.now_on(i)
     if way.x > 0.0 && now is .Some(k) && b.panes[i].taps[k].does is .Beside { menu } {
-        b.go_in(menu, d)
+        b.go_in(menu, mut d)
         return
     }
     if way.y > 0.0 && b.lit() is .None && !b.is_open(.Export) && b.first(i) is .Some(does) {
@@ -194,21 +192,15 @@ priv fn Pane.beyond(p: Pane, from: Option<u64>, way: pixel.Pt) -> Option<u64> {
 }
 
 priv fn Bars.enter(mut b: Bars, mut d: desk.Desk) {
-    if b.here.front is .Some(f) && f.field is .Some(.Rename) {
-        let title = f.words.trim()
-        if !title.is_empty() && title != d.shown.title { d.rename(title) }
-        b.shut()
-        return
-    }
     let .Some(i) = b.front_pane() else { return }
-    if b.lit() is .Some(s) { b.press_lit(s, mut d) } else if b.first(i) is .Some(does) { b.press(does, mut d) }
+    if b.lit() is .Some(s) { b.press_lit(s, mut d) } else if b.typing() is .Some(.Rename) { b.shut(mut d) } else if b.first(i) is .Some(does) { b.press(does, mut d) }
 }
 
-priv fn Bars.press_lit(mut b: Bars, s: Spot, mut d: desk.Desk) { if s.does is .Beside { menu } { b.go_in(menu, d) } else { b.press(s.does, mut d) } }
+priv fn Bars.press_lit(mut b: Bars, s: Spot, mut d: desk.Desk) { if s.does is .Beside { menu } { b.go_in(menu, mut d) } else { b.press(s.does, mut d) } }
 
-priv fn Bars.go_in(mut b: Bars, m: Menu, d: desk.Desk) {
+priv fn Bars.go_in(mut b: Bars, m: Menu, mut d: desk.Desk) {
     b.open_beside(m)
-    b.light_first(d)
+    b.light_first(mut d)
 }
 
 /// What Enter does while nothing is lit: it is shown as such.

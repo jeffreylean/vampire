@@ -126,7 +126,7 @@ test "nothing is drawn again when nothing changed, nor while an item is dragged"
             let _ = s.frame(16)
             assert s.frame(16) is .None && s.frame(16) is .None && !s.b.is_busy()
         }
-        s.b.shut()
+        s.b.shut(mut s.d)
         let _ = s.press("Shelf")
         let _ = s.point(pixel.pt(600.0, 600.0))
         assert s.frame(16) is .None
