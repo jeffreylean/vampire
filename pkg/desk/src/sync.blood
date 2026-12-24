@@ -170,7 +170,7 @@ priv fn Sync.drop_empty_first(mut s: Sync) -> bool {
 fn Sync.wants(s: Sync) -> Option<u64> { if s.behind || s.early.len() > 0 { .Some(s.n) } else { .None } }
 
 fn Sync.next(mut s: Sync) -> Option<board.Checked> needs { std.sys.Clock } {
-    if s.behind { return .None }
+    if s.wants() is .Some(_) { return .None }
     let tries: u64 = match s.post {
         .Rest => 0
         .Out { tries: _ } => return .None

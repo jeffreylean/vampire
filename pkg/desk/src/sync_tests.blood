@@ -40,6 +40,25 @@ test "requests go out one at a time, and again after a while when no answer come
     }
 }
 
+test "a request that was answered before older news came doesn't go out again" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+        let e = h.d.asks_for()
+        h.d.taken(e.key, 2, 2)
+        assert h.d.next() is .None && h.d.wants() == Option.Some(0) && h.box("a").x == 10.0
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"y":40}}"#)?)
+        assert h.d.wants() is .None && h.sent() == 1 && h.box("a").x == 10.0 && h.box("a").y == 40.0
+        assert h.d.asks_for().key == h.d.sync.pending[0].entry().key
+        h.d.failed()
+        h.d.heard(other(4, r#"{"op":"set","id":"a","to":{"y":50}}"#)?)
+        assert h.d.due() is .None
+        h.d.caught_up([other(3, r#"{"op":"set","id":"a","to":{"y":45}}"#)?])
+        assert h.d.due() is .Some(_) && h.box("a").y == 50.0
+    }
+}
+
 test "the same news twice or out of order changes nothing" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
