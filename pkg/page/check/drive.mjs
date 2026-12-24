@@ -489,6 +489,30 @@ const parts = {
     return u
   },
 
+  // Pictures that are put down without the server are on the canvas at once, and there for good.
+  async owed(s, b) {
+    const { t, name } = await canvas(s, b), file = await red(t, 200, 100)
+    await s.kill()
+    await t.drop(300, 200, file)
+    await until("the picture", async () => await t.pixel(300, 200) === "e03050")
+    await t.key("t")
+    await t.click(700, 400)
+    await t.type("words")
+    await t.key("Escape")
+    await t.drop(720, 400, file)
+    await until("both to be kept", async () => (await t.kept()).some(k => Object.keys(k.lines).filter(n => n.startsWith("picture/")).length === 1 && Object.keys(k.lines).filter(n => /^\w+-\d+$/.test(n)).length === 3))
+    await t.close()
+    const again = await serve(program, web, { data: s.data, port: s.port })
+    const u = await tab(b, `${again.url}/#${name}`)
+    const all = await has(again, name, all => all.length === 3)
+    assert.deepEqual(all.map(i => i.text ?? i.kind).sort(), ["image", "image", "words"])
+    assert.deepEqual(all.filter(i => i.kind === "image").map(i => [i.w, i.h]), [[200, 100], [200, 100]])
+    assert.equal((await fetch(`${again.url}/api/canvases/${name}/assets/${all.find(i => i.src).src}`)).status, 200)
+    await until("the picture", async () => await u.pixel(300, 200) === "e03050")
+    await until("nothing to be left", async () => !(await u.kept()).length)
+    return u
+  },
+
   async canvases(s, b) {
     const t = await tab(b, s.url)
     const first = await t.name()

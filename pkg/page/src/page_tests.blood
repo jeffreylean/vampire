@@ -40,14 +40,14 @@ fn Store.has(s: Store, canvas: str) -> bool { s.trays.keys().any({ k => k.0 == c
 /// What is told of the trays of every page but one.
 fn Store.left(s: Store, but: str) -> Vec<News> { [News.Left { canvas: k.0.clone(), tray: k.1.clone(), lines: [Kept { name: name.clone(), text: text.clone() } for (name, text) in (s.trays.get(k) ?? Map.new()).entries()] } for k in s.trays.keys() if !k.1.starts_with("$but.")] }
 
-struct World { p: Page, store: Store, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32>, since: u64 }
+struct World { p: Page, store: Store, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32>, since: u64, pics: Set<(str, str)>, at_hand: Set<str> }
 
 fn put(id: str, more: str) -> board.Op fails { board.Bad } { board.Canvas.read("{\"items\":[{\"id\":\"$id\"$more}]}")?.items.map({ i => board.Op.Put { item: i.clone(), top: false } })[0].clone() }
 
 fn World.new(names: Vec<str>) -> World needs { std.sys.Random } {
     let logs: Map<str, Vec<board.Entry>> = Map.new()
     for n in names { logs.insert(n.clone(), []) }
-    World { p: Page.new(), store: Store.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "", drawn_at: [], since: 0 }
+    World { p: Page.new(), store: Store.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "", drawn_at: [], since: 0, pics: Set.new(), at_hand: Set.new() }
 }
 
 /// Write to a canvas's log, once for each key, and tell the page if it follows that canvas.
@@ -91,6 +91,7 @@ fn World.reply(mut w: World, move url: str, move body: str) -> (u32, str) needs 
         w.trash(name)
         return (200, "{}")
     }
+    if parts.len() > 2 && parts[2] == "send" { return w.take_picture(name, parts[3]) }
     let out = std.bytes.Bytes.new()
     if parts.len() == 2 {
         w.board(name).write(name, log.len(), last_t(log), mut out)
@@ -110,6 +111,14 @@ fn World.reply(mut w: World, move url: str, move body: str) -> (u32, str) needs 
     (200, out.to_str() ?? "")
 }
 
+/// Answer `Browser.send` as `web/pictures.js` does.
+fn World.take_picture(mut w: World, name: str, src: str) -> (u32, str) {
+    let known = w.at_hand.contains(src) || w.pics.items().any({ x => x.1 == src && w.logs.contains(x.0) })
+    if !known { return (410, "") }
+    w.pics.insert((name.clone(), src.clone()))
+    (200, "{}")
+}
+
 /// The answer to a request as `Browser.Memory` keeps it.
 fn World.reply_to(mut w: World, line: str) -> (u32, str) needs { Browser, std.sys.Clock, std.sys.Random } {
     let a = (line.find(" ") ?? 0) + 1
@@ -122,7 +131,10 @@ fn World.listen(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Ran
         if line.starts_with("ask ") {
             w.asks.push(line[4..].clone())
             w.gone_for.push(line.split(" ")[2].clone())
-        } else if line.starts_with("follow ") {
+        } else if line.starts_with("send ") {
+            let a = line.split(" ")
+            w.asks.push("${a[1]} /api/canvases/${a[2]}/send/${a[3]} ")
+        } else if line.starts_with("own ") { w.at_hand.insert(line.split(" ")[1].clone()) } else if line.starts_with("follow ") {
             w.live = if line.len() > 7 { line.split("/")[3].clone() } else { "" }
             if !w.live.is_empty() { w.greet() }
         } else if line.starts_with("store ") { w.keep(line) } else { w.said.push(line.clone()) }
@@ -131,6 +143,7 @@ fn World.listen(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Ran
 
 fn World.keep(mut w: World, line: str) needs { Browser, std.sys.Clock, std.sys.Random } {
     let .Some(c) = told<Change>(line["store ".len()..]) else { return }
+    for x in mut c.add { if x.name.starts_with("picture/") && w.at_hand.contains(x.name["picture/".len()..]) { x.text = "bytes" } }
     if !w.store.change(c) { let _ = w.p.tell(.Unkept { canvas: c.canvas.clone(), tray: c.tray.clone() }) }
 }
 
@@ -176,7 +189,10 @@ fn World.open(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, st
 }
 
 fn World.hand_in(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
-    for news in w.store.left(w.p.tab) { let _ = w.p.tell(news) }
+    for news in w.store.left(w.p.tab) {
+        if news is .Left { lines, .. } { for x in lines { if x.text == "bytes" { w.at_hand.insert(x.name["picture/".len()..].clone()) } } }
+        let _ = w.p.tell(news)
+    }
     w.listen()
 }
 
@@ -184,6 +200,7 @@ fn World.start(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, s
     w.live = ""
     for line in Asked.take() { if line.starts_with("store ") { w.keep(line) } }
     w.store.failed.clear()
+    w.at_hand.clear()
     w.p = Page.new()
     let _ = w.p.tell(.Size { w: 1200.0, h: 800.0, wide: 120, high: 80, dpr: 0.1 })
     let _ = w.p.tell(.Open { name: name.clone(), dark: false })
@@ -367,10 +384,12 @@ test "things go on the shelf, come off it with all that is in them, and are put 
         assert back.len() == 4 && !shelf.slots.any({ s => back.copy_of(s.item.id) != .Some(s.item.clone()) })
 
         // The shelf asks for its pictures while it is open, small, and once.
-        assert w.p.bars.shelf && w.said.filter({ s => s.starts_with("picture shelf ") }).len() == 0
-        w.p.lost("a", "0123456789abcdef0123456789abcdef.png")
+        w.said = []
+        w.p.pics.clear()
+        w.p.seats[0].desk.pick(["pic"])
+        w.p.seats[0].desk.act(.Delete)
         w.rest()
-        assert w.said.filter({ s => s.starts_with("picture shelf ") }).len() == 1
+        assert w.p.bars.shelf && starting(w.said, "picture shelf ").len() == 1
     }
 }
 

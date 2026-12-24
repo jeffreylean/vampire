@@ -34,11 +34,16 @@ pub shareable service Browser {
     fn copy(words: str, items: str, pictured: bool);
     fn paste();
     fn visit(link: str);
-    /// Choose pictures from files, or take one. Each comes as `News.Image`.
+    /// Choose pictures from files, or take one. Each comes to `Page.place`.
     fn choose();
     fn snap();
-    /// Load a picture of a canvas, no more than `side` pixels long. One that canvas lacks is looked
-    /// for in the others, and copied from there.
+    /// Have the bytes of a picture at hand, for `picture` and `send`. They are kept with the line
+    /// `picture/<src>` of a tray, and are at hand for the page that goes on with it.
+    fn own(src: str, bytes: [u8]);
+    /// Give a canvas a picture it may lack: the one at hand, or another canvas's. The answer comes with
+    /// `id`, and is 410 when there is none.
+    fn send(id: u32, canvas: str, src: str);
+    /// Load a picture for a canvas, no more than `side` pixels long: its own, or as `send` finds it.
     fn picture(canvas: str, src: str, side: u32);
     /// Draw a glyph with the system's fonts, `wide` pixels from one letter to the next. With `share`
     /// on it goes to the server too, for its own pictures.
@@ -104,6 +109,8 @@ shareable extern service Js {
     fn visit(link: [u8]) = "host_visit";
     fn choose() = "host_choose";
     fn snap() = "host_snap";
+    fn own(src: [u8], bytes: [u8]) = "host_own";
+    fn send(id: u32, canvas: [u8], src: [u8]) = "host_send";
     fn picture(canvas: [u8], src: [u8], side: u32) = "host_picture";
     fn glyph(c: u32, face: u32, size: u32, text: [u8], wide: f32, share: u32) = "host_glyph";
     fn file(name: [u8], kind: [u8], bytes: [u8]) = "host_file";
@@ -137,6 +144,8 @@ pub layer Browser.Live: Browser needs { Js } {
     fn visit(link: str) { Js.visit(link) }
     fn choose() { Js.choose() }
     fn snap() { Js.snap() }
+    fn own(src: str, bytes: [u8]) { Js.own(src, bytes) }
+    fn send(id: u32, canvas: str, src: str) { Js.send(id, canvas, src) }
     fn picture(canvas: str, src: str, side: u32) { Js.picture(canvas, src, side) }
     fn glyph(l: pixel.Lack, text: str, wide: f32, share: bool) { Js.glyph(l.c, l.face.to_u32(), l.size, text, wide, bit(share)) }
     fn file(name: str, kind: str, bytes: Vec<u8>) { Js.file(name, kind, bytes) }
@@ -196,6 +205,8 @@ pub layer Browser.Memory: Browser, Asked {
     fn visit(link: str) { note(m, "visit $link") }
     fn choose() { note(m, "choose") }
     fn snap() { note(m, "snap") }
+    fn own(src: str, bytes: [u8]) { note(m, "own $src ${bytes.len()}") }
+    fn send(id: u32, canvas: str, src: str) { note(m, "send $id $canvas $src") }
     fn picture(canvas: str, src: str, side: u32) { note(m, "picture $canvas $src $side") }
     fn glyph(l: pixel.Lack, text: str, _wide: f32, share: bool) { note(m, "glyph $text ${l.size} $share") }
     fn file(name: str, kind: str, bytes: Vec<u8>) { note(m, "file $name $kind ${bytes.len()}") }

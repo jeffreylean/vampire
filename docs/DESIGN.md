@@ -308,7 +308,7 @@ waits: what comes of a thing asked is told later.
 
 The JavaScript in `web/` is the other side of the service, and decides nothing that Blood could:
 `hand.js` has pointers, wheels and keys, `field.js` the text field, `clip.js` the clipboard, files,
-pictures, the camera and letters, `store.js` what is kept for the server, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
+the camera and letters, `pictures.js` pictures, `store.js` what is kept for the server, `host.js` the rest, and `wasm.js` the calls into WebAssembly.
 `vampire.do("…")` in the console, or in a script, asks for what `Page.order` lists.
 
 **Events** go to `Bars.feed` first, then to `Desk.feed` if the bars leave them. What the desk asks
@@ -378,9 +378,13 @@ lock, whether it was open or is opened later, and goes on with the trays where t
 there is no moment when the only copy is in a page. A desk goes on with one tray at a time, once
 it has nothing of its own to send. A tray whose canvas isn't there stays, for when it is there again.
 
-**A picture a canvas lacks**, because its item was pasted or came from the shelf, is looked for on the shelf
-and in the other canvases, and copied from there. A picture larger than the server takes is made smaller
-first.
+**Pictures** are put down at once, with the server there or not. The page names a picture as the server
+does, by a hash of its bytes, so its item needs no answer. Whatever puts a picture on a canvas (a file, a
+paste, the shelf, an undo) also owes it to that canvas. The debt is a line `picture/<src>` in the tray,
+with the bytes if they are at hand, written together with the entry and gone when the server has answered.
+An entry follows its pictures, but waits for no more than one try. A picture whose bytes aren't at
+hand is looked for on the shelf and in the other canvases, and copied from there. One that can't be loaded
+now is asked for again; one that no canvas has isn't. A file the server wouldn't take is drawn anew first.
 
 **The shelf** is a canvas like any other, called `shelf`: each of its outermost groups, frames and loose
 items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,

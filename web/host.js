@@ -4,7 +4,8 @@ import { bytes, call, memory, open, tell, words } from './wasm.js'
 import { listen } from './hand.js'
 import { field, typing } from './field.js'
 import * as store from './store.js'
-import { art, choose, copy, file, glyph, paste, picture, snap, watch } from './clip.js'
+import { art, choose, copy, file, glyph, paste, snap } from './clip.js'
+import { picture, send, watch } from './pictures.js'
 
 const canvas = document.getElementById('canvas')
 const root = document.documentElement
@@ -146,6 +147,8 @@ const host = {
   host_visit: (a, n) => { const to = words(a, n); if (/^(https?|mailto):/.test(to)) window.open(to, to.startsWith('mailto:') ? '_self' : '_blank', 'noopener') },
   host_choose: choose,
   host_snap: snap,
+  host_own: (s, sn, b, bn) => store.pictures.set(words(s, sn), new Blob([bytes(b, bn).slice()])),
+  host_send: (id, c, cn, s, sn) => void send(id, words(c, cn), words(s, sn)),
   host_picture: (c, cn, s, sn, side) => picture(words(c, cn), words(s, sn), side >>> 0),
   host_glyph: (c, face, size, t, tn, wide, share) => glyph(c >>> 0, face, size, words(t, tn), wide, share),
   host_file: (n, nn, k, kn, b, bn) => file(words(n, nn), words(k, kn), bytes(b, bn).slice()),

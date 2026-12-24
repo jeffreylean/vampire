@@ -67,7 +67,7 @@ fn Page.do_jobs(mut p: Page) needs { Browser, std.sys.Clock } {
     }
 }
 
-priv fn Page.lacks_for(mut p: Page, j: Job) -> bool needs { Browser } {
+priv fn Page.lacks_for(mut p: Page, j: Job) -> bool needs { Browser, std.sys.Clock } {
     let ids: Set<str> = Set.new()
     for id in j.shot.ids { ids.insert(id.clone()) }
     let out = false

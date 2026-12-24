@@ -23,7 +23,7 @@ test "a file is of the canvas it was asked for, as it was then" {
         w.agent("b", "k2", [board.Op.Title { to: "Beta" }])
         w.open("a")
         w.rest()
-        w.p.picture("a", PICTURE, 1, 1, [9, 9, 9, 255])
+        w.p.picture("a", PICTURE, 1, 1, false, [9, 9, 9, 255])
         let _ = w.p.tell(.Do { what: "save svg" })
         w.frames(1)
         let whole = starting(w.take_said(), "file ")
@@ -38,7 +38,7 @@ test "a file is of the canvas it was asked for, as it was then" {
         w.agent("a", "k3", [.Del { id: "x" }])
         w.frames(5)
         assert starting(w.take_said(), "file ").len() == 0
-        w.p.picture("a", PICTURE, 1, 1, [9, 9, 9, 255])
+        w.p.picture("a", PICTURE, 1, 1, false, [9, 9, 9, 255])
         w.frames(1)
         assert starting(w.take_said(), "file ") == whole
     }

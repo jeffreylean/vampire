@@ -1,12 +1,8 @@
-// What goes in and out of the page besides the server's texts: the clipboard, files, pictures, the
-// camera, and letters drawn with the system's fonts.
+// What goes in and out of the page besides the server's texts: the clipboard, files, the camera, and
+// letters drawn with the system's fonts.
 import { call, tell } from './wasm.js'
 import { typing } from './field.js'
-
-let canvas = ''
-export const watch = name => { canvas = name }
-const trouble = why => tell({ Trouble: { why } })
-const assets = name => `/api/canvases/${encodeURIComponent(name)}/assets`
+import { draw, place, trouble } from './pictures.js'
 
 // The clipboard. An event's own holds for as long as the event does; the other is asked for.
 let now = null, picture_due = null, writing = null
@@ -50,9 +46,9 @@ export function copy(text, page, pictured) {
 
 const page_in = html => html.includes('data-vampire') ? new DOMParser().parseFromString(html, 'text/html').querySelector('[data-vampire]')?.dataset.vampire ?? '' : ''
 
-function take(files, html, text, at = []) {
+function take(files, html, text, at) {
   const items = page_in(html)
-  if (!items && files.length) return upload(files, at)
+  if (!items && files.length) return place(files, at)
   tell({ Paste: { words: text.normalize('NFC'), items } })
 }
 
@@ -90,63 +86,10 @@ addEventListener('drop', e => {
   take([...d.files], d.getData('text/html'), d.getData('text/uri-list').split('\n').find(l => l && l[0] !== '#')?.trim() || d.getData('text/plain'), [e.clientX, e.clientY])
 })
 
-// Pictures on their way to the server: as they are if it takes them, and drawn anew if not.
-const MOST = 30 * 1024 * 1024
-const draw = (w, h, how) => {
-  const c = new OffscreenCanvas(w, h), g = c.getContext('2d', how)
-  g.imageSmoothingQuality = 'high'
-  return g
-}
-
-async function decoded(file) {
-  if (file.type !== 'image/svg+xml') return createImageBitmap(file, { imageOrientation: 'from-image' })
-  const img = new Image()
-  img.src = URL.createObjectURL(file)
-  await img.decode()
-  URL.revokeObjectURL(img.src)
-  return img
-}
-
-async function fit(file, small) {
-  if (!small && /^image\/(png|jpeg|webp)$/.test(file.type) && file.size <= MOST) return file
-  const art = await decoded(file)
-  const k = Math.min(1, 4096 / Math.max(art.width, art.height)) || 1
-  const g = draw(Math.max(1, Math.round((art.width || 512) * k)), Math.max(1, Math.round((art.height || 512) * k)))
-  g.drawImage(art, 0, 0, g.canvas.width, g.canvas.height)
-  return g.canvas.convertToBlob(small || file.size > MOST ? { type: 'image/jpeg', quality: 0.92 } : {})
-}
-
-async function reach(url, body) {
-  for (let tries = 0; ; tries++) {
-    try { return await fetch(url, body && { method: 'POST', body }) } catch (e) {
-      if (tries === 40) throw e
-      if (body && !tries) trouble('The server isn’t answering. The picture is sent when it is back.')
-      await new Promise(r => setTimeout(r, 1500))
-    }
-  }
-}
-
-export async function upload(files, at = []) {
-  const to = canvas
-  let nth = 0
-  for (const f of files) {
-    if (f.type && !f.type.startsWith('image/')) {
-      trouble(`“${f.name}” isn’t a picture. Only pictures can be put on a canvas.`)
-      continue
-    }
-    try {
-      let got = await reach(assets(to), await fit(f))
-      if (got.status === 413) got = await reach(assets(to), await fit(f, true))
-      const said = await got.json()
-      if (got.ok) tell({ Image: { canvas: to, src: said.src, w: said.w, h: said.h, at, nth: nth++ } }); else trouble(`That picture couldn’t be kept: ${said.error}`)
-    } catch { trouble(`${f.name ? `“${f.name}”` : 'That picture'} can’t be read.`) }
-  }
-}
-
 export function choose() {
   const i = document.createElement('input')
   Object.assign(i, { type: 'file', accept: 'image/*', multiple: true })
-  i.onchange = () => upload([...i.files])
+  i.onchange = () => place([...i.files])
   i.click()
 }
 
@@ -167,38 +110,11 @@ export async function snap() {
     }
     for (const t of live.getTracks()) t.stop()
     video.srcObject = null
-    if (shot) upload([await shot.convertToBlob({ type: 'image/jpeg', quality: 0.9 })])
+    if (shot) place([await shot.convertToBlob({ type: 'image/jpeg', quality: 0.9 })])
   }
   box.returnValue = ''
   box.showModal()
   video.play().catch(() => {})
-}
-
-// Pictures on their way in, one after the other, so that many don't hold the page up.
-let turn = Promise.resolve()
-export const picture = (of, src, side) => { turn = turn.then(() => load(of, src, side)) }
-
-// Every canvas but the one a picture is missing from, the shelf first.
-const others = async of => ['shelf', ...(await (await reach('/api/canvases')).json()).map(c => c.name)].filter(name => name !== of)
-
-async function load(of, src, side) {
-  try {
-    let got = await reach(`${assets(of)}/${src}`)
-    for (const other of got.ok ? [] : await others(of)) {
-      got = await reach(`${assets(other)}/${src}`)
-      if (!got.ok) continue
-      await reach(assets(of), await got.clone().blob())
-      break
-    }
-    if (!got.ok) throw new Error(got.status)
-    const art = await decoded(await got.blob())
-    const k = Math.min(1, side / Math.max(art.width, art.height))
-    const [w, h] = [Math.max(1, Math.round(art.width * k)), Math.max(1, Math.round(art.height * k))]
-    const g = draw(w, h, { willReadFrequently: true })
-    g.drawImage(art, 0, 0, w, h)
-    art.close?.()
-    call('picture', of, src, w, h, g.getImageData(0, 0, w, h).data)
-  } catch { tell({ Lost: { canvas: of, src } }) }
 }
 
 const pad = 2

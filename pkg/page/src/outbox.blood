@@ -1,5 +1,5 @@
 /// What the page owes the server, kept in the browser until the server has it. For each canvas a page
-/// has a tray there, with the lines of `desk.Desk.unsent` by name.
+/// has a tray there, with the lines of `desk.Desk.unsent` by name, and the pictures that go with them.
 namespace page
 
 @derive(Eq, Show, std.Json)
@@ -24,9 +24,9 @@ struct Tray {
 }
 
 @derive(Eq)
-priv struct Mark { waiting: u64, first: str, last: str, asked: str, typed: u64 }
+priv struct Mark { waiting: u64, first: str, last: str, asked: str, pictures: str, typed: u64 }
 
-priv const EMPTY: Mark = Mark { waiting: 0, first: "", last: "", asked: "", typed: 0 }
+priv const EMPTY: Mark = Mark { waiting: 0, first: "", last: "", asked: "", pictures: "", typed: 0 }
 
 priv const RETRY: f64 = 5000.0
 
@@ -36,16 +36,22 @@ priv const TYPED: f64 = 1000.0
 /// The line that says in which order the others go, before what `desk.Desk.unsent` starts with.
 priv const FIRST: str = "first"
 
+/// The bytes of a picture, which only the browser has: the page gives no text for it.
+priv const PICTURE_LINE: str = "picture/"
+
 fn Tray.new(name: str) -> Tray { Tray { name: name.clone(), has: .Some(Set.new()), mark: EMPTY, at: 0.0, told: false } }
 
+fn Seat.owes(s: Seat) -> bool { s.desk.sync.pending.len() > 0 || s.owed.len() > 0 }
+
 /// Whether nothing is lost with a seat.
-fn Seat.is_even(s: Seat) -> bool { s.desk.sync.pending.len() == 0 && s.tray.has is .Some(h) && h.len() == 0 }
+fn Seat.is_even(s: Seat) -> bool { !s.owes() && s.tray.has is .Some(h) && h.len() == 0 }
 
 priv fn Seat.mark(s: Seat) -> Mark {
     let all = s.desk.sync.pending
     let typed = if s.desk.editing() is .Some(_) { s.desk.edits } else { 0 }
-    if all.len() == 0 { return Mark { typed, ..EMPTY } }
-    Mark { waiting: all.len(), first: all[0].entry().key.clone(), last: all[all.len() - 1].entry().key.clone(), asked: s.desk.sync.asked.clone(), typed }
+    let pictures = std.text.join([o.src.clone() for o in s.owed], " ")
+    if all.len() == 0 { return Mark { pictures, typed, ..EMPTY } }
+    Mark { waiting: all.len(), first: all[0].entry().key.clone(), last: all[all.len() - 1].entry().key.clone(), asked: s.desk.sync.asked.clone(), pictures, typed }
 }
 
 priv fn Seat.lines(s: Seat, known: Set<str>) -> Vec<desk.UnsentLine> {
@@ -54,6 +60,7 @@ priv fn Seat.lines(s: Seat, known: Set<str>) -> Vec<desk.UnsentLine> {
         let order = std.text.join([l.name.clone() for l in out], " ")
         out[0].text = .Some("$order\n${out[0].text ?? ""}")
     }
+    for o in s.owed { out.push(desk.UnsentLine { name: "$PICTURE_LINE${o.src}", text: if known.contains("$PICTURE_LINE${o.src}") { .None } else { .Some("") } }) }
     move out
 }
 
@@ -92,7 +99,7 @@ fn Page.unkept(mut p: Page, canvas: str, tray: str) needs { Browser } {
 }
 
 /// Go on with a tray that was left, once its canvas is here.
-fn Page.inherit(mut p: Page, canvas: str, tray: str, lines: Vec<Kept>) needs { std.sys.Random } {
+fn Page.inherit(mut p: Page, canvas: str, tray: str, lines: Vec<Kept>) needs { std.sys.Clock, std.sys.Random } {
     let .Some(name) = Name.of(canvas) else { return }
     p.fetch(name)
     p.lefts.push(Left { name: move name, tray: tray.clone(), lines: lines.clone() })
@@ -120,6 +127,7 @@ priv fn Seat.go_on(mut s: Seat, l: Left) needs { Browser }
     let order = first[0..cut].clone()
     for name in order.split(" ") { if name != FIRST { lines.push(texts.get(name) ?? "") } }
     s.resume(std.text.join(lines, "\n"))
+    for x in l.lines { if x.name.starts_with(PICTURE_LINE) { s.owe(x.name[PICTURE_LINE.len()..].clone()) } }
     s.tray = Tray { has: .Some(move has), ..Tray.new(l.tray) }
 }
 

@@ -1,4 +1,5 @@
 // The trays of `page.Browser.store` in IndexedDB: a record to each line, under its tray, canvas and name.
+// A line with the name of a picture has its bytes, if they are at hand.
 import { tell } from './wasm.js'
 
 const LINES = 'lines'
@@ -22,6 +23,10 @@ export function change(c) {
   changes.push(c)
 }
 
+export const pictures = new Map()
+const PICTURE = 'picture/'
+const src_of = name => name.startsWith(PICTURE) && name.slice(PICTURE.length)
+
 const failed = new Set()
 const name_of = c => `${c.tray} ${c.canvas}`
 
@@ -41,9 +46,10 @@ function keep() {
     for (const { canvas, tray, whole, add, drop } of now) {
       if (whole) lines.delete(IDBKeyRange.bound([tray, canvas], [tray, canvas, []]))
       for (const name of drop) lines.delete([tray, canvas, name])
-      for (const { name, text } of add) lines.put(text, [tray, canvas, name])
+      for (const { name, text } of add) lines.put(pictures.get(src_of(name)) ?? text, [tray, canvas, name])
     }
     t.commit()
+    for (const { drop } of now) for (const name of drop) pictures.delete(src_of(name))
   } catch { fail() }
 }
 
@@ -92,7 +98,9 @@ async function trays(page) {
   const out = []
   keys.forEach(([tray, canvas, name], i) => {
     if (out.at(-1)?.tray !== tray) out.push({ canvas, tray, lines: [] })
-    out.at(-1).lines.push({ name, text: texts[i] })
+    const text = typeof texts[i] === 'string' ? texts[i] : ''
+    if (texts[i] !== text) pictures.set(src_of(name), texts[i])
+    out.at(-1).lines.push({ name, text })
   })
   return out
 }

@@ -45,8 +45,11 @@ struct Seat {
     strange: bool
     again: f64
     tray: Tray
-    /// The pictures known to be in its folder.
+    /// The pictures known to be in its folder, or nowhere, and those it is still to get.
     pics: Set<str>
+    owed: Vec<Owed>
+    /// How many entries had been made when their pictures were last looked for.
+    looked_at: u64
 }
 
 /// What the browser tells the page.
@@ -77,9 +80,8 @@ pub enum News {
     Clip { cut: bool }
     /// `items` is what `Browser.copy` was given as `page`, when the clipboard has it.
     Paste { words: str, items: str }
-    /// A picture that the server took for a canvas, the `nth` of several, dropped at a point or not.
-    Image { canvas: str, src: str, w: f32, h: f32, at: Vec<f32>, nth: u64 }
-    Lost { canvas: str, src: str }
+    /// A picture couldn't be loaded: there is `none`, or not now.
+    Lost { canvas: str, src: str, none: bool }
     Trouble { why: str }
     Stream { event: str, text: str }
     /// The tray of a page that is gone, told to one page only.
@@ -100,6 +102,9 @@ priv fn mods_of(m: u32) -> desk.Mods { desk.Mods { shift: m & 1 != 0, alt: m & 2
 
 priv const SEATS: u64 = 8
 
+/// How long until a picture is asked for again that couldn't be had.
+priv const LATER: f64 = 2000.0
+
 /// How long the last canvas stays on the page while the next is being read.
 priv const HOLD: f64 = 250.0
 
@@ -112,7 +117,7 @@ pub fn Page.new() -> Page needs { std.sys.Random } {
 }
 
 fn Seat.new(name: Name, tray: str) -> Seat needs { std.sys.Random } {
-    Seat { name: name.clone(), tray: Tray.new(tray), desk: new_desk(board.Board.new(pixel.Measure.even()), 0), ready: false, last: Taken { n: 0, t: 0 }, told: Taken { n: 0, t: 0 }, behind: false, strange: false, again: 0.0, pics: Set.new() }
+    Seat { name: name.clone(), tray: Tray.new(tray), desk: new_desk(board.Board.new(pixel.Measure.even()), 0), ready: false, last: Taken { n: 0, t: 0 }, told: Taken { n: 0, t: 0 }, behind: false, strange: false, again: 0.0, pics: Set.new(), owed: [], looked_at: 0 }
 }
 
 /// A browser always has chance to give, and without it two pages could make the same ids.
@@ -144,7 +149,7 @@ pub fn Page.answer(mut p: Page, id: u32, status: u32, text: str) needs { Browser
     p.rouse()
 }
 
-priv fn Page.rouse(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
+fn Page.rouse(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.settle()
     if p.seen { Browser.wake(0.0) } else { p.wait() }
 }
@@ -186,8 +191,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Slide { nth, to } => if p.buttons.get_view(nth) is .Some(b) { p.bars.slide_to(b.spot, to, mut p.seats[0].desk) }
         .Clip { cut } => p.clip(cut)
         .Paste { words, items } => p.seats[0].desk.paste(if items.is_empty() { words } else { items })
-        .Image { canvas, src, w, h, at, nth } => p.place(canvas, src, w, h, at, nth)
-        .Lost { canvas, src } => p.lost(canvas, src)
+        .Lost { src, none, .. } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
         .Trouble { why } => Browser.say(why, false)
         .Stream { event, text } => p.streamed(event, text)
         .Left { canvas, tray, lines } => p.inherit(canvas, tray, lines)
@@ -251,7 +255,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
     }
     p.stow()
     p.bars.facts.name = p.seats[0].name.text.clone()
-    p.bars.facts.link = if p.net.away { .Away } else if p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Sending } else { .Live }
+    p.bars.facts.link = if p.net.away { .Away } else if p.seats.any({ s => s.owes() }) { .Sending } else { .Live }
     if p.bars.tick(p.seats[0].desk) is .Some(b) { p.glass.soil_page(b) }
     let sides = p.bars.sides()
     if sides != p.sides {
@@ -340,12 +344,14 @@ fn Page.show_seat(mut p: Page) {
 
 fn Page.seat(p: Page, name: Name) -> Option<u64> { p.seats.find_index({ s => s.name == name }) }
 
-fn Page.fetch(mut p: Page, name: Name) needs { std.sys.Random } { if p.seat(name) is .None { p.seats.push(p.new_seat(name)) } }
+fn Page.fetch(mut p: Page, name: Name) needs { std.sys.Clock, std.sys.Random } { if p.seat(name) is .None { p.seats.push(p.new_seat(name)) } }
 
 /// A new tray for each time a canvas is fetched: an older one may still be waiting for it.
-fn Page.new_seat(mut p: Page, name: Name) -> Seat needs { std.sys.Random } {
+fn Page.new_seat(mut p: Page, name: Name) -> Seat needs { std.sys.Clock, std.sys.Random } {
     p.trays += 1
-    Seat.new(name, "${p.tab}.${p.trays}")
+    let s = Seat.new(name, "${p.tab}.${p.trays}")
+    let _ = s.desk.feed(p.size())
+    move s
 }
 
 /// Open what an address or a link names.

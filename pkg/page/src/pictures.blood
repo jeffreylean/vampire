@@ -1,0 +1,106 @@
+/// Pictures on their way to the canvases, and from them to the screen.
+namespace page
+
+/// What the page has of a picture, at which side.
+@derive(Copy)
+enum Loaded { Asked { side: u32 }, Here { side: u32 }, None, Later { at: f64 } }
+
+/// A picture that a canvas is still to get. Once it was `tried`, entries don't wait for it.
+struct Owed { src: str, tried: bool, again: f64 }
+
+priv const SIDE_MAX: u32 = 4096
+
+/// What the server calls a picture, by what is in it. It takes no others than these three.
+priv fn name_of(bytes: [u8]) -> Option<str> {
+    if bytes.len() < 12 { return .None }
+    let ends = if bytes[0] == 0x89 { "png" } else if bytes[0] == 0xff { "jpg" } else if bytes[0] == 'R' { "webp" } else { return .None }
+    .Some("${std.enc.hex_str(std.hash.blake3(bytes))[..32]}.$ends")
+}
+
+/// Put down a picture on a canvas, the `nth` of several, `at` a point of the page or where there is room.
+pub fn Page.place(mut p: Page, canvas: str, w: f32, h: f32, at: Option<pixel.Pt>, nth: u32, bytes: [u8]) needs { Browser, std.sys.Clock, std.sys.Random } {
+    if name_of(bytes) is .Some(src) && Name.of(canvas) is .Some(name) {
+        p.fetch(name)
+        Browser.own(src, bytes)
+        if p.seat(name) is .Some(i) { p.seats[i].put_down(src, w, h, at, nth) }
+    }
+    p.rouse()
+}
+
+priv fn Seat.put_down(mut s: Seat, src: str, w: f32, h: f32, at: Option<pixel.Pt>, nth: u32) {
+    let was = s.desk.hand.at
+    let on = at ?? if board.holds(s.desk.clear, was) { was } else { board.center(s.desk.clear) }
+    let by = nth.to_f32() * 24.0
+    s.desk.hand.at = pixel.pt(on.x + by, on.y + by)
+    s.desk.place_image(src, w, h)
+    s.desk.hand.at = was
+}
+
+fn Seat.owe(mut s: Seat, src: str) { if !s.pics.contains(src) && !s.owed.any({ o => o.src == src }) { s.owed.push(Owed { src: src.clone(), tried: false, again: 0.0 }) } }
+
+fn Seat.put_off(mut s: Seat, src: str, until: f64) {
+    for o in mut s.owed {
+        if o.src != src { continue }
+        o.tried = true
+        o.again = until
+    }
+}
+
+/// The canvas has a picture, or can't have it.
+fn Seat.settle(mut s: Seat, src: str) {
+    s.pics.insert(src.clone())
+    if s.owed.find_index({ o => o.src == src }) is .Some(i) { let _ = s.owed.try_remove(i) }
+}
+
+/// Whatever puts a picture on a canvas owes it to the canvas too.
+fn Seat.owe_pictures(mut s: Seat) {
+    if s.desk.sync.made == s.looked_at { return }
+    s.looked_at = s.desk.sync.made
+    let shown: Vec<str> = []
+    for c in s.desk.sync.pending { for o in c.entry().ops { if o is .Put { item, .. } && !item.src.is_empty() { shown.push(item.src.clone()) } } }
+    for src in shown { s.owe(src) }
+}
+
+fn Seat.drop_picture(mut s: Seat, src: str) { s.desk.commit([board.Op.Del { id: x.item.id.clone() } for x in s.desk.shown.slots if x.item.src == src]) }
+
+/// Ask for a picture if it is to be larger than it is. Answers whether it is still to come.
+fn Page.need(mut p: Page, of: Name, src: str, long: f32) -> bool needs { Browser, std.sys.Clock } {
+    let side: u32 = 128
+    while side.to_f32() < long && side < SIDE_MAX { side *= 2 }
+    match p.pics.lookup(src) {
+        .Some(.Asked { .. }) => return true
+        .Some(.None) => return false
+        .Some(.Later { at }) => if desk.now_ms() < at {
+            p.due = p.due.min(at)
+            return true
+        }
+        .Some(.Here { side: has }) => if has >= side {
+            if p.seat(of) is .Some(i) { p.seats[i].owe(src) }
+            return false
+        }
+        .None => {}
+    }
+    Browser.picture(of.text, src, side)
+    p.pics.insert(src.clone(), .Asked { side })
+    true
+}
+
+fn Page.seek_pictures(mut p: Page) needs { Browser, std.sys.Clock } {
+    let d = p.seats[0].desk
+    let (k, seen, name) = (d.view.k * p.glass.density(), d.seen(), p.seats[0].name.clone())
+    for (src, long) in [(s.item.src.clone(), s.box.w.max(s.box.h) * k) for s in d.shown.slots if s.item.kind is .Image && !s.item.src.is_empty() && board.meets(s.box, board.grown(seen, 200.0 / d.view.k))] { let _ = p.need(name, src, long) }
+    if !p.bars.shelf { return }
+    let .Some(i) = p.seat(Name.shelf()) else { return }
+    for src in [s.item.src.clone() for s in p.seats[i].desk.shown.slots if s.item.kind is .Image && !s.item.src.is_empty()] { let _ = p.need(Name.shelf(), src, TILE * p.glass.density()) }
+}
+
+/// A picture for a canvas came, no larger than it was asked for. The canvas itself may not have it.
+pub fn Page.picture(mut p: Page, canvas: str, src: str, w: u64, h: u64, lacks: bool, rgba: [u8]) needs { Browser } {
+    let side: u32 = if p.pics.lookup(src) is .Some(.Asked { side }) { side } else { 0 }
+    p.pics.insert(src.clone(), .Here { side: if pixel.most(w, h).to_u32() < side { std.u32.MAX } else { side } })
+    if p.seats.find_index({ s => s.name.text == canvas }) is .Some(i) { if lacks { p.seats[i].owe(src) } else { p.seats[i].settle(src) } }
+    let _ = p.glass.pics.put(src, w, h, rgba)
+    for s in p.seats[0].desk.shown.slots { if s.item.src == src { p.glass.plates.soil(s.item.id) } }
+    if p.bars.shelf { p.glass.soil_page(pixel.Box { x: 0.0, y: 0.0, w: p.w, h: p.h }) }
+    Browser.wake(0.0)
+}
