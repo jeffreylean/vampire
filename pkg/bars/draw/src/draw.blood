@@ -14,7 +14,7 @@ priv fn point(text: str) -> pixel.Pt {
 }
 
 priv fn Seat.hand(mut s: Seat, e: desk.Event) needs { std.sys.Clock } {
-    if !s.b.feed(e, mut s.d) { let _ = s.d.feed(e, std.sys.Clock.now().to_f64() * 0.000001) }
+    if !s.b.feed(e, mut s.d) { let _ = s.d.feed(e) }
 }
 
 priv fn Seat.tell(mut s: Seat, e: desk.Event) needs { std.sys.Clock, std.sys.Clock.TestControl } {
@@ -100,19 +100,19 @@ priv fn Seat.step(mut s: Seat, what: str, to: str) needs { std.sys.Stdio, std.sy
     s.settle(60)
 }
 
-pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, board.Bad } {
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.os.Errno, board.Bad } {
     provide { std.sys.Host } {
-        provide { std.sys.Clock.Test } {
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
             let args = std.os.args()
             if args.len() < 4 {
                 std.sys.Stdio.eprintln(USAGE)
                 return 2
             }
             let t = pixel.Type.new()
-            for name in ["Inter-400.ttf", "Inter-600.ttf"] { if pixel.Font.open(std.sys.Fs.read("${args[0]}/$name")?) is .Some(f) { t.add(move f) } }
+            for name in ["Inter-400.ttf", "Inter-600.ttf", "EclipseBook.ttf"] { if pixel.Font.open(std.sys.Fs.read("${args[0]}/$name")?) is .Some(f) { t.add(move f) } }
             let on = board.Board.of(board.Canvas.read(std.sys.Fs.read(args[1])?)?, t.measure.clone())
             let shelf = board.Board.of(board.Canvas.read(std.sys.Fs.read(args[2])?)?, t.measure.clone())
-            let s = Seat { b: bars.Bars.new(), d: desk.Desk.new(move on, 0, "me", 7), at: pixel.pt(-1.0, -1.0), touch: false }
+            let s = Seat { b: bars.Bars.new(), d: desk.Desk.new(move on, 0, "me")?, at: pixel.pt(-1.0, -1.0), touch: false }
             let (w, h, dpr): (f32, f32, f32) = (1280.0, 800.0, 2.0)
             let steps: Vec<(str, str)> = []
             for a in args[4..] {
@@ -146,6 +146,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, board.Bad } {
                 bars.Canvas { name: "empty", title: "", changed: now - 9 * day, items: 0 }
                 bars.Canvas { name: "jp", title: "旅行の計画", changed: now - 80 * day, items: 7 }
             ]
+            s.b.page = pixel.pt(w, h)
             let (top, right, bottom, left) = s.b.sides()
             s.tell(.Size { w, h, top, right, bottom, left })
             s.d.fit()
