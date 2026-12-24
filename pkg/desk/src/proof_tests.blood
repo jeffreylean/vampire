@@ -45,14 +45,13 @@ fn by_field(o: board.Op) -> Vec<board.Op> {
 }
 
 fn Moment.goes_on_as_before(m: Moment, p: Plan, who: u64) -> str {
-    if m.pages[who].d.sync.pending.len() == 0 || m.missed_what_came_before_its_own(who) { return "" }
+    if m.pages[who].d.sync.pending.len() == 0 { return "" }
     let stayed = m.pages[who].d.clone()
     let again = try { m.reopened(p, who)? } catch { board.Bad { why } => return "can't open the page again: $why" }
-    for l in m.log {
-        stayed.heard(l.e)
-        again.heard(l.e)
-    }
+    stayed.caught_up(m.entries(0, m.log.len()))
+    again.caught_up(m.entries(0, m.log.len()))
     if stayed.shown != again.shown { return "sees something else after opening the page again" }
+    if stayed.sync.still_to_send() != again.sync.still_to_send() { return "sends something else after opening the page again" }
     for acts in [[Act.Undo, .Redo], [.Redo, .Undo]] {
         let (a, b) = (stayed.clone(), again.clone())
         for act in acts {
@@ -62,16 +61,10 @@ fn Moment.goes_on_as_before(m: Moment, p: Plan, who: u64) -> str {
                 if a.shown != b.shown { return "gets something else from $what after opening the page again" }
             }
             let more = a.clone()
-            if more.takes_back(act) is .Some(key) && m.place(key) is .None { return "can $what less after opening the page again" }
+            if more.takes_back(act) is .Some(key) && m.pages[who].d.holds(key) { return "can $what less after opening the page again" }
         }
     }
     ""
-}
-
-fn Moment.missed_what_came_before_its_own(m: Moment, who: u64) -> bool {
-    let d = m.pages[who].d
-    let own = [n for n in d.sync.n..m.log.len() if d.holds(m.log[n].e.key)]
-    own.len() > 0 && own[own.len() - 1] - d.sync.n >= own.len()
 }
 
 fn Desk.takes_back(mut d: Desk, a: Act) -> Option<str> {
@@ -99,6 +92,7 @@ impl verify.Named<Step> for Plan {
             .Answer => "$by's page gets the answer"
             .GiveUp => "$by's page gets no answer"
             .Hear { n } => "$by's page hears of entry $n"
+            .ReadLog => "$by's page reads the log"
             .Reopen => "$by closes the page and opens it again"
         }
     }
@@ -132,7 +126,7 @@ enum Goal { AllDelivered }
 @derive(Copy, Eq)
 struct Carrier { who: u64, what: u64 }
 
-const CARRIES: u64 = 5
+const CARRIES: u64 = 6
 
 impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
     fn holds(_p: Plan, _g: Goal, m: Moment) -> bool { m.sent.len() == 0 && m.pages.all({ q => q.d.sync.pending.len() == 0 && q.d.sync.n == m.log.len() }) }
@@ -144,6 +138,7 @@ impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
             .Answer => 2
             .Hear { n: _ } => 3
             .GiveUp => 4
+            .ReadLog => 5
             _ => return .None
         }
         .Some(Carrier { who: a.who, what })
@@ -186,8 +181,8 @@ const MOVE_MADE: str = r#"{"op":"set","id":"b","to":{"x":77}}"#
 
 fn idle() -> Person { Person { by: "bob", deeds: [] } }
 
-test "both move one card, ann undoes or redoes once and may reload at any time: all pages end up with the server's board and nothing is lost" {
-    assert proof(plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [.SameBoard, .NothingLost])?) == "proved"
+test "both move one card, ann undoes or redoes once and may reload at any time: all pages end up with the server's board, nothing is lost, and a reloaded page goes on as one that never was" {
+    assert proof(plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [.SameBoard, .NothingLost, .ReopenedAsBefore])?) == "proved"
 }
 
 test "ann moves a card twice and bob once, and news comes again: all pages end up the same, nothing is lost, and a reloaded page goes on as one that never was" {
@@ -196,22 +191,22 @@ test "ann moves a card twice and bob once, and news comes again: all pages end u
     assert proof(p) == "proved"
 }
 
-test "ann makes a card, bob moves it, both undo or redo once: all pages end up the same, nothing is lost, and what the other did since stays" {
-    assert proof(plan(person("ann", [MAKE], 1, false)?, person("bob", [MOVE_MADE], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared])?) == "proved"
+test "ann makes a card, bob moves it, both undo or redo once: all pages end up the same, nothing is lost, what the other did since stays, and a reloaded page goes on as one that never was" {
+    assert proof(plan(person("ann", [MAKE], 1, false)?, person("bob", [MOVE_MADE], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared, .ReopenedAsBefore])?) == "proved"
 }
 
-test "both move one card and undo or redo once: all pages end up the same, nothing is lost, and what the other did since stays" {
-    assert proof(plan(person("ann", [MOVE], 1, false)?, person("bob", [MOVE_AWAY], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared])?) == "proved"
+test "both move one card and undo or redo once: all pages end up the same, nothing is lost, what the other did since stays, and a reloaded page goes on as one that never was" {
+    assert proof(plan(person("ann", [MOVE], 1, false)?, person("bob", [MOVE_AWAY], 1, false)?, [.SameBoard, .NothingLost, .OthersSpared, .ReopenedAsBefore])?) == "proved"
 }
 
-test "the server refuses a move but takes a new card, and ann undoes or redoes twice: all pages end up the same and the card isn't lost" {
-    let p = plan(person("ann", [MOVE, MAKE], 2, false)?, idle(), [.SameBoard, .NothingLost])?
+test "the server refuses a move but takes a new card, and ann undoes or redoes twice: all pages end up the same, the card isn't lost, and a reloaded page goes on as one that never was" {
+    let p = plan(person("ann", [MOVE, MAKE], 2, false)?, idle(), [.SameBoard, .NothingLost, .ReopenedAsBefore])?
     p.refuses = "a"
     assert proof(p) == "proved"
 }
 
-test "ann deletes a card without a maker, undoes and redoes, and bob moves it: all pages end up the same, nothing is lost, and what bob did since stays" {
-    assert proof(plan(person("ann", [DELETE], 2, false)?, person("bob", [MOVE_AWAY], 0, false)?, [.SameBoard, .NothingLost, .OthersSpared])?) == "proved"
+test "ann deletes a card without a maker, undoes and redoes, and bob moves it: all pages end up the same, nothing is lost, what bob did since stays, and a reloaded page goes on as one that never was" {
+    assert proof(plan(person("ann", [DELETE], 2, false)?, person("bob", [MOVE_AWAY], 0, false)?, [.SameBoard, .NothingLost, .OthersSpared, .ReopenedAsBefore])?) == "proved"
 }
 
 test "ann moves a card, undoes and may reload at any time: what bob did since stays" {
@@ -228,8 +223,8 @@ test "a gesture too big for one request is undone in one go after a reload at an
     assert proof(plan(Person { by: "ann", deeds: [move ops] }, idle(), [.ReopenedAsBefore])?) == "proved"
 }
 
-test "requests may be lost and ann may reload at any time: while some get through, and a page gives up on one without an answer, everything is delivered" {
-    let p = plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [])?
+test "requests may be lost and ann may reload at any time: while some get through, and a page gives up on one without an answer, everything is delivered, and a reloaded page goes on as one that never was" {
+    let p = plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [.SameBoard, .NothingLost, .ReopenedAsBefore])?
     p.loses_requests = true
     assert told(p, delivery(p)) == "proved"
 }
@@ -241,9 +236,10 @@ fn catches(p: Plan, fault: Fault, law: Law) -> verify.BreakVerdict {
     verify.breaks(std.text.show(law), explored(worse), kind: .Some(.Custom(std.text.show(law))))
 }
 
-test "these checks catch a server that logs twice, answers early or sends empty news, and a page that forgets, repeats its keys or stops sending" {
+test "these checks catch a server that logs twice, answers early or sends empty news, and a page that forgets, repeats its keys, stops sending or sends before it has read the log" {
     let ann = plan(person("ann", [MOVE, MOVE_ON], 0, true)?, idle(), [])?
     let both = plan(person("ann", [MOVE], 1, false)?, person("bob", [MOVE_AWAY], 0, false)?, [])?
+    let reloads = plan(person("ann", [MOVE], 1, true)?, person("bob", [MOVE_AWAY], 0, false)?, [])?
     verify.assert_all_break([
         catches(ann, .LogsRepeats, .NothingLost)
         catches(ann, .AnswersEarly, .NothingLost)
@@ -252,6 +248,7 @@ test "these checks catch a server that logs twice, answers early or sends empty 
         catches(ann, .SameSaltAgain, .NothingLost)
         catches(both, .NewsWithoutOps, .SameBoard)
         catches(both, .NoKnownGap, .OthersSpared)
+        catches(reloads, .SendsBeforeTheLog, .OthersSpared)
     ])
     both.loses_requests = true
     both.fault = .NeverSendsAgain

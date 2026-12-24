@@ -156,7 +156,8 @@ undoing never takes back what someone else did since. To undo a turn, take its e
 and apply each inverse before working out the next.
 
 **Known gap.** An undo is worked out on the page. If someone else changes the same field while that
-undo is on its way to the server, the undo wins and their change is lost. `World.undos_on_their_way` in
+undo is on its way to the server, the undo wins and their change is lost. One that got no answer counts as on
+its way, since the server may have it. `World.undos_on_their_way` in
 `pkg/desk/src/play_tests.blood` and `is_known_gap` in `pkg/desk/src/proof_tests.blood` leave these cases
 out. Stage 2 moves the check to the server.
 
@@ -264,11 +265,23 @@ go into `truth` and `pending` is applied again on top. The page never waits for 
 a change, and every page ends up the same as the log.
 
 A page that closes before it has every answer leaves its queue as text (`Desk.unsent`), and the next one
-goes on with it (`Desk.resume`) as if the page had never closed: what is shown, what undo and redo do, and
-the undos that wait. So the text has more than the entries: the turns to undo and redo that they are part
-of, which entry each waiting undo undoes, which one the server was last asked for and may have, and what
-an entry did where that can't be worked out again. An entry that can't be done any more is told to the
+goes on with it as if the page had never closed: what is shown, what is sent, and what undo and redo do, back
+to the first change that waited. For that it starts from the same board as the old one. `left_off_at` says
+from the text which entry the old page had heard last. The new page asks for the canvas `?at=` that entry,
+makes its `Desk`, gives it the text (`Desk.resume`), and then what the log has after that entry
+(`Desk.wants`, `Desk.caught_up`). The desk sends nothing before it has had the log, so that an undo that
+waited leaves what others did while the page was closed.
+
+So the text has more than the entries: the last entry heard, the turns to undo and redo that the waiting ones
+are part of, which entry each waiting undo undoes, which one the server was last asked for and may have, and
+what an entry did that can be undone but waits no more. An entry that can't be done any more is told to the
 person and costs none of the others.
+
+If the log doesn't go as far as that entry, `?at=` is refused: the canvas was thrown away and another made
+under its name, or its log was cut. The page then asks for the canvas as it is, and gives its desk the text all
+the same. What was made goes on this canvas, and so does what was done to things that it has. If something was
+done to things that it doesn't have, the person is told, also when another canvas under that name goes further
+than that entry. While there is no canvas under that name, the page keeps the text.
 
 ## Look
 

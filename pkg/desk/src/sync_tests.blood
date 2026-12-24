@@ -81,17 +81,20 @@ test "a page that closes before the answer loses nothing, whether the server had
         h.drag(500.0, 500.0, 600.0, 600.0, NONE)
         let kept = h.d.unsent()
         let shown = h.d.shown.clone()
-        let truth = h.d.sync.truth.clone()
-        let _ = truth.apply(h.d.sync.pending[0].entry().ops)
-        let next = open_page(truth, 1, "me", 8)?
-        next.resume(kept)?
-        assert next.shown == shown && next.sync.pending.len() == 2
-        let e = next.asks_for()
-        next.taken(e.key, 1, 1)
-        assert next.sync.n == 1 && next.sync.pending.len() == 1 && next.shown == shown
-        let f = next.asks_for()
-        next.taken(f.key, 2, 2)
-        assert next.shown == shown && next.sync.truth == shown
+        for had in [false, true] {
+            let next = open_page(h.d.sync.truth, 0, "me", 8)?
+            next.resume(kept)?
+            assert next.shown == shown && next.sync.pending.len() == 2
+            next.caught_up(if had { [as_logged(h.d.sync.pending[0].entry(), 1)] } else { [] })
+            if !had {
+                let e = next.asks_for()
+                next.taken(e.key, 1, 1)
+            }
+            assert next.sync.n == 1 && next.sync.pending.len() == 1 && next.shown == shown
+            let f = next.asks_for()
+            next.taken(f.key, 2, 2)
+            assert next.shown == shown && next.sync.truth == shown
+        }
     }
 }
 

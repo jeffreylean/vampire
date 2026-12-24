@@ -2,6 +2,7 @@ namespace desk
 
 @derive(std.Json)
 priv struct FirstLine {
+    n: u64
     asked: str
     undos: Vec<Turn>
     redos: Vec<Turn>
@@ -9,7 +10,18 @@ priv struct FirstLine {
     undoing: Map<str, Undoing>
     entry_lines: u64
     deed_lines: Vec<str>
+    /// The items on the board after entry `n` that the entries change.
+    changes: Vec<str>
 }
+
+priv fn FirstLine.read(text: str) -> FirstLine fails { board.Bad } {
+    let line = text[..text.find("\n") ?? text.len()]
+    std.json.decode<FirstLine>(line) catch { std.json.Bad { at, expected, found, field } => fail board.Bad { why: std.json.Bad { at, expected, found, field }.format() } }
+}
+
+/// The last entry that the page had heard which left this text with `Desk.unsent`. The page that goes on
+/// with it asks for the canvas as it was `at` that entry. It is `.None` when there is nothing to go on with.
+pub fn left_off_at(text: str) -> Option<u64> { try { .Some(FirstLine.read(text)?.n) } catch { board.Bad { why: _ } => .None } }
 
 priv fn FirstLine.undoable(w: FirstLine) -> Set<str> {
     let out: Set<str> = Set.new()
@@ -23,16 +35,25 @@ priv fn Sync.from_first_waiting(s: Sync, turns: Vec<Turn>) -> Vec<Turn> {
     turns.slice(from, turns.len())
 }
 
+priv fn Sync.changes(s: Sync) -> Vec<str> {
+    let out: Set<str> = Set.new()
+    for c in s.pending {
+        if s.can_still_change(c.entry().key) is .Some(_) { continue }
+        for o in c.entry().ops { if o is .Set { to } && s.truth.find(to.item.id) is .Some(_) { let _ = out.insert(to.item.id.clone()) } }
+    }
+    out.items()
+}
+
 fn Sync.unsent(s: Sync) -> str {
     if s.pending.len() == 0 { return "" }
-    let w = FirstLine { asked: s.asked.clone(), undos: s.from_first_waiting(s.undos), redos: s.from_first_waiting(s.redos), undoes: s.undoes.clone(), undoing: s.undoing.clone(), entry_lines: s.pending.len(), deed_lines: [] }
-    for k in w.undoable().items_view() { if s.deeds.contains(k) && (k == s.asked || s.place_of(k) is .None) { w.deed_lines.push(k.clone()) } }
+    let w = FirstLine { n: s.n, asked: s.asked.clone(), undos: s.from_first_waiting(s.undos), redos: s.from_first_waiting(s.redos), undoes: s.undoes.clone(), undoing: s.undoing.clone(), entry_lines: s.pending.len(), deed_lines: [], changes: s.changes() }
+    for k in w.undoable().items_view() { if s.deeds.contains(k) && s.place_of(k) is .None { w.deed_lines.push(k.clone()) } }
     let out = std.bytes.Bytes.new()
     out.push_str(std.json.encode(w))
     for c in s.pending {
         let e = c.entry()
         out.push_byte('\n')
-        if e.key != s.asked && s.undoes.contains(e.key) { board.Entry { ops: [], ..e.to_owned() }.write(mut out) } else { e.write(mut out) }
+        if s.can_still_change(e.key) is .Some(_) { board.Entry { ops: [], ..e.to_owned() }.write(mut out) } else { e.write(mut out) }
     }
     for k in w.deed_lines {
         out.push_byte('\n')
@@ -45,16 +66,18 @@ fn Sync.resume(mut s: Sync, text: str, mut why_lost: Vec<str>) -> Vec<str> fails
     requires s.pending.len() == 0
 {
     if text.is_empty() { return [] }
+    let w = FirstLine.read(text)?
+    if s.n > w.n { fail board.Bad { why: "this was left after entry ${w.n}, and the canvas is as it was after entry ${s.n}" } }
+    if w.changes.any({ id => s.truth.find(id) is .None }) { why_lost.push("Some of what you did here is lost: this canvas no longer has the things you did it to") }
     let lines = text.split("\n")
-    let w = std.json.decode<FirstLine>(lines[0]) catch { std.json.Bad { at, expected, found, field } => fail board.Bad { why: std.json.Bad { at, expected, found, field }.format() } }
     let undoable = w.undoable()
     for i in 0..w.deed_lines.len() {
         let line: str = lines.get(1 + w.entry_lines + i) ?? ""
         let deed: Option<board.Deed> = try { .Some(board.Deed.read(line)?) } catch { board.Bad { why: _ } => .None }
         if deed is .Some(what) { s.deeds.insert(w.deed_lines[i].clone(), what.clone()) }
     }
+    s.behind = true
     s.asked = w.asked.clone()
-    s.asked_before = s.deeds.lookup(s.asked)
     s.undos.append_cloned(w.undos)
     s.redos.append_cloned(w.redos)
     s.undoes = w.undoes.clone()

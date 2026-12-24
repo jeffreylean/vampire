@@ -14,6 +14,7 @@ fn Dice.mods(mut d: Dice) -> Mods { Mods { shift: d.roll(5) == 0, alt: d.roll(7)
 
 enum Mail {
     News { n: u64 }
+    Log { from: u64, to: u64 }
     Took { key: str, n: u64 }
     No { key: str }
     Silence
@@ -50,12 +51,13 @@ const GONE: u64 = 2
 fn World.reopen(mut w: World, i: u64) {
     w.opened += 1
     let old = w.desks[i].d.clone()
-    if old.sync.pending.len() > 0 && w.log.len() > old.sync.n { w.note_undo_on_its_way(i) }
-    let d = open_page(w.truth, w.log.len(), old.sync.by, w.opened) catch { board.Bad { why } => {
+    let kept = old.unsent()
+    let n = left_off_at(kept) ?? w.log.len()
+    let d = try { open_page(w.board_after(n)?, n, old.sync.by, w.opened)? } catch { board.Bad { why } => {
         w.wrong = "desk $i can't open: $why"
         return
     } }
-    d.resume(old.unsent()) catch { board.Bad { why } => { w.wrong = "desk $i can't go on: $why" } }
+    d.resume(kept) catch { board.Bad { why } => { w.wrong = "desk $i can't go on: $why" } }
     if d.take_asks().len() > 0 { w.wrong = "desk $i lost something when it was opened again" }
     let why = w.goes_on_as(old, d)
     if !why.is_empty() { w.wrong = "desk $i $why than if it had never been closed" }
@@ -72,21 +74,18 @@ fn Sync.steps(mut s: Sync, redo: bool) -> bool {
     s.pending.len() > had
 }
 
-fn World.looks_done_by_others(w: World, old: Desk) -> bool {
-    let .Some(i) = old.sync.deeds.index_of_opt(old.sync.asked) else { return false }
-    !w.log.any({ e => e.key == old.sync.asked }) && w.truth.inverse(old.sync.deeds.values_view()[i]).len() > 0
+fn World.board_after(w: World, n: u64) -> board.Board fails { board.Bad } {
+    let b = board_with(START)?
+    for e in w.log.slice(0, n) { let _ = b.apply(e.ops) }
+    move b
 }
 
 fn World.goes_on_as(w: World, old: Desk, new: Desk) -> str {
-    let late = w.log.slice(old.sync.n, w.log.len())
-    if late.find_index({ e => old.sync.place_of(e.key) is .Some(_) }) is .Some(n) && n > 0 { return "" }
-    if w.looks_done_by_others(old) { return "" }
     let (a, b) = (old.sync.clone(), new.sync.clone())
-    for e in w.log {
-        let _ = a.heard(e.clone())
-        let _ = b.heard(e.clone())
-    }
+    let _ = a.caught_up(w.log.clone())
+    let _ = b.caught_up(w.log.clone())
     if a.base != b.base { return "shows something else" }
+    if a.still_to_send() != b.still_to_send() { return "sends something else" }
     for redo in [false, true, false] {
         while b.steps(redo) {
             let _ = a.steps(redo)
@@ -118,7 +117,7 @@ fn world(seed: u64) -> World fails { board.Bad } {
 fn World.turn(mut w: World) needs { std.sys.Clock } {
     for i in 0..2u64 {
         if w.desks[i].d.next() is .Some(c) { w.asked.push((i, c.entry().to_owned())) }
-        if w.desks[i].d.wants() is .Some(n) && w.dice.roll(6) == 0 { for k in n..w.log.len() { w.mail[i].push(.News { n: k + 1 }) } }
+        if w.desks[i].d.wants() is .Some(n) && w.dice.roll(6) == 0 { w.mail[i].push(.Log { from: n, to: w.log.len() }) }
     }
     if w.asked.len() > 0 && w.dice.roll(3) == 0 {
         let k = w.dice.roll(w.asked.len())
@@ -157,11 +156,10 @@ fn World.serve(mut w: World, who: u64, e: board.Entry) {
 }
 
 fn World.hand_over(mut w: World, i: u64, m: Mail) needs { std.sys.Clock } {
+    if m is .News { .. } | .Log { .. } && w.desks[i].d.sync.pending.len() > 0 { w.note_undo_on_its_way(i) }
     match m {
-        .News { n } => {
-            if w.desks[i].d.sync.pending.len() > 0 { w.note_undo_on_its_way(i) }
-            w.desks[i].d.heard(w.log[n - 1])
-        }
+        .News { n } => w.desks[i].d.heard(w.log[n - 1])
+        .Log { from, to } => w.desks[i].d.caught_up(w.log.slice(from, to))
         .Took { key, n } => w.desks[i].d.taken(key, n, n)
         .No { key } => w.desks[i].d.refused(key, "no")
         .Silence => w.desks[i].d.failed()
@@ -258,7 +256,7 @@ fn World.settle(mut w: World) needs { Watch } {
         wait(1000)
         w.turn()
     }
-    for h in mut w.desks { for e in w.log.slice(h.d.sync.n, w.log.len()) { h.d.heard(e) } }
+    for h in mut w.desks { h.d.caught_up(w.log.slice(h.d.sync.n, w.log.len())) }
     w.bad = true
 }
 

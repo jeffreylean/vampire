@@ -262,17 +262,22 @@ pub fn Desk.due(d: Desk) -> Option<f64> { if d.sync.post is .Wait { until, .. } 
 pub fn Desk.hurry(mut d: Desk) { if d.sync.post is .Wait { .. } { d.sync.post = .Rest } }
 
 /// An entry came in, this desk's own among them. They may come in any order and more than once.
-pub fn Desk.heard(mut d: Desk, e: board.Entry) { d.follow(d.sync.heard(e.clone())) }
+pub fn Desk.heard(mut d: Desk, e: board.Entry) { d.follow(d.sync.heard([e.clone()])) }
 
-/// The entry to ask the log for the ones after, when some are missing.
-pub fn Desk.wants(d: Desk) -> Option<u64> { if d.sync.early.len() > 0 { .Some(d.sync.n) } else { .None } }
+/// The entry to ask the log for the ones after, when some may be missing.
+pub fn Desk.wants(d: Desk) -> Option<u64> { d.sync.wants() }
+
+/// All the entries that the log has after the one that `wants` said, also when there are none.
+pub fn Desk.caught_up(mut d: Desk, move log: Vec<board.Entry>) { d.follow(d.sync.caught_up(move log)) }
 
 /// What the server hasn't answered, with what it takes to undo it, to keep in case the page closes and
 /// to give `resume`. It is empty when there is nothing to keep.
 pub fn Desk.unsent(d: Desk) -> str { d.sync.unsent() }
 
 /// Go on with what another page of the same person left `unsent`, as that page would have. Only for a
-/// desk that waits for no answer itself. What can't be done any more is told with `Ask.Refused`.
+/// desk that waits for no answer itself, on the canvas as it was `left_off_at`, or as it is now if its log
+/// doesn't go as far. On a later one it fails, and the text is still good. The desk `wants` the log next.
+/// What can't be done any more is told with `Ask.Refused`.
 pub fn Desk.resume(mut d: Desk, text: str) fails { board.Bad }
     requires d.sync.pending.len() == 0
 {

@@ -17,15 +17,15 @@ struct Plan {
 enum Law { SameBoard, NothingLost, OthersSpared, ReopenedAsBefore }
 
 @derive(Copy, Eq)
-enum Fault { None, LogsRepeats, AnswersEarly, NewsWithoutOps, ForgetsUnsent, SameSaltAgain, NeverSendsAgain, NoKnownGap }
+enum Fault { None, LogsRepeats, AnswersEarly, NewsWithoutOps, ForgetsUnsent, SameSaltAgain, NeverSendsAgain, SendsBeforeTheLog, NoKnownGap }
 
 @derive(Copy, Eq)
 struct Step { who: u64, what: What }
 
 @derive(Copy, Eq)
-enum What { Do { deed: u64 }, Undo, Redo, Send, Arrive { at: u64 }, Lose { at: u64 }, Answer, GiveUp, Hear { n: u64 }, Reopen }
+enum What { Do { deed: u64 }, Undo, Redo, Send, Arrive { at: u64 }, Lose { at: u64 }, Answer, GiveUp, Hear { n: u64 }, ReadLog, Reopen }
 
-struct Page { d: Desk, did: u64 = 0, pressed: u64 = 0, undoing: Vec<UndoOf> = [], key: Vec<u8> = [] }
+struct Page { d: Desk, since: u64 = 0, did: u64 = 0, pressed: u64 = 0, undoing: Vec<UndoOf> = [], key: Vec<u8> = [] }
 
 struct UndoOf { key: str, was: str }
 
@@ -97,8 +97,9 @@ impl verify.Model<Moment, Step> for Plan {
                     out.push(Step { who, what: .GiveUp })
                 }
                 .Wait { tries: _, until: _ } if p.fault is .NeverSendsAgain => {}
-                _ => if s.pending.len() > 0 { out.push(Step { who, what: .Send }) }
+                _ => if s.pending.len() > 0 && page.d.wants() is .None { out.push(Step { who, what: .Send }) }
             }
+            if page.d.wants() is .Some(_) { out.push(Step { who, what: .ReadLog }) }
             for n in 1..=m.log.len() { if p.repeats_news || page.d.is_new(n) { out.push(Step { who, what: .Hear { n } }) } }
             if p.people[who].reopens { out.push(Step { who, what: .Reopen }) }
         }
@@ -126,7 +127,9 @@ impl verify.Model<Moment, Step> for Plan {
             }
             .GiveUp => m.pages[who].d.unanswered()
             .Hear { n } => m.pages[who].d.heard(if p.fault is .NewsWithoutOps { board.Entry { ops: [], ..m.log[n - 1].e.clone() } } else { m.log[n - 1].e.clone() })
+            .ReadLog => if m.pages[who].d.wants() is .Some(n) { m.pages[who].d.caught_up(m.entries(n, m.log.len())) }
             .Reopen => {
+                m.pages[who].since = m.log.len()
                 try { m.pages[who].d = m.reopened(p, who)? } catch { board.Bad { why } => m.broken.push((.NothingLost, "what ${p.people[who].by} hadn't sent can't be read back: $why")) }
                 m.opened += 1
             }
@@ -169,10 +172,12 @@ fn as_sent(e: board.Entry) -> Vec<u8> {
     out.into_vec()
 }
 
+fn Sync.still_to_send(s: Sync) -> Vec<Vec<u8>> { [as_sent(entry_of(p)) for p in s.pending] }
+
 fn Moment.post(mut m: Moment, p: Plan, who: u64, e: board.Entry) {
     let text = as_sent(e)
     if m.is_answered(e.key) && !(p.fault is .LogsRepeats) || m.sent.any({ l => as_sent(l.e) == text }) { return }
-    m.sent.push(Letter { from: who, e: e.clone(), undoes: m.pages[who].undoes(e.key), knew: m.pages[who].d.sync.n })
+    m.sent.push(Letter { from: who, e: e.clone(), undoes: m.pages[who].undoes(e.key), knew: std.num.max(m.pages[who].d.sync.n, m.pages[who].since) })
 }
 
 fn Moment.arrive(mut m: Moment, p: Plan, at: u64) {
@@ -192,9 +197,16 @@ fn Moment.arrive(mut m: Moment, p: Plan, at: u64) {
     m.log.push(Line { e: move e, undoes: l.undoes is .Some(_), key: k.out.into_vec() })
 }
 
+fn Moment.entries(m: Moment, after: u64, to: u64) -> Vec<board.Entry> { [m.log[n].e.clone() for n in after..to] }
+
 fn Moment.reopened(m: Moment, p: Plan, who: u64) -> Desk fails { board.Bad } {
-    let d = open_page(m.board, m.log.len(), p.people[who].by, if p.fault is .SameSaltAgain { who } else { m.opened })?
-    d.resume(if p.fault is .ForgetsUnsent { "" } else { m.pages[who].d.unsent() })?
+    let kept = if p.fault is .ForgetsUnsent { "" } else { m.pages[who].d.unsent() }
+    let n = left_off_at(kept) ?? m.log.len()
+    let on = p.start.clone()
+    for e in m.entries(0, n) { let _ = on.apply(e.ops) }
+    let d = open_page(on, n, p.people[who].by, if p.fault is .SameSaltAgain { who } else { m.opened })?
+    d.resume(kept)?
+    if p.fault is .SendsBeforeTheLog { d.sync.behind = false }
     move d
 }
 
@@ -254,6 +266,8 @@ fn Moment.name(mut m: Moment, who: u64) {
     k.mark('\n', page.did)
     k.mark(' ', page.pressed)
     k.mark(if s.post is .Out { tries: _ } { 'o' } else { 'r' }, s.n)
+    if s.behind { k.out.push_byte('b') }
+    if page.since > s.n { k.mark('s', page.since) }
     k.canvas(s.truth)
     k.canvas(s.base)
     for e in s.early { k.mark('e', e.n) }
@@ -270,10 +284,7 @@ fn Moment.name(mut m: Moment, who: u64) {
         k.name(m, e.key)
         k.name(m, e.turn)
         if page.undoes(e.key) is .Some(was) { k.name(m, was) }
-        if e.key == s.asked {
-            k.out.push_byte('!')
-            if s.asked_before is .Some(d) { k.what(d) }
-        }
+        if e.key == s.asked { k.out.push_byte('!') }
         if s.undoing.lookup(e.turn) is .Some(u) {
             k.out.push_byte(if u.redo { 'R' } else { 'U' })
             for key in u.turn.keys { k.deed(m, s, key) }
