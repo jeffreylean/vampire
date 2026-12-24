@@ -6,6 +6,6 @@
   "scripts": {
     "build": "./build.sh --release --opt 3",
     "start": "node serve.mjs",
-    "check": "node pkg/page/check/drive.mjs"
+    "check": "node pkg/page/check/store.mjs && node pkg/page/check/drive.mjs"
   }
 }

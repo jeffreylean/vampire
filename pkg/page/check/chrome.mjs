@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 export const wait = ms => new Promise(done => setTimeout(done, ms))
 export async function until(what, test, ms = 20000) {
@@ -20,41 +21,25 @@ export async function tidy() {
   await Promise.all([...started].map(c => new Promise(done => { c.on("exit", done); c.kill("SIGKILL") })))
   for (const f of folders) rmSync(f, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
-function start(program, args, on, find) {
-  const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"] })
+function start(program, args, find, env) {
+  const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } })
   started.add(child)
   child.on("exit", () => started.delete(child))
   let said = ""
-  const found = new Promise((yes, no) => {
-    child[on].on("data", d => { said += d; const m = said.match(find); if (m) yes(m[1]) })
+  return new Promise((yes, no) => {
+    for (const out of [child.stdout, child.stderr]) out.on("data", d => { said += d; const m = said.match(find); if (m) yes(m[1]) })
     child.on("exit", () => no(new Error(`${program} ended: ${said}`)))
   })
-  return { child, found }
 }
 
-/** The built program on a folder. */
-export async function serve(program, web, { data = folder(), port = 0 } = {}) {
-  const { child, found } = start(program, ["--port", port, "--data", data, "--web", web], "stdout", /localhost:(\d+)/)
-  const s = { data, port: Number(await found) }
-  s.url = `http://localhost:${s.port}`
-  s.get = async path => (await fetch(s.url + path)).json()
-  s.post = async (path, body = {}) => {
-    const got = await fetch(s.url + path, { method: "POST", body: JSON.stringify(body) }), said = await got.json()
-    if (!got.ok) throw new Error(`${path}: ${said.error}`)
-    return said
-  }
-  s.items = async name => (await s.get(`/api/canvases/${name}`)).items
-  s.log = name => s.get(`/api/canvases/${name}/log`)
-  s.kill = () => new Promise(done => { child.on("exit", done); child.kill("SIGKILL") })
-  return s
-}
+/** The address of the page, on a port of its own and so with storage of its own. */
+export const serve = () => start(process.execPath, [fileURLToPath(new URL("../../../serve.mjs", import.meta.url))], /(http:\S+)/, { PORT: 0 })
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 /** A browser with a profile of its own. */
 export async function browse(...more) {
-  const { found } = start(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${folder()}`, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--force-color-profile=srgb", "--hide-scrollbars", "--force-device-scale-factor=2", ...more, "about:blank"], "stderr", /(ws:\/\/\S+)/)
-  const ws = new WebSocket(await found)
+  const ws = new WebSocket(await start(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${folder()}`, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--force-color-profile=srgb", "--hide-scrollbars", "--force-device-scale-factor=2", ...more, "about:blank"], /(ws:\/\/\S+)/))
   await new Promise((yes, no) => { ws.onopen = yes; ws.onerror = no })
   const asked = new Map(), heard = new Set()
   let id = 0
