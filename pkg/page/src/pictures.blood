@@ -21,10 +21,16 @@ pub fn Page.place(mut p: Page, canvas: str, w: f32, h: f32, at: Option<pixel.Pt>
         let i = p.fetch(name)
         let on = p.bars.landing(p.seats[i].desk, at)
         let by = nth.to_f32() * 24.0
-        Browser.own(src, bytes)
+        p.own(src, bytes)
         p.seats[i].desk.place_image(src, w, h, pixel.pt(on.x + by, on.y + by))
     }
     p.rouse()
+}
+
+/// Keep a picture with the next entries, and load it even if there was none before.
+fn Page.own(mut p: Page, src: str, bytes: [u8]) needs { Browser } {
+    Browser.own(src, bytes)
+    if p.pics.lookup(src) is .Some(.None) { let _ = p.pics.remove(src) }
 }
 
 /// Ask for a picture if it is to be larger than it is. Answers whether it is still to come.

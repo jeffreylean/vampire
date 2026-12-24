@@ -249,7 +249,7 @@ away.
 
 `localStorage` has what is small and read before anything else: the camera of each canvas (`view/<name>`), the
 canvas used last (`last`), the light once it is chosen (`light`), and what a page that went had under way
-(`left/<time>-<uuid>`).
+(`left/<nth>-<uuid>`).
 
 ### Between the page and `web/store.js`
 
@@ -282,10 +282,11 @@ every append comes back as `Unkept`. The page works as always, and tells the per
 A browser may drop what a page asks for in the moment it goes. So when `pagehide` comes, the page is told
 `Leave` and hands over all it has in that call: words that are being typed, what couldn't be kept before, and
 what waits for the shelf. JavaScript then writes every append that isn't through yet into `localStorage`, which
-is done at once, under `left/<time>-<uuid>`. Other pages that are open hear of that and put it in the database,
-and so does each page that opens, before it reads anything. When there is no room for it then, it goes in with the
-next append that any page makes, and before it: so older work never comes after newer. What got there after all is
-passed over by its key.
+is done at once, under `left/<nth>-<uuid>`. They are counted and go in by that count, since a clock can be put
+back. Other pages that are open hear of that and put it in the database, and so does each page that opens, before
+it reads anything. When there is no room for it then, the page tries again every 5 seconds, and `News.Waits` has it
+say so until it is in. Until then it also goes in with the next append that any page makes, and before it: so older
+work never comes after newer. What got there after all is passed over by its key.
 
 `localStorage` takes about 5 million characters from all pages together. When more than a million are under way in one,
 or something couldn't be kept, `beforeunload` has the browser ask the person whether to go. So up to five pages
@@ -326,10 +327,10 @@ and that an undo takes back its turn and nothing of the other's but for the know
 `pkg/page/src/proof_tests.blood` proves the rest with the real pages and a model of `web/store.js`, up to two at
 once and three after one another. A page may go at any time, and what it had under way may be kept before the
 next page puts in what was left, after it, or not at all. The browser may be without room at any time. What is
-done is in the log once and in its order, or on its way there, or the person has been told that it isn't kept. A
-page has what the log makes up to where it has read, and so does every board that is kept. Once nothing more is
-to come, every page has all there is and the list says the same. And that always comes, unless the browser never
-has room again.
+done is in the log once and in its order, or on its way there, or the person has been told that it isn't kept.
+What a page left is in the log as well, once a page is open and there is room. A page has what the log makes up
+to where it has read, and so does every board that is kept. Once nothing more is to come, every page has all
+there is and the list says the same. And that always comes, unless the browser never has room again.
 
 ## The page
 
@@ -401,7 +402,8 @@ anything of it is kept. A copy is made that way from what the other one shows.
 **Pictures** are PNG, JPEG or WebP. The page names one by a hash of its bytes, so its item is put down at once
 and every canvas that shows it shares the file: copying an item or a canvas copies no picture. The bytes are
 kept in the same transaction as the item, or neither is. `pictures.js` draws other kinds anew as one of the
-three, and smaller what is over 30 MB, 32,768 pixels a side or 67,108,864 in all.
+three, and smaller what is over 30 MB, 32,768 pixels a side or 67,108,864 in all. One that isn't there is asked for
+again when anything is kept: its bytes may have waited for room in another tab.
 
 **The shelf** is a canvas like any other: each of its outermost groups, frames and loose items is one thing to
 put on a canvas. What is taken off it can be put back from the same place, as it was, for as long as the shelf

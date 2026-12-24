@@ -69,7 +69,7 @@ into line.
 An agent that can run JavaScript in the page has `vampire.do`:
 
 ```js
-vampire.do("read")               // what is on the open canvas, as JSON
+vampire.do("read")               // what is kept of the open canvas, as JSON
 vampire.do("make Sign-in flow")  // a new canvas with this title
 vampire.do("act Undo")
 ```

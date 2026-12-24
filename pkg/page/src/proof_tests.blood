@@ -6,6 +6,8 @@ impl verify.Named<Step> for Plan {
         match a.what {
             .Open => "a page is opened"
             .OpenFull => "a page is opened without room for what was left"
+            .TakeUp => "$tab puts in what another page left"
+            .FailToTakeUp => "$tab has no room for what another page left"
             .Do => "something is done on $tab"
             .Go => "$tab is told that it goes, and is gone"
             .Keep => "the browser keeps what $tab asked for"
@@ -44,7 +46,7 @@ enum Goal { Rest }
 @derive(Copy, Eq)
 struct Carrier { who: u64, what: u64 }
 
-const CARRIES: u64 = 6
+const CARRIES: u64 = 7
 
 /// Whatever happens by itself comes to an end, unless the browser has no room for ever.
 impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
@@ -62,6 +64,7 @@ impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
             .Hear => 3
             .Wake => 4
             .Straggler { .. } => 5
+            .TakeUp => 6
             _ => return .None
         }
         .Some(Carrier { who: a.who, what })
@@ -112,7 +115,9 @@ test "a page goes while there is no room, and the next does something: what was 
     assert verdict(Plan { pages: [[does(CARD)], [does(NOTE)]], at_once: 1, goes: true, fills: true }) == "proved"
 }
 
-test "another page is open while there is no room: it has all that was kept" { assert verdict(Plan { pages: [[does(CARD)], []], fills: true }) == "proved" }
+test "another page is open while there is no room: it has all that was kept, and what a page that went had left once there is room" {
+    assert verdict(Plan { pages: [[does(CARD)], []], goes: true, fills: true }) == "proved"
+}
 
 test "a card goes as high as one that another page deletes: whether that is allowed is the same for all" {
     assert verdict(Plan { pages: [[does(AS_HIGH)], [does(DELETE_TOP)]], start: [LAYERS] }) == "proved"
@@ -132,7 +137,7 @@ fn Plan.catches(p: Plan, flaw: Flaw, law: Law) -> verify.BreakVerdict {
     verify.breaks(std.text.show(flaw), proof(worse), kind: .Some(.Custom(std.text.show(law))))
 }
 
-test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early or keeps the wrong board" {
+test "these checks catch a browser that keeps something twice or in another order, and a page that forgets, says nothing, passes over an entry, stops too early, keeps the wrong board or lets what is left lie" {
     let two = Plan { pages: [[does(CARD)], [does(NOTE)]] }
     let goes = Plan { pages: [[does(CARD)], []], at_once: 1, goes: true }
     let fills = Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, fills: true }
@@ -150,5 +155,6 @@ test "these checks catch a browser that keeps something twice or in another orde
         Plan { pages: [[Deed.Make, does(CARD), .Return]], fills: true }.catches(.TakesItsNewCanvasForGone, .Kept)
         Plan { pages: [[does(CARD)], [does(NOTE)], []], at_once: 1, goes: true, boards: true }.catches(.StartsWithoutTheRest, .Even)
         Plan { pages: [[]], start: [CARD, NOTE] }.catches(.TakesOnlyTheLast, .Same)
+        Plan { pages: [[does(CARD)], []], at_once: 1, goes: true, fills: true }.catches(.ForgetsToTryAgain, .Even)
     ])
 }

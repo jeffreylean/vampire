@@ -758,14 +758,19 @@ const parts = {
     assert.equal(new Set(log.map(e => e.key)).size, log.length)
     assert.deepEqual(at.slice(1).map(x => Math.round(x)), [60, 150, 200, 290, 380, 200, 500], "in the order it was done")
 
-    // What couldn't be kept before the page was closed is there once there is room, and before what is done
-    // on a page that was opened meanwhile.
+    // What couldn't be kept before the page was closed is there once there is room, and before what is done on a
+    // page that was opened meanwhile. Until then every page with that canvas says so.
     await none()
     await strokes(600, 2)
     await t.close()
     const v = await s.tab(name)
     assert.equal((await v.read()).items.length, 7)
+    for (const x of [u, v]) await until("the page to say so", async () => /no room left/.test(await says(x)))
     await room(2e6)
+    for (const x of [u, v]) {
+      await until("what was left", async () => (await x.read()).items.length === 9)
+      await until("the page to be at ease", async () => !/no room left/.test(await says(x)))
+    }
     await v.key("r")
     await v.drag(800, 60, 860, 110)
     await until("all of it", async () => (await v.read()).items.length === 10)
@@ -814,6 +819,16 @@ const parts = {
     await t.drag(200, 100, 400, 300)
     await until("a note", async () => await t.pixel(300, 200) !== ground)
     assert.deepEqual(t.errors, [])
+  },
+
+  // A picture that isn't there yet shows once another page has kept it, whatever that did.
+  async late(s) {
+    const { t } = await canvas(s, [{ id: "p", kind: "image", src: "late.png", w: 200, h: 100 }]), other = await s.make("Other")
+    await t.still()
+    assert.notEqual(await t.pixel(300, 250), "e03050")
+    const bytes = readFileSync(await red(t, 200, 100)).toString("base64")
+    await s.raw.eval(async (canvas, bytes) => write(canvas, [["pictures", await (await fetch(`data:image/png;base64,${bytes}`)).blob(), "late.png"]]), other, bytes)
+    await until("the picture", async () => await t.pixel(300, 250) === "e03050")
   },
 
   // A picture is there after a reload, and on another canvas in another tab, also once the first is gone.

@@ -40,6 +40,38 @@ test "a picture that couldn't be loaded is asked for again, unless there is none
     }
 }
 
+test "a picture that there was none of is shown once somebody puts it down" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new([])
+        w.other("a", "k", [put("pic", ",\"kind\":\"image\",\"src\":\"${red_name()}\",\"w\":100,\"h\":100")?])
+        w.open("a")
+        w.rest()
+        let _ = w.p.tell(.Lost { src: red_name(), none: true })
+        w.frames(5)
+        let _ = w.take_said()
+        w.drop_red("a")
+        w.frames(5)
+        assert starting(w.take_said(), "picture ${red_name()}").len() == 1
+    }
+}
+
+test "a picture that there was none of is asked for again when something is kept, on whatever canvas" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new([])
+        w.other("a", "k", [put("pic", ",\"kind\":\"image\",\"src\":\"${red_name()}\",\"w\":100,\"h\":100")?])
+        w.open("a")
+        w.rest()
+        for again in [false, true] {
+            let _ = w.p.tell(.Lost { src: red_name(), none: true })
+            w.frames(5)
+            let _ = w.take_said()
+            if again { let _ = w.p.tell(.Stirred { canvas: "b" }) }
+            w.frames(5)
+            assert starting(w.take_said(), "picture ${red_name()}").len() == if again { 1 } else { 0 }
+        }
+    }
+}
+
 test "what is put on a page that has no canvas is refused, and the person told" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])

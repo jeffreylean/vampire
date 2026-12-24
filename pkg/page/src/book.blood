@@ -186,6 +186,8 @@ fn Seat.board(s: Seat) -> str {
 /// Something was kept for a canvas, here or by another page.
 fn Page.stirred(mut p: Page, canvas: str) {
     for s in mut p.seats { if s.name.text == canvas { s.stale = true } }
+    // A picture that there was none of may have come with it.
+    for src in p.pics.keys() { if p.pics.lookup(src) is .Some(.None) { let _ = p.pics.remove(src) } }
 }
 
 /// The browser couldn't keep something for a canvas, and takes no more for it until all of it comes again.
@@ -193,8 +195,14 @@ fn Page.unkept(mut p: Page, canvas: str) needs { Browser, std.sys.Clock } {
     for s in mut p.seats { if s.name.text == canvas { s.again = .Some(desk.now_ms() + RETRY) } }
     if p.keeps && !p.full {
         p.full = true
-        Browser.say("This browser has no room left for what you do here. It is lost when the page closes.", false)
+        Browser.say("This browser has no room left. What you do here isn’t kept until there is.", false)
     }
+}
+
+/// There is no room for what a page that went had left, or there is again. The browser tries by itself.
+fn Page.wait_for_room(mut p: Page, on: bool) needs { Browser } {
+    if !p.full && on != p.waits { Browser.say(if on { "This browser has no room left. The last things you did are missing here until there is." } else { "Everything you did before is kept now." }, false) }
+    p.waits = on
 }
 
 fn Page.listed(mut p: Page, all: Vec<Row>) needs { Browser, std.sys.Clock, std.sys.Random } {

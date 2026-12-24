@@ -303,6 +303,19 @@ test "what was done on a canvas that is then thrown away isn't said to be kept w
     }
 }
 
+test "the person is told once that what was left waits for room, and when it is there" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        for on in [true, true, false, false] {
+            let _ = w.p.tell(.Waits { on })
+            w.rest()
+            assert (w.p.bars.facts.saving is .Failed) == on
+        }
+        assert starting(w.said, "say This browser has no room left").len() == 1 && starting(w.said, "say Everything you did before is kept now").len() == 1
+    }
+}
+
 test "a canvas made in a browser without room stays open and can be used, and is kept once there is room" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])

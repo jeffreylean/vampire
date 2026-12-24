@@ -19,19 +19,21 @@ enum Deed { Do { ops: str }, Make, Stow, Return }
 enum Law { Kept, Once, Same, Whole, Even }
 
 @derive(Copy, Eq, Show)
-enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast, LetsNewerAhead }
+enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast, LetsNewerAhead, ForgetsToTryAgain }
 
 @derive(Copy, Eq)
 struct Step { who: u64, what: Act }
 
 /// The browser looks up what a page wants to read, and gives it later. A `Straggler` is what a page that is
-/// gone had under way. A page that is `OpenFull` finds no room for what was left.
+/// gone had under way. A page that is `OpenFull` finds no room for what was left. One that is open when
+/// another goes takes up what that left, and may find no room for it either.
 @derive(Copy, Eq)
-enum Act { Open, OpenFull, Do, Go, Keep, Fail, Look { at: u64 }, Give { at: u64 }, Hear, Wake, Straggler { at: u64 } }
+enum Act { Open, OpenFull, TakeUp, FailToTakeUp, Do, Go, Keep, Fail, Look { at: u64 }, Give { at: u64 }, Hear, Wake, Straggler { at: u64 } }
 
 struct Reading { what: str, looked: bool, found: Option<Kept> }
 
-struct Tab { p: Page, nth: u64, draws: u64, did: u64, way: Way, reads: Vec<Reading>, stirs: Vec<str>, wakes: bool, warned: bool }
+/// `asked`: it is to take up what is left.
+struct Tab { p: Page, nth: u64, draws: u64, did: u64, way: Way, reads: Vec<Reading>, stirs: Vec<str>, wakes: bool, warned: bool, asked: bool }
 
 /// An entry by page `nth`.
 @derive(Eq)
@@ -79,6 +81,7 @@ impl verify.Model<Moment, Step> for Plan {
                 if p.flaw is .ForgetsWhatIsLeft { m.left = [] } else if a.what is .Open { m.keep_left() }
             }
             .Keep => if !(p.flaw is .LetsNewerAhead) { m.keep_left() }
+            .TakeUp => m.keep_left()
             .Straggler { at } => if m.stragglers.try_remove(at) is .Some(all) {
                 // Nobody is told of it, but a page that is seen again reads it. Here that is taken as one.
                 if p.flaw is .KeepsKeysTwice { for c in all { if c is .Append { a: too } { for e in too.entries { m.store.log.push(Logged { n: m.store.log.len() + 1, canvas: too.canvas.clone(), key: e.key.clone(), text: e.text.clone() }) } } } }
@@ -95,7 +98,10 @@ impl verify.Model<Moment, Step> for Plan {
             if a.what is .Go {
                 if t.p.seats.any({ s => s.stows.len() > 0 }) { m.broken.push((.Kept, "a page that goes keeps something to itself")) }
                 let left = t.way.left()
-                if left.len() > 0 { m.since = m.done.len() }
+                if left.len() > 0 {
+                    m.since = m.done.len()
+                    for other in mut m.tabs { other.asked = true }
+                }
                 m.left.append_move(move left)
                 if t.way.now.len() > 0 { m.stragglers.push(t.way.now.clone()) }
             } else { m.tabs.insert(who, move t) catch { std.NotFound => m.broken.push((.Kept, "a page got lost")) } }
@@ -138,6 +144,10 @@ fn Moment.to_come(m: Moment, p: Plan, mut out: Vec<Step>) {
         }
         for at in 0..t.reads.len() { out.push(Step { who, what: if t.reads[at].looked { .Give { at } } else { .Look { at } } }) }
         if t.stirs.len() > 0 { out.push(Step { who, what: .Hear }) }
+        if t.asked {
+            out.push(Step { who, what: .TakeUp })
+            if p.fills { out.push(Step { who, what: .FailToTakeUp }) }
+        }
         if t.wakes { out.push(Step { who, what: .Wake }) }
     }
 }
@@ -170,7 +180,7 @@ fn Tab.has(t: Tab, d: Done) -> bool {
 fn has_entry(all: Vec<Change>, key: str) -> bool { all.any({ c => c is .Append { a } && a.entries.any({ e => e.key == key }) }) }
 
 fn Moment.is_even(m: Moment) -> bool {
-    m.tabs.all({ t => t.p.seats.all({ s => s.name.is_none() || s.is_even(m.store) }) })
+    m.tabs.all({ t => t.p.seats.all({ s => s.name.is_none() || s.is_even(m.store) }) }) && (m.tabs.is_empty() || m.left.is_empty())
 }
 
 fn Seat.is_even(s: Seat, store: Store) -> bool {
@@ -197,7 +207,7 @@ fn count_of(move n: std.sync.Shared<std.sync.Mutex<u64>>) -> u64 {
 fn Tab.new(nth: u64) -> Tab {
     let n = std.sync.Shared.new_mutex<u64>(nth * 1000)
     let p = provide { Drawn(n) } { Page.new() }
-    Tab { p: move p, nth, draws: count_of(move n), did: 0, way: Way.new(), reads: [], stirs: [], wakes: false, warned: false }
+    Tab { p: move p, nth, draws: count_of(move n), did: 0, way: Way.new(), reads: [], stirs: [], wakes: false, warned: false, asked: false }
 }
 
 /// Whether a person who sees what the page shows can do something.
@@ -239,6 +249,7 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
             // Nobody looks at these pages, so nothing is drawn.
             let _ = t.p.tell(.Seen { on: false })
             let _ = t.p.tell(.Open { name: "a", dark: false, keeps: true })
+            if what is .OpenFull { t.wait(p) }
         }
         .Do => {
             match p.pages[t.nth][t.did] {
@@ -259,11 +270,17 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
             t.did += 1
         }
         .Go => if p.flaw is .KeepsToItselfWhatWaits { t.p.rouse() } else { let _ = t.p.tell(.Leave) }
-        .Keep => for news in t.way.keep(mut m.store, false) {
-            if news is .Stirred { canvas } { m.stir([canvas.clone()]) }
-            let _ = t.p.tell(news)
+        .Keep => {
+            t.has_room()
+            for news in t.way.keep(mut m.store, false) {
+                if news is .Stirred { canvas } { m.stir([canvas.clone()]) }
+                let _ = t.p.tell(news)
+            }
         }
+        .TakeUp => t.has_room()
+        .FailToTakeUp => t.wait(p)
         .Fail => {
+            if m.left.len() > 0 { t.wait(p) }
             for news in t.way.keep(mut m.store, true) { if !(p.flaw is .SaysNothing) { let _ = t.p.tell(news) } }
             if p.flaw is .KeepsWhatFollowsAFailure { t.way.failed.clear() }
         }
@@ -285,6 +302,17 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
         .Wake => t.p.frame()
         .Look { .. } | .Straggler { .. } => {}
     }
+}
+
+/// There is no room for what is left: the browser tries again after a while.
+fn Tab.wait(mut t: Tab, p: Plan) needs { Browser, std.sys.Clock, std.sys.Random } {
+    t.asked = !(p.flaw is .ForgetsToTryAgain)
+    let _ = t.p.tell(.Waits { on: true })
+}
+
+fn Tab.has_room(mut t: Tab) needs { Browser, std.sys.Clock, std.sys.Random } {
+    t.asked = false
+    let _ = t.p.tell(.Waits { on: false })
 }
 
 fn Tab.listen(mut t: Tab, p: Plan) needs { Asked } {
@@ -342,7 +370,7 @@ fn Moment.name(mut m: Moment) {
 }
 
 fn Tab.write(t: Tab, mut k: std.bytes.Bytes) {
-    k.push_str("\n${t.nth} ${t.did} ${t.draws} ${t.wakes} ${t.warned} ${t.p.full} ${std.text.show(sorted(t.stirs.clone()))}${std.text.show(sorted(t.way.failed.items()))}")
+    k.push_str("\n${t.nth} ${t.did} ${t.draws} ${t.wakes} ${t.warned} ${t.asked} ${t.p.waits} ${t.p.full} ${std.text.show(sorted(t.stirs.clone()))}${std.text.show(sorted(t.way.failed.items()))}")
     for (what, all) in [("now", t.way.now.clone()), ("next", t.way.next.clone())] {
         k.push_str(what)
         for c in all { c.write(mut k) }

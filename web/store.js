@@ -25,12 +25,16 @@ export async function open() {
     }
     asked.onblocked = () => window.fail('An older Vampire is open in another tab. Close that tab, then load this page again.')
     db = await done(asked)
-  } catch { return false }
+  } catch (e) {
+    // A newer Vampire has been here, and this page is an old one.
+    if (e.name === 'VersionError') throw e
+    return false
+  }
   db.onclose = db.onversionchange = () => {
     db.close()
     lost()
   }
-  await put([]).catch(() => {})
+  await take_up()
   return true
 }
 
@@ -89,18 +93,33 @@ function goes({ canvas, row, again }) {
 // What pages that went have left goes in first, so nothing newer gets ahead of it. Answers which canvases
 // have something new.
 async function put(all) {
-  const names = Object.keys(localStorage).filter(name => name.startsWith(LEFT)).sort()
-  const whole = [...names.flatMap(left_in), ...all]
-  if (whole.length) await write(whole)
+  const names = left(), whole = [...names.flatMap(left_in), ...all]
+  try { if (whole.length) await write(whole) } catch (e) {
+    if (names.length) wait_for_room(true)
+    throw e
+  }
+  wait_for_room(false)
   names.forEach(name => localStorage.removeItem(name))
   const canvases = new Set(whole.filter(c => !c.board).map(c => c.canvas))
   canvases.forEach(canvas => tabs.postMessage(canvas))
   return canvases
 }
+const nth = name => parseInt(name.slice(LEFT.length)) || 0
+const left = () => Object.keys(localStorage).filter(name => name.startsWith(LEFT)).sort((a, b) => nth(a) - nth(b))
 function left_in(name) {
   try { return JSON.parse(localStorage.getItem(name)) ?? [] } catch { return [] }
 }
 const tell_all = canvases => canvases.forEach(canvas => tell({ Stirred: { canvas } }))
+const take_up = () => put([]).then(tell_all, () => {})
+
+// What is left and finds no room is tried again until it does, and the page is told meanwhile.
+let waits = false, again
+function wait_for_room(on) {
+  clearTimeout(again)
+  if (on) again = setTimeout(take_up, 5000)
+  if (on !== waits) tell({ Waits: { on } })
+  waits = on
+}
 
 let lasts = false
 async function keep() {
@@ -132,9 +151,10 @@ const LEFT = 'left/', ROOM = 1e6
 const waiting = () => JSON.stringify([...now, ...asked].filter(c => !c.board))
 export function leave() {
   const all = waiting()
-  try { if (all !== '[]') localStorage.setItem(`${LEFT}${Date.now()}-${crypto.randomUUID()}`, all) } catch {}
+  // Counted, for a clock can be put back.
+  try { if (all !== '[]') localStorage.setItem(`${LEFT}${nth(left().at(-1) ?? LEFT) + 1}-${crypto.randomUUID()}`, all) } catch {}
 }
-addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) put([]).then(tell_all).catch(() => {}) })
+addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) take_up() })
 
 /** Whether the page can go without losing anything. */
 export const can_leave = () => !failed.size && waiting().length < ROOM

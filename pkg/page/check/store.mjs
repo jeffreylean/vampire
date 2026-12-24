@@ -189,6 +189,18 @@ const parts = {
     })
     assert.deepEqual(can, [true, true, false])
     await until("all to be through", () => t.eval(() => store.can_leave()))
+    // Counted, not by the clock: it can be put back.
+    await t.eval(() => {
+      const leave = (n, key) => localStorage.setItem(`left/${n}`, JSON.stringify([{ ...entry("b", key), row: { title: "B", changed: 1, items: 1 } }]))
+      leave(10, "k7")
+      leave(9, "k6")
+      store.append(entry("b", "k8"))
+      store.leave()
+      window.names = Object.keys(localStorage).map(name => parseInt(name.slice(5))).sort((a, b) => a - b)
+    })
+    assert.deepEqual(await t.eval(() => names), [9, 10, 11])
+    await until("all to be through", () => t.eval(() => heard.some(h => h.Stirred?.canvas === "b")))
+    assert.deepEqual(await t.keys("b"), ["k6", "k7", "k8"])
     // Five pages that go at once have room for all that they may leave without a question.
     await t.eval(() => {
       for (let i = 0; i < 5; i++) localStorage.setItem(`page ${i}`, "x".repeat(1e6))
@@ -213,6 +225,7 @@ const parts = {
     assert.deepEqual(await upgrade(3), ["boards", "canvases", "log", "pictures", "trash"])
     assert.match(await t.eval(() => heard.at(-1).Fail.why), /Load the page again/)
     assert.deepEqual(await t.get("Unkept", () => store.append(entry("a", "k2"))), { canvas: "a" })
+    await assert.rejects(open(url), /VersionError/, "a page of an older Vampire doesn't start")
   },
 }
 
