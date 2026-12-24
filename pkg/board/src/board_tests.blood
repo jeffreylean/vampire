@@ -131,6 +131,8 @@ test "an undo puts nothing on another layer" {
     }
 }
 
+fn heap(items: [(str, u64)]) -> Board fails { Bad } { made(std.text.join([ "{\"id\":\"$id\",\"z\":$z,\"w\":50,\"h\":50}" for (id, z) in items ], ","))? }
+
 test "undoing twice in turn goes all the way back, and undoing the undo comes forward" {
     let b = blank()
     let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","x":1}}"#)?)

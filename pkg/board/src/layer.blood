@@ -24,19 +24,41 @@ fn Board.rank_in(b: Board, order: Vec<u64>, z: f32, id: str) -> u64 {
 
 fn Board.layer_max(b: Board) -> f64 { LAYER_MAX.max(b.highest_ever.to_f64()) }
 
-/// `n` layers going up between those of two neighbours in `rest`; none when they don't fit.
-fn Board.between(b: Board, rest: Vec<u64>, under: u64, n: u64) -> Vec<f32> {
-    let low: f64 = if under > 0 { b.slots[rest[under - 1]].item.z.to_f64() } else if rest.len() > 0 { b.slots[rest[0]].item.z.to_f64() - n.to_f64() - 1.0 } else { -1.0 }
-    let high = if under < rest.len() { b.slots[rest[under]].item.z.to_f64() } else { low + n.to_f64() + 1.0 }
-    let out: Vec<f32> = []
-    let last = if under > 0 { low.to_f32() } else { std.f32.NEG_INFINITY }
-    for i in 0..n {
-        let z = tidy((low + (high - low) * (i + 1).to_f64() / (n + 1).to_f64()).max(-FAR).min(b.layer_max()), 3)
-        if z <= last || under < rest.len() && z.to_f64() >= high { return [] }
-        out.push(z)
-        last = z
+@derive(Copy)
+enum Push { Above, Below }
+
+fn Board.numbered(b: Board, move z: Vec<f32>, needs: Vec<Option<Push>>) -> Vec<f32> {
+    let (from, n): (u64, u64) = (0, z.len())
+    while from < n {
+        let .Some(push) = needs[from] else {
+            from += 1
+            continue
+        }
+        let (to, more): (u64, u64) = (from, 1)
+        loop {
+            while to < n && needs[to] is .Some(_) { to += 1 }
+            if b.fits(mut z, from, to) { break }
+            if push is .Above && to < n || from == 0 { to = std.num.min(n, to + more) } else { from -= std.num.min(from, more) }
+            more *= 2
+        }
+        from = to
     }
-    move out
+    move z
+}
+
+priv fn Board.fits(b: Board, mut z: Vec<f32>, from: u64, to: u64) -> bool {
+    let n = (to - from).to_f64()
+    let high = if to < z.len() { z[to].to_f64() } else if from > 0 { z[from - 1].to_f64() + n + 1.0 } else { n }
+    let low = if from > 0 { z[from - 1].to_f64() } else { high - n - 1.0 }
+    let (out, last): (Vec<f32>, f64) = ([], low)
+    for i in 1..=to - from {
+        let next = tidy((low + (high - low) * i.to_f64() / (n + 1.0)).max(-FAR).min(b.layer_max()), 3)
+        if next.to_f64() <= last || next.to_f64() >= high { return false }
+        out.push(next)
+        last = next.to_f64()
+    }
+    for i in 0..out.len() { z[from + i] = out[i] }
+    true
 }
 
 fn Was.keeps_layer(w: Was) -> bool {
@@ -128,42 +150,32 @@ fn Board.layers_back(b: Board, d: Deed) -> Map<str, f32> {
         }
     }
     sort_strays(mut strays)
-    b.numbered(rest, strays, move old)
+    b.with_strays(rest, strays, move old)
 }
 
-priv fn Board.numbered(b: Board, rest: Vec<u64>, strays: Vec<Stray>, move old: Map<str, f32>) -> Map<str, f32> {
-    let (ids, layers): (Vec<str>, Vec<f32>) = ([], [])
+priv fn Board.with_strays(b: Board, rest: Vec<u64>, strays: Vec<Stray>, move old: Map<str, f32>) -> Map<str, f32> {
+    let (ids, layers, now, needs): (Vec<str>, Vec<f32>, Vec<f32>, Vec<Option<Push>>) = ([], [], [], [])
     let next: u64 = 0
     for i in 0..=rest.len() {
         while next < strays.len() && strays[next].at == i {
             ids.push(strays[next].id.clone())
             layers.push(strays[next].z)
+            now.push(strays[next].z)
+            needs.push(.Some(.Above))
             next += 1
         }
         if i == rest.len() { break }
         let it = b.slots[rest[i]].item
         ids.push(it.id.clone())
         layers.push(old.lookup(it.id) ?? it.z)
+        now.push(it.z)
+        needs.push(.None)
     }
     let as_before = layers.all { z => z.to_f64() <= b.layer_max() }
     for i in 1..ids.len() { as_before = as_before && is_lower(layers[i - 1], ids[i - 1], layers[i], ids[i]) }
     if as_before { return move old }
+    let z = b.numbered(now.clone(), needs)
     let out: Map<str, f32> = Map.new()
-    let from: u64 = 0
-    while from < strays.len() {
-        let (at, to) = (strays[from].at, from)
-        let fits = true
-        while to < strays.len() && strays[to].at == at {
-            fits = fits && strays[to].z.to_f64() <= b.layer_max() && b.rank_in(rest, strays[to].z, strays[to].id) == at
-            to += 1
-        }
-        let z = if fits { [strays[n].z for n in from..to] } else { b.between(rest, at, to - from) }
-        if z.len() == 0 {
-            for i in 0..ids.len() { out.insert(ids[i].clone(), i.to_f32()) }
-            return move out
-        }
-        for n in from..to { out.insert(strays[n].id.clone(), z[n - from]) }
-        from = to
-    }
+    for i in 0..ids.len() { if needs[i] is .Some(_) || z[i] != now[i] { out.insert(ids[i].clone(), z[i]) } }
     move out
 }

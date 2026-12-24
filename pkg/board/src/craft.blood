@@ -76,13 +76,13 @@ pub fn Board.arrange(b: Board, ids: Vec<str>, to: Shift) -> Vec<Op> {
             at - 1
         }
     }
-    let z = b.between(rest, under, moving.len())
-    if z.len() > 0 { return b.layers(moving, z) }
     let all: Vec<u64> = []
     for i in 0..under { all.push(rest[i]) }
     for s in moving { all.push(s) }
     for i in under..rest.len() { all.push(rest[i]) }
-    b.layers(all, [i.to_f32() for i in 0..all.len()])
+    if all == b.order { return [] }
+    let push: Push = if to is .Front || to is .Forward { .Above } else { .Below }
+    b.layers(all, b.numbered([b.slots[s].item.z for s in all], [if picked[s] { .Some(push) } else { .None } for s in all]))
 }
 
 fn Board.layers(b: Board, slots: Vec<u64>, z: Vec<f32>) -> Vec<Op> {

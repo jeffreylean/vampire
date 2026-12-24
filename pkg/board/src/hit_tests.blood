@@ -112,15 +112,29 @@ test "items change layers together and keep their own order" {
         ("a c", .Forward, "b d a c e"), ("d", .Backward, "a b d c e"), ("e", .Front, "a b c d e"), ("a", .Backward, "a b c d e")
     ] {
         let b = made(text)?
-        let _ = b.apply(b.arrange(q.0.split(" "), q.1))
-        assert stacked(b) == q.2 && check_books(b)
+        let ops = b.arrange(q.0.split(" "), q.1)
+        let _ = b.apply(ops)
+        assert stacked(b) == q.2 && check_books(b) && ops.len() == (if q.2 == "a b c d e" { 0 } else { q.0.split(" ").len() })
     }
 }
 
-test "layers are numbered again when there is no room between two, and a step skips what isn't touched" {
+test "a step makes room without another layer for what it passes, and skips what isn't touched" {
     let b = made(r#"{"id":"a","w":50,"h":50},{"id":"b","w":50,"h":50},{"id":"c","w":50,"h":50},{"id":"far","x":500,"w":50,"h":50,"z":-1}"#)?
     let _ = b.apply(b.arrange(["a"], .Forward))
-    assert stacked(b) == "far b a c"
+    assert stacked(b) == "far b a c" && item_at(b, "b").z == 0.0
     assert b.arrange(["b"], .Backward).len() == 0
     assert b.arrange(["gone"], .Front).len() == 0
+}
+
+test "where two layers leave no room between them, only what lies next to them gets another one" {
+    let b = heap([("a", 1), ("b", 2), ("d", 4), ("e", 5), ("f", 6)])?
+    let _ = b.apply([.Put { item: Item { w: 50.0, h: 50.0, z: 2.001, ..Item.new("c", .Rect) }, top: false }])
+    let deed = b.perform(b.arrange(["a"], .Forward))
+    assert stacked(b) == "b a c d e f" && deed.changed.len() == 2
+}
+
+test "nothing is done to items that already lie where they are asked to go" {
+    let b = heap([("a", 1), ("b", 1), ("c", 2)])?
+    for (id, to) in [("c", Shift.Front), ("a", .Back), ("c", .Forward), ("a", .Backward)] { assert b.arrange([id.clone()], to).len() == 0 }
+    assert b.arrange(["b", "c"], .Front).len() == 0
 }
