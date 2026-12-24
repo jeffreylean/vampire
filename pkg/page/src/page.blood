@@ -353,7 +353,6 @@ fn Page.sit(mut p: Page, move s: Seat) {
     p.seats.append_move(move rest)
 }
 
-/// Nothing that is typed is lost when the open canvas is left.
 priv fn Page.settle_words(mut p: Page) {
     p.bars.shut(mut p.seats[0].desk)
     p.seats[0].desk.finish()
