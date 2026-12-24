@@ -1,0 +1,115 @@
+namespace bench
+
+pub fn root() -> u64 { 1 }
+
+struct State { s: pixel.Surface, t: pixel.Type, pics: pixel.Pictures, b: board.Board, plates: look.Plates }
+
+@export("bench_open")
+pub fn bench_open() -> u64 {
+    std.hot.box_new<State>(State { s: pixel.Surface.new(2720, 1640), t: pixel.Type.new(), pics: pixel.Pictures.new(), b: board.Board.new(pixel.Measure.even()), plates: look.Plates.new(false) })
+}
+
+priv fn item(n: u64) -> board.Item {
+    let kind: board.Kind = match n % 8 {
+        0 | 4 => .Card
+        1 => if n % 3 == 0 { .Note } else { .Rect }
+        5 => if n % 3 == 0 { .Diamond } else { .Ellipse }
+        2 | 6 => .Arrow
+        _ => .Ink
+    }
+    let i = board.Item.new("i$n", kind)
+    i.x = (n % 20).to_f32() * 136.0 + 6.0
+    i.y = (n / 20).to_f32() * 109.0 + 8.0
+    i.z = n.to_f32()
+    i.hue = board.HUES[(n + n / 8) % 8].1
+    match kind {
+        .Card => {
+            i.w = 126.0
+            i.size = 13.0
+            i.text = "Gateway\nChecks the token"
+        }
+        .Arrow => {
+            i.line.from.id = "i${n - 2}"
+            i.line.to.id = "i${if n + 22 < 300 { n + 22 } else { n - 18 }}"
+            i.rough = if n % 5 == 0 { 1.0 } else { 0.0 }
+            if n % 4 == 2 && n % 16 < 8 {
+                i.text = "reads"
+                i.size = 12.0
+            }
+        }
+        .Ink => {
+            i.width = 4.0
+            i.ink.nib = if n % 40 == 7 { .Marker } else { .Pen }
+            for k in 0..120u64 {
+                let f = k.to_f32()
+                for v in [f, 45.0 + 40.0 * std.f32.sin(f * 0.17) * std.f32.cos(f * 0.04), 0.5 + 0.3 * std.f32.sin(f * 0.1)] { i.ink.pts.push(v) }
+            }
+        }
+        _ => {
+            i.w = 122.0
+            i.h = 88.0
+            i.size = 13.0
+            i.text = "Some words"
+            i.fill = match n / 8 % 4 { 0 => .None, 1 => .Soft, 2 => .Solid, _ => .Hatch }
+            i.rough = if n % 5 < 2 { 1.0 } else { 0.0 }
+        }
+    }
+    move i
+}
+
+/// Make the board anew: `which` 0 cards, 1 shapes and notes, 2 cards and arrows, 3 ink, 6 nothing, 7 all.
+@export("bench_fill")
+pub fn bench_fill(handle: u64, which: u32) {
+    let .Some(b) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move b) }
+    let ops: Vec<board.Op> = []
+    for n in 0..300u64 {
+        let i = item(n)
+        let kind: u32 = match i.kind { .Card => 0, .Arrow => 2, .Ink => 3, _ => 1 }
+        if which == 7 || kind == which || which == 2 && kind == 0 { ops.push(.Put { item: move i, top: false }) }
+    }
+    b.b = board.Board.new(b.t.measure.clone())
+    let _ = b.b.apply(ops)
+    b.plates = look.Plates.of(b.b, false)
+}
+
+@export("bench_font")
+pub fn bench_font(handle: u64, data: [u8]) -> bool {
+    let .Some(b) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move b) }
+    let .Some(f) = pixel.Font.open(data.to_vec()) else { return false }
+    b.t.add(move f)
+    true
+}
+
+/// Draw one frame, `k` pixels to the unit, moved by `by`. With `how` 1 a card that has arrows moves
+/// first, and with 2 a card's words are left out. With 3 the card moves and only what that changed is
+/// drawn; with 4 the last frame slides 8 pixels and only its edges are drawn. Answers a number made from the pixels, so that
+/// nothing is left out.
+@export("bench_frame")
+pub fn bench_frame(handle: u64, k: f32, by: f32, how: u32) -> u32 {
+    let .Some(b) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move b) }
+    if how == 1 || how == 3 {
+        let i = board.Item.new("i24", .Card)
+        i.x = 550.0 + by * 10.0
+        let changed = b.b.apply([.Set { to: board.Patch.of(move i, [.X]) }])
+        b.plates.update(b.b, changed)
+    }
+    let changed = b.plates.changed()
+    let view = pixel.View { cam: if how == 3 { pixel.pt(0.0, 0.0) } else { pixel.pt(by, by) }, k }
+    let (w, h) = (b.s.w.to_f32() / k, b.s.h.to_f32() / k)
+    let parts: Vec<pixel.Box> = [pixel.Box { x: view.cam.x, y: view.cam.y, w, h }]
+    if how == 3 { parts = move changed }
+    if how == 4 {
+        b.s.scroll(-8, -8)
+        parts = [pixel.Box { x: view.cam.x + w - 8.0 / k, y: view.cam.y, w: 8.0 / k, h }, pixel.Box { x: view.cam.x, y: view.cam.y + h - 8.0 / k, w, h: 8.0 / k }]
+    }
+    for p in parts {
+        b.s.clip_to(p, view)
+        b.plates.frame(mut b.s, b.b, look.Scene { view, dpr: 1.0, bare: if how == 2 { "i24" } else { "" } }, mut b.t, b.pics)
+    }
+    let sum: u32 = 0
+    for y in 0..b.s.h { sum = sum.wrapping_add(b.s.px[y * b.s.w + y]) }
+    sum
+}

@@ -1,0 +1,71 @@
+namespace look
+
+priv const TWO: str = r#"{"id":"a","kind":"rect","x":100,"y":100,"w":80,"h":40,"hue":"red","fill":"solid"},{"id":"b","kind":"rect","x":300,"y":100,"w":80,"h":40,"hue":"blue","fill":"solid","link":"https://a.b/?x=1&y=2"}"#
+
+priv fn taken(b: board.Board, shot: Shot) -> pixel.Surface {
+    let t = pixel.Type.new()
+    picture(b, shot, mut t, pixel.Pictures.new())
+}
+
+priv fn first(s: pixel.Surface, c: u32) -> Option<(u64, u64)> {
+    for y in 0..s.h { for x in 0..s.w { if s.px[y * s.w + x] == pixel.rgb(c) { return .Some((x, y)) } } }
+    .None
+}
+
+test "a picture holds all there is, or only what was asked for" {
+    let b = board_with(TWO)?
+    let p = Palette.of(false)
+    let all = taken(b, Shot { scale: 1.0 })
+    assert all.w >= 280 + 64 && all.w < 280 + 64 + 16 && all.h >= 40 + 64 && all.h < 40 + 64 + 16
+    assert first(all, p.dye(.Red).solid) is .Some(_) && first(all, p.dye(.Blue).solid) is .Some(_)
+    let one = taken(b, Shot { ids: ["a"], scale: 1.0, margin: 10.0 })
+    assert one.w == 102 && one.h == 62 && first(one, p.dye(.Blue).solid) is .None
+    let twice = taken(b, Shot { ids: ["a"], margin: 10.0 })
+    assert twice.w == 204 && twice.h == 124
+    assert taken(b, Shot { ids: ["a"], dark: true }).px[0] == pixel.rgb(Palette.of(true).ground)
+}
+
+test "a picture of nothing is ground, and one too big is drawn smaller" {
+    let none = taken(board_with("")?, Shot {})
+    assert none.w == 128 && none.h == 128 && none.px[5000] == pixel.rgb(Palette.of(false).ground)
+    let huge = taken(board_with(r#"{"id":"a","kind":"rect","w":90000,"h":45000}"#)?, Shot {})
+    assert huge.w * huge.h <= 64100000 && huge.w > 10000 && (huge.w.to_f32() / huge.h.to_f32() - 2.0).abs() < 0.01
+}
+
+test "the PNG is the picture" {
+    let s = taken(board_with(TWO)?, Shot { scale: 1.0 })
+    let back = image.decode(png_of(s), image.Caps.default())?
+    assert back.w.to_u64() == s.w && back.h.to_u64() == s.h
+    for i in 0..s.px.len() { assert back.pixels[i * 4].to_u32() == s.px[i] & 0xff && back.pixels[i * 4 + 2].to_u32() == s.px[i] >> 16 & 0xff }
+}
+
+test "SVG and PDF have the same things in them, and links that work" {
+    let b = board_with(TWO)?
+    let (t, pics) = (pixel.Type.new(), pixel.Pictures.new())
+    let svg = std.text.from_utf8_slice(picture_svg(b, Shot {}, t, pics)) ?? ""
+    assert svg.starts_with("<svg") && svg.contains("#c8443f") && svg.contains("#2f72c4") && svg.contains("href=\"https://a.b/?x=1&amp;y=2\"")
+    let red = std.text.from_utf8_slice(picture_svg(b, Shot { ids: ["a"] }, t, pics)) ?? ""
+    assert red.contains("#c8443f") && !red.contains("#2f72c4") && !red.contains("href")
+    assert picture_pdf(b, Shot {}, t, pics)[..5] == std.bytes.of_str("%PDF-")[..]
+}
+
+test "excluded and transparent markers leave exported words alone" {
+    provide { std.sys.Host } {
+        let .Some(f) = pixel.Font.open(std.sys.Fs.read("web/Inter-400.ttf")?) else { fail std.NotFound {} }
+        let t = pixel.Type.new()
+        t.add(move f)
+        let words = r#"{"id":"a","kind":"text","x":40,"y":40,"size":40,"text":"Mark this","alpha":0.5}"#
+        let plain = board.Board.of(board.Canvas.read("{\"items\":[$words]}")?, t.measure.clone())
+        let pics = pixel.Pictures.new()
+        let shot = Shot { ids: ["a"] }
+        let a = picture(plain, shot, mut t, pics)
+        for alpha in ["0", "1"] {
+            let marker = r#"{"id":"m","kind":"ink","x":60,"y":60,"nib":"marker","alpha":ALPHA,"width":20,"hue":"yellow","pts":[0,0,0.5,80,0,0.5]}"#.replace("ALPHA", alpha)
+            let marked = board.Board.of(board.Canvas.read("{\"items\":[$words,$marker]}")?, t.measure.clone())
+            let b = picture(marked, shot, mut t, pics)
+            assert a.w == b.w && a.h == b.h && a.px == b.px
+            let both = picture(marked, Shot {}, mut t, pics)
+            assert (a.px == both.px) == (alpha == "0")
+        }
+    }
+}

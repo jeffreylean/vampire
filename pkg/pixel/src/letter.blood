@@ -1,0 +1,57 @@
+/// Letters as people see them: an emoji of several code points, as a flag, a family or one with a
+/// tone of skin, counts as one.
+namespace pixel
+
+/// From here on a code is no code point but a number made from all those of one emoji.
+const JOINED: u32 = 0x8000_0000
+
+/// The letter at `i`, moving past it.
+pub fn letter(text: [u8], mut i: u64) -> u32 {
+    let from = i
+    let c = scalar(text, mut i)
+    // All that joins on to a letter begins with one of these bytes.
+    if i >= text.len() || text[i] < 0xe2 || c >= 0x2e80 && c < 0x1f000 { return c }
+    let alone = i
+    let sign = c >= '0' && c <= '9' || c == '#' || c == '*'
+    if is_region(c) {
+        let j = i
+        if is_region(scalar(text, mut j)) { i = j }
+    }
+    while i < text.len() {
+        let j = i
+        let n = scalar(text, mut j)
+        if n == 0x200d && c >= 0x2190 && j < text.len() { let _ = scalar(text, mut j) } else if !(n == 0xfe0f && (sign || c >= 0xa9) || n == 0x20e3 && sign || n >= 0x1f3fb && n < 0x1f400 && c >= 0x2190 || n >= 0xe0020 && n < 0xe0080 && c == 0x1f3f4) { break }
+        i = j
+    }
+    if i == alone { c } else { code_of(text[from..i]) }
+}
+
+/// A half of a flag.
+priv fn is_region(c: u32) -> bool { c >= 0x1f1e6 && c < 0x1f200 }
+
+@overflow(wrap)
+priv fn code_of(text: [u8]) -> u32 {
+    let h: u32 = 0x811c9dc5
+    for b in text { h = (h ^ b.to_u32()) * 0x100_0193 }
+    h | JOINED
+}
+
+/// Whether a letter belongs to a script that is written without spaces, or is an emoji.
+priv fn is_wide(c: u32) -> bool { c >= 0x2e80 && c < 0xd7a4 || c >= 0xf900 && c < 0xfb00 || c >= 0xff00 && c < 0xff61 || c >= 0x1f000 }
+
+priv const CLOSING: str = "!),.:;?]}%’”…、。〉》」』】〕！），．：；？］｝ー々"
+priv const OPENING: str = "([{‘“〈《「『【〔（［｛"
+
+priv fn is_in(c: u32, all: str) -> bool {
+    for x in all.chars() { if x == c { return true } }
+    false
+}
+
+/// Whether a line can break between two letters that have no space between them, as in browsers:
+/// after a hyphen in a word, around a long dash, and between letters of scripts without spaces.
+fn parts(a: u32, b: u32) -> bool {
+    if a < 128 && a != '-' && b < 128 { return false }
+    if a == '-' || a == 0x2010 || a == 0x2013 { return b > '9' && !is_in(b, CLOSING) && b != '-' }
+    if a == 0x2014 || b == 0x2014 { return a != b && a > 32 }
+    (is_wide(a) || is_wide(b)) && a > 32 && b > 32 && !is_in(b, CLOSING) && !is_in(a, OPENING)
+}

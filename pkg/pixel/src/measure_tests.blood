@@ -23,3 +23,62 @@ test "a row is as wide as its text" {
     let m = Measure.even()
     for r in m.rows(0, 10.0, 45.0, b.view_of()) { assert (r.w - m.width(0, 10.0, b[r.from..r.to])).abs() < 0.01 }
 }
+
+test "a line also breaks after a hyphen, around a long dash, and between Chinese letters" {
+    assert broken("well-known", 40.0) == "well-|known|"
+    assert broken("2024-12", 40.0) == "2024-1|2|"
+    assert broken("ab—cdef", 40.0) == "ab—|cdef|"
+    assert broken("hi 你好世界", 40.0) == "hi 你好|世界|"
+    // A stop never begins a line.
+    assert broken("你好世界。", 40.0) == "你好世|界。|"
+    assert Measure.even().longest(0, 10.0, std.bytes.of_str("one three-fold 你好。")) == 36.0
+}
+
+test "an emoji of several code points is one letter" {
+    let m = Measure.even()
+    for text in ["👍🏽", "👨‍👩‍👧", "🇲🇾", "❤️", "1️⃣", "🏴󠁧󠁢󠁳󠁣󠁴󠁿"] {
+        let b = std.bytes.of_str(text)
+        let i: u64 = 0
+        assert letter(b, mut i) >= JOINED && i == b.len() && m.width(0, 10.0, b) == 10.0
+    }
+    for text in ["a", "é", "你", "👍", "1"] {
+        let b = std.bytes.of_str(text)
+        let (i, k): (u64, u64) = (0, 0)
+        assert letter(b, mut i) == scalar(b, mut k) && i == b.len()
+    }
+    // Two flags beside each other are two.
+    assert m.width(0, 10.0, std.bytes.of_str("🇲🇾🇸🇬")) == 20.0
+}
+
+test "a word too wide after a space breaks again" {
+    assert broken(" 漢漢漢", 27.0) == " 漢漢|漢|"
+    assert broken(" 漢。。", 27.0) == "|漢。|。|"
+    assert broken(" abcde", 24.0) == "|abcd|e|"
+}
+
+test "spaces stay at the end of the line they follow, however many" {
+    for (text, rows) in [("hello world", "hello|world|"), ("hello  world", "hello |world|"), ("hello    world", "hello   |world|"), ("hello   ", "hello   |")] { assert broken(text, 31.0) == rows }
+}
+
+test "only a single letter can exceed the line width, or spaces at its end" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let letters = ["a", "b", "é", " ", "\n", "-", "漢", "。", "👨‍👩‍👧", "—"]
+    let m = Measure.even()
+    for _ in 0..200u64 {
+        let text = std.bytes.Bytes.new()
+        for _ in 0..rng.below(80) { text.push_str(letters[rng.below(letters.len())]) }
+        let width = rng.range_f32(1.0, 80.0)
+        let rows = m.rows(0, 10.0, width, text.view_of())
+        assert !rows.is_empty()
+        for r in rows {
+            assert (r.w - m.width(0, 10.0, text.view_of()[r.from..r.to])).abs() < 0.01
+            let to = r.to
+            while to > r.from && text.view_of()[to - 1] == ' ' { to -= 1 }
+            if m.width(0, 10.0, text.view_of()[r.from..to]) > width {
+                let i = r.from
+                let _ = letter(text.view_of(), mut i)
+                assert i == to
+            }
+        }
+    }
+}

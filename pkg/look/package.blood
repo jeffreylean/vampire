@@ -1,0 +1,9 @@
+/// How each item looks: an item in, a `pixel.Plate` out; the colours; whole frames and pictures.
+Package {
+    name: "look"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "pixel", source: .Path { path: "../pixel" }, caps: [] }, Dep { name: "board", source: .Path { path: "../board" }, caps: [] }, Dep { name: "image", source: .Blood, caps: [] }]
+    caps: []
+    test_caps: [.Fs]
+}

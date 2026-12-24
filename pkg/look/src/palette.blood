@@ -1,0 +1,109 @@
+/// The colours, by day and by night. All are 0xRRGGBB.
+namespace look
+
+/// What one hue gives: its line; a soft fill, a note's paper and hatching, which take plain text; a
+/// solid fill, its rim and the text that goes on it; and the hue as text on the ground or a card.
+@derive(Copy)
+pub struct Dye { line: u32, soft: u32, paper: u32, hatch: u32, solid: u32, rim: u32, on: u32, word: u32 }
+
+pub struct Palette {
+    dark: bool
+    ground: u32
+    dot: u32
+    card: u32
+    edge: u32
+    text: u32
+    muted: u32
+    /// For selection and the tool in hand only.
+    accent: u32
+    shadow: u32
+    /// How strong a shadow is.
+    shade: f32
+    /// In the order of `board.HUES`.
+    dyes: [Dye; 8]
+}
+
+@derive(Copy)
+priv struct Swatch { line: u32, tint: u32, solid: u32, white_text: bool }
+
+priv const DAY: [Swatch; 8] = [
+    Swatch { line: 0x2b2a31, tint: 0x2b2a31, solid: 0x2b2a31, white_text: true }
+    Swatch { line: 0x7d7a85, tint: 0x7d7a85, solid: 0x73707b, white_text: true }
+    Swatch { line: 0xc8443f, tint: 0xe0554f, solid: 0xc8443f, white_text: true }
+    Swatch { line: 0xc8691c, tint: 0xee8a3a, solid: 0xee9348, white_text: false }
+    Swatch { line: 0xa98408, tint: 0xf2c230, solid: 0xefc54a, white_text: false }
+    Swatch { line: 0x3b8a55, tint: 0x46a86a, solid: 0x2f7d49, white_text: true }
+    Swatch { line: 0x2f72c4, tint: 0x3f87e0, solid: 0x2f72c4, white_text: true }
+    Swatch { line: 0x7554c9, tint: 0x8b69e0, solid: 0x7554c9, white_text: true }
+]
+
+priv const NIGHT: [u32; 8] = [0xe4e2ea, 0x9a97a5, 0xf0807a, 0xf0a060, 0xe6c65a, 0x7cc795, 0x7db2f2, 0xb39cf5]
+
+priv const NIGHT_PAPER: [u32; 8] = [0x453f38, 0x4a4852, 0x6e3b40, 0x70482b, 0x61512a, 0x325846, 0x334f70, 0x50457a]
+
+/// The least contrast text may have.
+pub const CLEAR: f32 = 4.5
+
+priv const INK_TINT: f32 = 0.09
+
+pub fn Palette.of(dark: bool) -> Palette {
+    let none = Dye { line: 0, soft: 0, paper: 0, hatch: 0, solid: 0, rim: 0, on: 0, word: 0 }
+    let p = if dark {
+        Palette { dark, ground: 0x1c1b20, dot: 0x37353d, card: 0x27262c, edge: 0x3f3d47, text: 0xeceaf1, muted: 0x9b98a6, accent: 0x9d8cf0, shadow: 0x000000, shade: 0.42, dyes: [none; 8] }
+    } else {
+        Palette { dark, ground: 0xf6f5f2, dot: 0xd9d7d1, card: 0xffffff, edge: 0xd8d6d0, text: 0x1f1e24, muted: 0x6d6a76, accent: 0x6b57c8, shadow: 0x2a2438, shade: 0.15, dyes: [none; 8] }
+    }
+    for i in 0..8u64 {
+        let swatch = if dark { Swatch { line: NIGHT[i], tint: NIGHT[i], solid: NIGHT[i], white_text: false } } else { DAY[i] }
+        let soft_tint: f32 = if i == 0 { INK_TINT } else if dark { 0.18 } else { 0.17 }
+        p.dyes[i] = Dye {
+            line: swatch.line, solid: swatch.solid
+            soft: blend(p.card, swatch.tint, soft_tint)
+            paper: if dark { NIGHT_PAPER[i] } else if i > 0 { blend(p.card, swatch.tint, 0.34) } else { 0xfbf3dc }
+            hatch: blend(p.ground, swatch.tint, if dark { 0.35 } else { 0.5 })
+            rim: if swatch.white_text { swatch.solid } else { swatch.line }
+            on: if dark { p.ground } else if swatch.white_text { p.card } else { p.text }
+            word: p.readable(swatch.line)
+        }
+    }
+    p
+}
+
+pub fn Palette.dye(p: Palette, h: board.Hue) -> Dye {
+    let i: u64 = match h { .Ink => 0, .Grey => 1, .Red => 2, .Orange => 3, .Yellow => 4, .Green => 5, .Blue => 6, .Violet => 7 }
+    p.dyes[i]
+}
+
+priv fn Palette.readable(p: Palette, c: u32) -> u32 {
+    let out = c
+    for i in 1..=20u64 {
+        if contrast(out, p.ground).min(contrast(out, p.card)) >= CLEAR { return out }
+        out = blend(c, p.text, i.to_f32() * 0.05)
+    }
+    p.text
+}
+
+pub fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let out: u32 = 0
+    for shift in [0u32, 8, 16] {
+        let (x, y) = ((a >> shift & 0xff).to_f32(), (b >> shift & 0xff).to_f32())
+        out |= (x + (y - x) * t + 0.5).to_u32() << shift
+    }
+    out
+}
+
+/// How light a colour is to the eye, 0 to 1.
+priv fn light(c: u32) -> f32 {
+    let out: f32 = 0.0
+    for part in [(16u32, 0.2126f32), (8, 0.7152), (0, 0.0722)] {
+        let v = (c >> part.0 & 0xff).to_f32() / 255.0
+        out += part.1 * if v <= 0.04045 { v / 12.92 } else { std.f32.pow((v + 0.055) / 1.055, 2.4) }
+    }
+    out
+}
+
+/// The contrast of two colours, 1 to 21, as the web's accessibility rules count it.
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let (x, y) = (light(a), light(b))
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}

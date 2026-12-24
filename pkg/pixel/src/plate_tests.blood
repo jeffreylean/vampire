@@ -116,7 +116,7 @@ test "drawing in a clip changes nothing outside it, and the same inside as witho
                 part.plate(p, v, mut t, checks())
                 for y in 0..160u64 { for x in 0..200u64 {
                     let inside = x >= 37 && x < 127 && y >= 31 && y < 101
-                    if inside { assert near(red(part, x, y), red(whole, x, y), 2) } else { assert part.px[y * 200 + x] == rgb(GROUND) }
+                    if inside { assert part.px[y * 200 + x] == whole.px[y * 200 + x] } else { assert part.px[y * 200 + x] == rgb(GROUND) }
                 } }
             }
         }
@@ -160,6 +160,18 @@ test "a shadow is dark near its box, gone further off, and left out where it is 
     let s = frame([plate([.Shade { box: b, hid: b, blur: 20.0, color: 0, alpha: 1.0 }])], 1.0)
     assert red(s, 80, 70) == 255
     assert red(s, 80, 48) < 160 && red(s, 80, 43) > red(s, 80, 48) && red(s, 80, 38) == 255
+}
+
+test "a shadow is the same whether it is drawn upright or turned by a hair" {
+    let b = RRect { x: 40.2, y: 40.6, w: 90.0, h: 50.0, r: 9.0 }
+    for hid in [b, RRect { y: 34.0, ..b }, RRect { x: 60.0, w: 30.0, ..b }] {
+        for blur in [3.0f32, 16.0, 70.0] {
+            let one = plate([.Shade { box: b, hid, blur, color: 0, alpha: 0.8 }])
+            let other = Plate { marks: one.marks.clone(), turn: 0.00001, about: pt(85.0, 65.0), alpha: 1.0 }
+            let (upright, turned) = (frame([move one], 1.0), frame([move other], 1.0))
+            for y in 0..160u64 { for x in 0..200u64 { assert near(red(upright, x, y), red(turned, x, y), 2) } }
+        }
+    }
 }
 
 test "a shrunk picture takes in every pixel and a missing one leaves a quiet box" {
@@ -215,5 +227,104 @@ test "text is as wide as it measures, in every script the font has" {
             let w = t.measure.width(0, 32.0, std.bytes.of_str(text))
             assert (last.to_f32() - 10.0 - w).abs() < 4.0
         }
+    }
+}
+
+test "clearing a stroke's reach removes its whole edge even below one pixel" {
+    let line: Mark = .Stroke { path: [.Move(pt(1.0, 161.0)), .Line(pt(400.0, 161.0))], width: 2.0, dash: .Solid, color: 0, alpha: 1.0 }
+    let reach = line.reach(Measure.even())
+    let s = frame([plate([move line])], 0.25)
+    assert red(s, 40, 39) < 255
+    s.clip_to(reach, View { cam: pt(0.0, 0.0), k: 0.25 })
+    s.clear(rgb(GROUND))
+    assert s.px.all({ v => v == rgb(GROUND) })
+}
+
+test "clearing text also clears an overhanging browser glyph" {
+    let t = Type.new()
+    t.give(Lack { c: 0x6f22, face: 0, size: 32 }, 48, 32, -4.0, -28.0, Vec.filled(48 * 32 * 4, 255u8))
+    let mark: Mark = .Words { face: 0, size: 32.0, at: pt(20.0, 40.0), text: std.bytes.of_str("漢"), color: 0, alpha: 1.0 }
+    let reach = mark.reach(t.measure)
+    let s = Surface.new(100, 60)
+    let v = View { cam: pt(0.0, 0.0), k: 1.0 }
+    s.plate(plate([move mark]), v, mut t, Pictures.new())
+    assert red(s, 30, 30) == 255
+    s.clip_to(reach, v)
+    s.clear(rgb(0))
+    assert s.px.all({ px => px == rgb(0) })
+}
+
+test "the far edge of a wide picture samples the last columns" {
+    let w: u64 = 32776
+    let pixels = Vec.filled(w * 4, 255u8)
+    for i in w - 4..w { pixels[i * 4] = 0 }
+    let pics = Pictures.new()
+    assert pics.put("wide", w, 1, pixels)
+    let box = Box { x: 0.0, y: 0.0, w: w.to_f32(), h: 1.0 }
+    let s = Surface.new(8, 1)
+    let t = Type.new()
+    s.plate(plate([.Picture { src: "wide", box, alpha: 1.0 }]), View { cam: pt(32768.0, 0.0), k: 1.0 }, mut t, pics)
+    assert red(s, 0, 0) == 255 && red(s, 6, 0) == 0
+}
+
+test "whole pixel pans keep every letter at the same subpixel position" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        let words = plate([.Words { face: 0, size: 16.0, at: pt(20.0, 38.0), text: std.bytes.of_str("The quick brown fox jumps over the lazy dog and runs off the page"), color: 0, alpha: 1.0 }])
+        let pics = Pictures.new()
+        for k in [3.0f32, 2.5, 2.0, 1.5, 1.25, 1.1, 1.0] {
+            let cam = pt(11.0, 11.0)
+            let s = Surface.new(400, 120)
+            s.clear(rgb(GROUND))
+            s.plate(words, View { cam, k }, mut t, pics)
+            for _ in 0..10u64 {
+                cam = pt(cam.x + 7.0 / k, cam.y + 3.0 / k)
+                s.scroll(-7, -3)
+                for band in [Clip { x0: 393, y0: 0, x1: 400, y1: 117 }, Clip { x0: 0, y0: 117, x1: 400, y1: 120 }] {
+                    s.clip = band
+                    s.clear(rgb(GROUND))
+                    s.plate(words, View { cam, k }, mut t, pics)
+                }
+            }
+            let whole = Surface.new(s.w, s.h)
+            whole.clear(rgb(GROUND))
+            whole.plate(words, View { cam, k }, mut t, pics)
+            assert s.px == whole.px
+        }
+    }
+}
+
+priv fn dashed_from(start: Pt, dash: Dash) -> Surface {
+    let path: Vec<Seg> = [.Move(start), .Line(pt(20.0, 100.0))]
+    frame([plate([.Stroke { path: move path, width: 2.0, dash, color: 0, alpha: 1.0 }])], 1.0)
+}
+
+test "dashes and dots keep their phase when the line starts far off screen" {
+    for dash in [Dash.Dashed, Dash.Dotted] {
+        let near = dashed_from(pt(240.0, 100.0), dash)
+        let far = dashed_from(pt(3.0e8, 20.0), dash)
+        assert far.px == near.px
+    }
+}
+
+test "a whole pixel pan far from the origin keeps the text baseline" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        let words = plate([.Words { face: 0, size: 24.0, at: pt(12.0, 9045.0), text: std.bytes.of_str("Ship the redesign on Friday"), color: 0, alpha: 1.0 }])
+        let pics = Pictures.new()
+        let k = 1.1f32
+        let start = View { cam: pt(0.0, 9900.0 / k), k }
+        let end = View { cam: pt(0.0, 9903.0 / k), k }
+        let s = Surface.new(400, 80)
+        s.clear(rgb(GROUND))
+        s.plate(words, start, mut t, pics)
+        s.scroll(0, -3)
+        s.set_clip(0.0, 77.0, 400.0, 3.0)
+        s.clear(rgb(GROUND))
+        s.plate(words, end, mut t, pics)
+        let whole = Surface.new(s.w, s.h)
+        whole.clear(rgb(GROUND))
+        whole.plate(words, end, mut t, pics)
+        assert s.px == whole.px
     }
 }

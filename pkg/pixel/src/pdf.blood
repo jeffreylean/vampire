@@ -6,10 +6,15 @@ struct Pdf { objects: Vec<Vec<u8>>, drawn: Vec<u64>, alphas: Set<u64> }
 /// A PDF page is at most this many points each way.
 priv const PAGE_MAX: f32 = 14400.0
 
+priv const CATALOG: u64 = 1
+priv const PAGES: u64 = 2
+priv const PAGE: u64 = 3
+priv const RESOURCES: u64 = 4
+
 /// The part of the plane inside `box` as a PDF, 96 units to the inch. Without a `ground` it is paper.
 pub fn pdf_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: Type, pics: Pictures) -> Vec<u8> {
     let k = (PAGE_MAX / box.w.max(box.h).max(1.0)).min(0.75)
-    let f = Pdf { objects: [[], [], [], []], drawn: [], alphas: Set.new() }
+    let f = Pdf { objects: Vec.filled(RESOURCES, Vec.new()), drawn: [], alphas: Set.new() }
     let b = std.bytes.Bytes.new()
     put_matrix(mut b, [k, 0.0, 0.0, 0.0 - k, 0.0 - box.x * k, (box.y + box.h) * k])
     if ground is .Some(c) {
@@ -23,7 +28,7 @@ pub fn pdf_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: 
         if p.turn != 0.0 {
             let m = Place.of(View { cam: pt(0.0, 0.0), k: 1.0 }, p.turn, p.about)
             let o = m.at(pt(0.0, 0.0))
-            put_matrix(mut b, [m.c, m.s, 0.0 - m.s, m.c, o.x, o.y])
+            put_matrix(mut b, [m.scaled_cos, m.scaled_sin, 0.0 - m.scaled_sin, m.scaled_cos, o.x, o.y])
         }
         if p.alpha < 1.0 {
             let inner = std.bytes.Bytes.new()
@@ -31,7 +36,7 @@ pub fn pdf_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: 
             let around = Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
             for m in p.marks { around = around.with(m.reach(t.measure)) }
             let head = std.bytes.Bytes.new()
-            head.push_str("/Type /XObject /Subtype /Form /Group << /S /Transparency >> /Resources 4 0 R /BBox [")
+            head.push_str("/Type /XObject /Subtype /Form /Group << /S /Transparency >> /Resources $RESOURCES 0 R /BBox [")
             put_nums(mut head, [around.x, around.y, around.x + around.w, around.y + around.h])
             head.push_str("]")
             let id = f.stream(head.view_of(), inner.view_of())
@@ -49,26 +54,33 @@ pub fn pdf_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: 
         n.push_str("<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [")
         put_nums(mut n, [(l.box.x - box.x) * k, (box.y + box.h - l.box.y - l.box.h) * k, (l.box.x + l.box.w - box.x) * k, (box.y + box.h - l.box.y) * k])
         n.push_str("] /A << /S /URI /URI (")
-        for c in std.bytes.of_str(l.to) {
-            if c == '(' || c == ')' || c == '\\' { n.push_byte('\\') }
-            if c > 32 && c < 127 { n.push_byte(c) } else {
-                n.push_byte('%')
-                n.push_hex(c.to_u64(), 2, .Upper)
+        for i in 0..l.to.len() {
+            let c = l.to.byte(i)
+            let escape = match c {
+                '%' => i + 2 >= l.to.len() || !std.text.is_ascii_hexdigit(l.to.byte(i + 1)) || !std.text.is_ascii_hexdigit(l.to.byte(i + 2))
+                '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' => true
+                _ => c <= 32 || c >= 127
+            }
+            if escape {
+                put_escape(mut n, c)
+            } else {
+                if c == '(' || c == ')' { n.push_byte('\\') }
+                n.push_byte(c)
             }
         }
         n.push_str(") >> >>")
         f.objects.push(n.into_vec())
         notes.push_str("${f.objects.len()} 0 R ")
     }
-    f.objects[0] = std.bytes.of_str("<< /Type /Catalog /Pages 2 0 R >>")
-    f.objects[1] = std.bytes.of_str("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    f.objects[CATALOG - 1] = std.bytes.of_str("<< /Type /Catalog /Pages $PAGES 0 R >>")
+    f.objects[PAGES - 1] = std.bytes.of_str("<< /Type /Pages /Kids [$PAGE 0 R] /Count 1 >>")
     let page = std.bytes.Bytes.new()
-    page.push_str("<< /Type /Page /Parent 2 0 R /Group << /S /Transparency /CS /DeviceRGB >> /MediaBox [0 0 ")
+    page.push_str("<< /Type /Page /Parent $PAGES 0 R /Group << /S /Transparency /CS /DeviceRGB >> /MediaBox [0 0 ")
     put_nums(mut page, [box.w * k, box.h * k])
-    page.push_str("] /Resources 4 0 R /Contents $content 0 R /Annots [")
+    page.push_str("] /Resources $RESOURCES 0 R /Contents $content 0 R /Annots [")
     page.push_bytes(notes.view_of())
     page.push_str("] >>")
-    f.objects[2] = page.into_vec()
+    f.objects[PAGE - 1] = page.into_vec()
     let with = std.bytes.Bytes.new()
     with.push_str("<< /XObject << ")
     for id in f.drawn { with.push_str("/X$id $id 0 R ") }
@@ -81,7 +93,7 @@ pub fn pdf_of(plates: [Plate], box: Box, ground: Option<u32>, links: [Link], t: 
         with.push_str(" >> ")
     }
     with.push_str(">> >>")
-    f.objects[3] = with.into_vec()
+    f.objects[RESOURCES - 1] = with.into_vec()
     f.whole()
 }
 
@@ -113,7 +125,7 @@ priv fn Pdf.whole(f: Pdf) -> Vec<u8> {
         }
         b.push_str(" 00000 n \n")
     }
-    b.push_str("trailer\n<< /Size ${starts.len() + 1} /Root 1 0 R >>\nstartxref\n$table\n%%EOF\n")
+    b.push_str("trailer\n<< /Size ${starts.len() + 1} /Root $CATALOG 0 R >>\nstartxref\n$table\n%%EOF\n")
     b.into_vec()
 }
 

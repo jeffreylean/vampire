@@ -19,10 +19,12 @@ priv fn unbits4(v: simd<u32, 4>) -> simd<f32, 4> {
 @inline(always)
 fn abs4(v: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.max(v, -v) }
 
-/// The nearest whole numbers, for 0 up to 4 million.
+const F32_MANTISSA_BITS: u64 = 23
+
+/// The nearest whole numbers below 2^23.
 @inline(always)
 fn whole4(v: simd<f32, 4>) -> simd<u32, 4> {
-    bits4(v + std.simd.f32x4.splat(8388608.0)) & std.simd.u32x4.splat(0x7f_ffff)
+    bits4(v + std.simd.f32x4.splat((1u64 << F32_MANTISSA_BITS).to_f32())) & std.simd.u32x4.splat(0x7f_ffff)
 }
 
 /// The square root, to about a part in 200,000.
@@ -31,7 +33,7 @@ fn whole4(v: simd<f32, 4>) -> simd<u32, 4> {
 fn root4(v: simd<f32, 4>) -> simd<f32, 4> {
     let half = v * std.simd.f32x4.splat(0.5)
     let most = std.simd.f32x4.splat(1.5)
-    let y = unbits4(std.simd.u32x4.splat(0x5f37_5a86) - (bits4(v) >> 1))
-    let y = y * (most - half * y * y)
+    let inverse_root_guess = unbits4(std.simd.u32x4.splat(0x5f37_5a86) - (bits4(v) >> 1))
+    let y = inverse_root_guess * (most - half * inverse_root_guess * inverse_root_guess)
     v * y * (most - half * y * y)
 }

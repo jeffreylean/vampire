@@ -1,0 +1,145 @@
+namespace look
+
+fn outline(kind: board.Kind, b: pixel.Box, r: f32) -> Vec<pixel.Seg> {
+    let c = board.center(b)
+    match kind {
+        .Ellipse => {
+            let (hw, hh) = (b.w * 0.5, b.h * 0.5)
+            let (x, y) = (hw * QUARTER_CIRCLE_HANDLE, hh * QUARTER_CIRCLE_HANDLE)
+            [
+                .Move(pixel.pt(c.x, b.y))
+                .Cubic { b: pixel.pt(c.x + x, b.y), c: pixel.pt(b.x + b.w, c.y - y), p: pixel.pt(b.x + b.w, c.y) }
+                .Cubic { b: pixel.pt(b.x + b.w, c.y + y), c: pixel.pt(c.x + x, b.y + b.h), p: pixel.pt(c.x, b.y + b.h) }
+                .Cubic { b: pixel.pt(c.x - x, b.y + b.h), c: pixel.pt(b.x, c.y + y), p: pixel.pt(b.x, c.y) }
+                .Cubic { b: pixel.pt(b.x, c.y - y), c: pixel.pt(c.x - x, b.y), p: pixel.pt(c.x, b.y) }
+                .Close
+            ]
+        }
+        .Diamond => {
+            let at = corners(kind, b)
+            let out: Vec<pixel.Seg> = []
+            for i in 0..4u64 {
+                let (p, was, next) = (at[i], at[(i + 3) % 4], at[(i + 1) % 4])
+                let cut = r.min(board.far(board.from_to(p, next)) * 0.3)
+                let (from, to) = (board.plus(p, board.unit(board.from_to(p, was)), cut), board.plus(p, board.unit(board.from_to(p, next)), cut))
+                out.push(if i == 0 { .Move(from) } else { .Line(from) })
+                out.push(pixel.quadratic_as_cubic(from, p, to))
+            }
+            out.push(.Close)
+            move out
+        }
+        _ => pixel.rounded(pixel.RRect { x: b.x, y: b.y, w: b.w, h: b.h, r })
+    }
+}
+
+fn corners(kind: board.Kind, b: pixel.Box) -> Vec<pixel.Pt> {
+    let c = board.center(b)
+    if kind is .Diamond { return [pixel.pt(c.x, b.y), pixel.pt(b.x + b.w, c.y), pixel.pt(c.x, b.y + b.h), pixel.pt(b.x, c.y)] }
+    [pixel.pt(b.x, b.y), pixel.pt(b.x + b.w, b.y), pixel.pt(b.x + b.w, b.y + b.h), pixel.pt(b.x, b.y + b.h)]
+}
+
+/// Slanting lines across an outline, `gap` apart, each from edge to edge. Those within `cut` of the
+/// bottom right corner are left out.
+fn hatching(kind: board.Kind, b: pixel.Box, r: f32, gap: f32, cut: f32) -> Vec<(pixel.Pt, pixel.Pt)> {
+    let c = board.center(b)
+    let (hw, hh) = (b.w * 0.5, b.h * 0.5)
+    let way = pixel.pt(0.70710677, -0.70710677)
+    let out: Vec<(pixel.Pt, pixel.Pt)> = []
+    let reach = ((hw + hh) * 0.70710677 / gap).floor()
+    let n = -reach
+    while n <= reach {
+        let o = pixel.pt(n * gap * 0.70710677, n * gap * 0.70710677)
+        n += 1.0
+        if cut > 0.0 && o.x + o.y > hw + hh - cut { break }
+        let (from, to) = if kind is .Ellipse {
+            let (d, p) = (pixel.pt(way.x / hw, way.y / hh), pixel.pt(o.x / hw, o.y / hh))
+            let (a, half, c) = (board.dot(d, d), board.dot(d, p), board.dot(p, p) - 1.0)
+            let under = half * half - a * c
+            if under <= 0.0 { continue }
+            ((-half - std.f32.sqrt(under)) / a, (-half + std.f32.sqrt(under)) / a)
+        } else {
+            let slabs = if kind is .Diamond { [pixel.pt(1.0 / hw, 1.0 / hh), pixel.pt(1.0 / hw, -1.0 / hh)] } else { [pixel.pt(1.0 / hw, 0.0), pixel.pt(0.0, 1.0 / hh)] }
+            let (from, to): (f32, f32) = (-1.0e9, 1.0e9)
+            for s in slabs {
+                let (along, off) = (board.dot(s, way), board.dot(s, o))
+                if along.abs() < 0.00001 { continue }
+                let (p, q) = ((-1.0 - off) / along, (1.0 - off) / along)
+                from = from.max(p.min(q))
+                to = to.min(p.max(q))
+            }
+            (from, to)
+        }
+        if kind is .Rect | .Note {
+            for _ in 0..5u64 {
+                from += over_corner(board.plus(o, way, from), hw, hh, r) * 1.2
+                to -= over_corner(board.plus(o, way, to), hw, hh, r) * 1.2
+            }
+        }
+        if to - from > 3.0 { out.push((pixel.pt(c.x + o.x + way.x * from, c.y + o.y + way.y * from), pixel.pt(c.x + o.x + way.x * to, c.y + o.y + way.y * to))) }
+    }
+    move out
+}
+
+/// How far outside a round corner a point of the box is; `p` is from its middle.
+priv fn over_corner(p: pixel.Pt, hw: f32, hh: f32, r: f32) -> f32 {
+    let q = pixel.pt((p.x.abs() - hw + r).max(0.0), (p.y.abs() - hh + r).max(0.0))
+    (board.far(q) - r).max(0.0)
+}
+
+priv fn corner_radius(b: pixel.Box) -> f32 { (b.w.min(b.h) * 0.22).min(10.0) }
+
+priv fn cut_diagonal(l: (pixel.Pt, pixel.Pt), boxes: Vec<pixel.Box>) -> Vec<(pixel.Pt, pixel.Pt)> {
+    let d = board.from_to(l.0, l.1)
+    let parts: Vec<(f32, f32)> = [(0.0, 1.0)]
+    for b in boxes {
+        let (x0, x1, y0, y1) = ((b.x - l.0.x) / d.x, (b.x + b.w - l.0.x) / d.x, (b.y - l.0.y) / d.y, (b.y + b.h - l.0.y) / d.y)
+        let (from, to) = (x0.min(x1).max(y0.min(y1)), x0.max(x1).min(y0.max(y1)))
+        if to <= from { continue }
+        let left: Vec<(f32, f32)> = []
+        for p in parts {
+            if p.0 < from.min(p.1) { left.push((p.0, p.1.min(from))) }
+            if p.1 > to.max(p.0) { left.push((p.0.max(to), p.1)) }
+        }
+        parts = move left
+    }
+    let least = 3.0 / board.far(d)
+    [(board.plus(l.0, d, p.0), board.plus(l.0, d, p.1)) for p in parts if p.1 - p.0 > least]
+}
+
+fn shape(i: board.Item, b: pixel.Box, d: Dye, words: Vec<pixel.Box>, mut out: Vec<pixel.Mark>) {
+    let h = Hand.of(i)
+    let by_hand = i.rough > 0.0
+    let r = corner_radius(b)
+    match i.fill {
+        .None => {}
+        .Soft | .Solid => {
+            let path = outline(i.kind, b, if by_hand && !(i.kind is .Ellipse) { 1.0 } else { r })
+            out.push(.Fill { path: move path, color: if i.fill is .Soft { d.soft } else { d.solid }, alpha: 1.0 })
+        }
+        .Hatch => out.push(hatch(i, hatching(i.kind, b, r, 7.0 + i.rough, 0.0), words, d.hatch, mut h))
+    }
+    let color = if i.fill is .Solid { d.rim } else { d.line }
+    if by_hand {
+        let width = (i.width * 0.88).max(1.0)
+        let lines = if i.kind is .Ellipse { h.round(b, width) } else { h.sides(corners(i.kind, b), width) }
+        if !(i.dash is .Solid) { lines.truncate(lines.len() / 2) }
+        out.push(drawn(lines, i.width, i.dash, color))
+        return
+    }
+    out.push(.Stroke { path: outline(i.kind, b, r), width: i.width, dash: i.dash, color, alpha: 1.0 })
+}
+
+priv const HATCH_WIDTH: f32 = 1.5
+
+fn hatch(i: board.Item, all: Vec<(pixel.Pt, pixel.Pt)>, words: Vec<pixel.Box>, color: u32, mut h: Hand) -> pixel.Mark {
+    let lines: Vec<(pixel.Pt, pixel.Pt)> = []
+    for l in all { lines.append_move(cut_diagonal(l, words)) }
+    let path: Vec<pixel.Seg> = []
+    for l in lines {
+        if i.rough > 0.0 { track(h.line(l.0, l.1, HATCH_WIDTH, 0.0), mut path) } else {
+            path.push(.Move(l.0))
+            path.push(.Line(l.1))
+        }
+    }
+    .Stroke { path: move path, width: HATCH_WIDTH, dash: .Solid, color, alpha: 1.0 }
+}

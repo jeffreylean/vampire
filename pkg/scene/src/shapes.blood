@@ -38,7 +38,7 @@ pub fn ripple(color: u32) -> Mesh {
         let slope = if j == 0 { 0.0 } else { (swell(r + 0.012) - swell(r - 0.012)) / 0.024 }
         for (x, y) in ring {
             let normal = math.Vec3.new(-slope * x, -slope * y, 1.0).normalize_or_zero()
-            vertices.push(Vertex { position: math.Vec3.new(r * x, r * y, z), normal, color })
+            vertices.push(Vertex { position: math.Vec3.new(r * x, r * y, z).scale(0.85), normal, color })
         }
     }
     grid(move vertices, nu, nv, false)

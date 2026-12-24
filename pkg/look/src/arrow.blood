@@ -1,0 +1,147 @@
+namespace look
+
+priv const RING: f32 = 5.0
+priv const HALO: f32 = 1.5
+
+priv const TARGET_GAP: f32 = 3.0
+
+priv const LABEL_PADDING: pixel.Pt = pixel.Pt { x: 7.0, y: 1.0 }
+
+priv fn port_of(b: board.Board, e: board.End) -> Option<view board.Item> {
+    let .Some(s) = b.find(e.id) else { return .None }
+    if b.slots[s].item.kind is .Card { .Some(b.slots[s].item) } else { .None }
+}
+
+fn port(b: board.Board, e: board.End, at: pixel.Pt, p: Palette) -> Option<Vec<pixel.Mark>> {
+    let card = port_of(b, e)?
+    .Some([
+        dot(at, RING + HALO, p.ground), dot(at, RING, p.dye(card.hue).line), dot(at, RING * 0.44, p.card)
+    ])
+}
+
+@derive(Copy)
+struct Finish { head: board.Head, tip_gap: f32, head_length: f32, overlap_fraction: f32 }
+
+priv fn finish(b: board.Board, e: board.End, head: board.Head, width: f32) -> Finish {
+    let tip_gap = if port_of(b, e) is .Some(_) { if head is .None { 0.0 } else { RING + HALO } } else if b.find(e.id) is .Some(s) && !(head is .None) {
+        TARGET_GAP + if b.slots[s].item.kind.is_shape() { b.slots[s].item.width * 0.5 } else { 0.0 }
+    } else { 0.0 }
+    let (head_length, overlap_fraction): (f32, f32) = match head {
+        .None => (0.0, 0.0)
+        .Fang => (10.5 + width * 2.9, 0.18)
+        .Open => (7.0 + width * 2.2, 1.0)
+        .Dot => (4.0 + width * 2.4, 0.5)
+        .Ring => (5.0 + width * 2.6, 0.0)
+        .Bar => (width, 0.5)
+    }
+    Finish { head, tip_gap, head_length, overlap_fraction }
+}
+
+/// How wide the strand is along its way, 0 to 1: slim where it leaves, fullest past the middle.
+priv fn swell(t: f32) -> f32 {
+    let s = std.f32.sin(std.f32.PI * t * (0.86 + 0.14 * t))
+    0.8 + 0.5 * s * s
+}
+
+fn arrow(b: board.Board, i: board.Item, p: Palette, words: Vec<board.Words>, mut out: Vec<pixel.Mark>) {
+    let wire = b.wire_of(i)
+    let way = Way.of(wire.path)
+    if way.legs.len() == 0 { return }
+    let d = p.dye(i.hue)
+    let (tail, head) = (finish(b, i.line.from, i.line.tail, i.width), finish(b, i.line.to, i.line.head, i.width))
+    let need = tail.tip_gap + tail.head_length + head.tip_gap + head.head_length
+    let fit = (way.len * 0.8 / need.max(0.01)).min(1.0)
+    let lines: Vec<Vec<Dab>> = []
+    let (from, to) = ((tail.tip_gap + tail.head_length * (1.0 - tail.overlap_fraction)) * fit, way.len - (head.tip_gap + head.head_length * (1.0 - head.overlap_fraction)) * fit)
+    let flat = i.line.route is .Elbow
+    for run in way.around(from, to, words) {
+        let line: Vec<Dab> = []
+        for at in way.stops(run.0, run.1) {
+            let bare = (if tail.head is .None { at } else { way.len }).min(if head.head is .None { way.len - at } else { way.len })
+            let thin = (bare / (i.width * 6.0).max(0.01)).min(1.0)
+            line.push(Dab { at: way.at(at), r: i.width * 0.5 * (if flat { 1.0 } else { swell(at / way.len) }) * (0.62 + 0.38 * thin) })
+        }
+        lines.push(move line)
+    }
+    let h = Hand.of(i)
+    if i.rough > 0.0 {
+        let twice: Vec<Vec<Dab>> = []
+        for l in lines { for _ in 0..if i.dash is .Solid { 2u64 } else { 1 } { twice.push(h.along(l, i.width * 0.85)) } }
+        lines = move twice
+    }
+    out.push(drawn(lines, i.width, i.dash, d.line))
+    for e in [(tail, false), (head, true)] {
+        let (f, last) = e
+        if f.head is .None { continue }
+        let (gap, long) = (f.tip_gap * fit, f.head_length * fit)
+        let (tip, back) = if last { (way.at(way.len - gap), way.at(way.len - gap - long)) } else { (way.at(gap), way.at(gap + long)) }
+        let dir = if gap + long < 0.01 || f.head is .Bar { if last { wire.head.dir } else { wire.tail.dir } } else { board.unit(board.from_to(back, tip)) }
+        f.head.draw(Aim { tip, dir, side: board.aside(dir) }, long, i.width, d.line, mut h, mut out)
+    }
+}
+
+priv fn Way.around(w: Way, from: f32, to: f32, words: Vec<board.Words>) -> Vec<(f32, f32)> {
+    if words.len() == 0 { return [(from, to)] }
+    let l = words[0].box
+    let box = pixel.Box { x: l.x - LABEL_PADDING.x, y: l.y - LABEL_PADDING.y, w: l.w + LABEL_PADDING.x * 2.0, h: l.h + LABEL_PADDING.y * 2.0 }
+    let out: Vec<(f32, f32)> = []
+    let n = std.f32.clamp((to - from) / 3.0, 8.0, 600.0).ceil()
+    let step = (to - from) / n
+    let (start, hid) = (from, board.holds(box, w.at(from)))
+    for k in 1..=n.to_u64() {
+        let hi = from + step * k.to_f32()
+        if board.holds(box, w.at(hi)) == hid { continue }
+        let lo = hi - step
+        for _ in 0..8u64 {
+            let mid = (lo + hi) * 0.5
+            if board.holds(box, w.at(mid)) == hid { lo = mid } else { hi = mid }
+        }
+        if !hid { out.push((start, lo)) }
+        start = hi
+        hid = !hid
+    }
+    if !hid { out.push((start, to)) }
+    move out
+}
+
+@derive(Copy)
+struct Aim { tip: pixel.Pt, dir: pixel.Pt, side: pixel.Pt }
+
+/// `x` back from the point and `y` to its right.
+priv fn Aim.at(a: Aim, x: f32, y: f32) -> pixel.Pt { board.plus(board.plus(a.tip, a.dir, -x), a.side, y) }
+
+priv fn Aim.fang(a: Aim, long: f32) -> Vec<pixel.Seg> {
+    let l = long
+    let w = long * 0.27
+    [
+        .Move(a.tip)
+        .Cubic { b: a.at(l * 0.27, -w * 0.62), c: a.at(l * 0.6, -w * 1.16), p: a.at(l * 0.88, -w * 1.02) }
+        .Cubic { b: a.at(l * 0.98, -w * 0.96), c: a.at(l * 1.02, -w * 0.72), p: a.at(l * 0.985, -w * 0.42) }
+        .Cubic { b: a.at(l * 0.955, -w * 0.15), c: a.at(l * 0.955, w * 0.2), p: a.at(l * 0.985, w * 0.45) }
+        .Cubic { b: a.at(l * 1.015, w * 0.7), c: a.at(l * 0.97, w * 0.92), p: a.at(l * 0.86, w * 0.82) }
+        .Cubic { b: a.at(l * 0.54, w * 0.5), c: a.at(l * 0.25, w * 0.02), p: a.tip }
+        .Close
+    ]
+}
+
+priv fn board.Head.draw(k: board.Head, a: Aim, long: f32, width: f32, color: u32, mut h: Hand, mut out: Vec<pixel.Mark>) {
+    let thin = width * 0.9
+    match k {
+        .None => {}
+        .Fang => out.push(.Fill { path: a.fang(long), color, alpha: 1.0 })
+        .Open => {
+            let lines: Vec<Vec<Dab>> = []
+            for s in [-1.0f32, 1.0] {
+                let line = [Dab { at: a.at(long * t, s * long * 0.62 * t * (0.72 + 0.28 * t)), r: thin * 0.5 * (1.12 - t * 0.5) } for t in [0.0f32, 0.2, 0.4, 0.6, 0.8, 1.0]]
+                lines.push(if h.much > 0.0 { h.along(line, thin * 1.1) } else { move line })
+            }
+            out.push(drawn(lines, thin, .Solid, color))
+        }
+        .Dot => out.push(dot(a.at(long * 0.5, 0.0), long * 0.5, color))
+        .Ring => out.push(.Stroke { path: circle(a.at(long * 0.5, 0.0), (long - thin) * 0.5), width: thin, dash: .Solid, color, alpha: 1.0 })
+        .Bar => {
+            let half = 4.0 + width * 1.6
+            out.push(.Stroke { path: [.Move(a.at(long * 0.5, -half)), .Line(a.at(long * 0.5, half))], width: thin, dash: .Solid, color, alpha: 1.0 })
+        }
+    }
+}

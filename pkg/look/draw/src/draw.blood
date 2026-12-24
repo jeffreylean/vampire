@@ -1,0 +1,52 @@
+/// draw FONTS BOARD.json OUT [dark=1] [scale=2] [ids=a,b] [zoom=0.3 at=x,y size=1600x1000 dpr=2 bare=id faint=a,b]
+/// The end of OUT says what it is: .png, .svg or .pdf. With `zoom` it is a frame as the page draws it.
+/// Pictures the board names are read from beside it.
+namespace draw
+
+priv fn flag(args: Vec<str>, name: str) -> Option<str> {
+    let i = args.find_index { a => a.starts_with("$name=") }?
+    .Some(args[i].replace("$name=", ""))
+}
+
+priv fn number(text: str, or: f32) -> f32 { (std.num.parse_f64(text) ?? or.to_f64()).to_f32() }
+
+priv fn pair(args: Vec<str>, name: str, by: str, or: (f32, f32)) -> (f32, f32) {
+    let parts = (flag(args, name) ?? "").split(by)
+    if parts.len() == 2 { (number(parts[0], or.0), number(parts[1], or.1)) } else { or }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, board.Bad, image.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 3 {
+            std.sys.Stdio.eprintln("draw FONTS BOARD.json OUT [dark=1] [scale=2] [ids=a,b] [zoom=1 at=0,0 size=1600x1000 dpr=2 bare=id faint=a,b]")
+            return 2
+        }
+        let t = pixel.Type.new()
+        for name in ["Inter-400.ttf", "Inter-600.ttf"] { if pixel.Font.open(std.sys.Fs.read("${args[0]}/$name")?) is .Some(f) { t.add(move f) } }
+        let b = board.Board.of(board.Canvas.read(std.sys.Fs.read(args[1])?)?, t.measure.clone())
+        let pics = pixel.Pictures.new()
+        let folder = std.path.parent(args[1]) ?? ""
+        let beside = if folder.is_empty() { "." } else { folder }
+        for s in b.slots {
+            if s.item.src.is_empty() { continue }
+            let art = image.decode(std.sys.Fs.read("$beside/${s.item.src}")?, image.Caps.default())?
+            let _ = pics.put(s.item.src, art.w.to_u64(), art.h.to_u64(), art.pixels)
+        }
+        let dark = flag(args, "dark") is .Some(_)
+        let ids = (flag(args, "ids") ?? "").split(",")
+        let shot = look.Shot { ids: [i.clone() for i in ids if !i.is_empty()], dark, scale: number(flag(args, "scale") ?? "", 2.0) }
+        let out = if flag(args, "zoom") is .Some(z) {
+            let (at, size, dpr) = (pair(args, "at", ",", (0.0, 0.0)), pair(args, "size", "x", (1600.0, 1000.0)), number(flag(args, "dpr") ?? "", 2.0))
+            let s = pixel.Surface.new((size.0 * dpr).to_u64(), (size.1 * dpr).to_u64())
+            let faint: Set<str> = Set.new()
+            for i in (flag(args, "faint") ?? "").split(",") { let _ = faint.insert(i.clone()) }
+            let it = look.Scene { view: pixel.View { cam: pixel.pt(at.0, at.1), k: number(z, 1.0) * dpr }, dpr, bare: flag(args, "bare") ?? "", faint: move faint }
+            let plates = look.Plates.of(b, dark)
+            plates.frame(mut s, b, it, mut t, pics)
+            look.png_of(s)
+        } else if args[2].ends_with(".svg") { look.picture_svg(b, shot, t, pics) } else if args[2].ends_with(".pdf") { look.picture_pdf(b, shot, t, pics) } else { look.png_of(look.picture(b, shot, mut t, pics)) }
+        std.sys.Fs.write(args[2], out)?
+    }
+    0
+}

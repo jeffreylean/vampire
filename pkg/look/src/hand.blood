@@ -1,0 +1,87 @@
+namespace look
+
+struct Hand { luck: std.rand.Rng, much: f32 }
+
+fn Hand.of(i: board.Item) -> Hand { Hand { luck: std.rand.seeded(std.hash.crc32c(std.bytes.of_str(i.id)).to_u64()), much: i.rough } }
+
+fn Hand.off(mut h: Hand, by: f32) -> f32 { h.luck.range_f32(-1.0, 1.0) * by }
+
+priv fn Hand.near(mut h: Hand, p: pixel.Pt, by: f32) -> pixel.Pt { pixel.pt(p.x + h.off(by), p.y + h.off(by)) }
+
+@derive(Copy)
+struct Waver { a: f32, b: f32, fast: f32 }
+
+fn Hand.waver(mut h: Hand) -> Waver { Waver { a: h.off(std.f32.PI), b: h.off(std.f32.PI), fast: h.luck.range_f32(0.8, 1.3) } }
+
+fn Waver.at(w: Waver, d: f32) -> f32 { std.f32.sin(d * w.fast / 23.0 + w.a) * 0.65 + std.f32.sin(d * w.fast / 9.0 + w.b) * 0.35 }
+
+/// Half the width a pen of `width` has `d` along a line `len` long: it lands, presses and lifts.
+fn pressed(width: f32, d: f32, len: f32, w: Waver) -> f32 {
+    let end = (d.min(len - d) / (width * 3.0).max(0.1)).min(1.0)
+    width * 0.5 * (0.88 + w.at(d * 0.7) * 0.16) * (0.55 + 0.45 * end)
+}
+
+/// One stroke of the hand from `a` to `b`. With `past` it runs over at both ends.
+fn Hand.line(mut h: Hand, a: pixel.Pt, b: pixel.Pt, width: f32, past: f32) -> Vec<Dab> {
+    let way = board.unit(board.from_to(a, b))
+    let far = board.far(board.from_to(a, b))
+    let much = h.much * (0.45 + (far / 130.0).min(1.0) * 0.55)
+    let (from, to) = (h.near(board.plus(a, way, -past * h.luck.range_f32(0.1, 1.0) * much), 0.8 * much), h.near(board.plus(b, way, past * h.luck.range_f32(0.1, 1.0) * much), 0.8 * much))
+    let side = board.aside(way)
+    let len = board.far(board.from_to(from, to))
+    let (bow, w) = (h.off((len * 0.012).min(3.5) * much), h.waver())
+    let n = std.f32.clamp(len / 17.0, 2.0, 40.0).to_u64()
+    let out: Vec<Dab> = []
+    for i in 0..=n {
+        let t = i.to_f32() / n.to_f32()
+        let on = board.plus(from, board.from_to(from, to), t)
+        out.push(Dab { at: board.plus(on, side, bow * 4.0 * t * (1.0 - t) + w.at(len * t) * 0.55 * much), r: pressed(width, len * t, len, w) })
+    }
+    move out
+}
+
+fn Hand.sides(mut h: Hand, corners: Vec<pixel.Pt>, width: f32) -> Vec<Vec<Dab>> {
+    let out: Vec<Vec<Dab>> = []
+    for _ in 0..2u64 { for i in 0..corners.len() { out.push(h.line(corners[i], corners[(i + 1) % corners.len()], width, 3.5)) } }
+    move out
+}
+
+fn Hand.round(mut h: Hand, b: pixel.Box, width: f32) -> Vec<Vec<Dab>> {
+    let c = board.center(b)
+    let much = h.much * (0.5 + (b.w.min(b.h) / 160.0).min(1.0) * 0.5)
+    let from = -2.2 + h.off(0.5)
+    let n = std.f32.clamp((b.w + b.h) / 12.0, 16.0, 60.0).to_u64()
+    let sweep = std.f32.TAU + 0.35
+    let around = (b.w + b.h) * 1.6
+    let out: Vec<Vec<Dab>> = []
+    for _ in 0..2u64 {
+        let (w, v) = (h.waver(), h.waver())
+        let (c, lean, grow) = (h.near(c, 0.9 * much), h.off(1.6 * much), h.off(1.4 * much))
+        let line: Vec<Dab> = []
+        for i in 0..=n {
+            let t = i.to_f32() / n.to_f32()
+            let (s, k) = std.f32.sin_cos(from + sweep * t)
+            let more = grow + (t - 0.5) * 3.0 * much + w.at(around * t) * 0.8 * much
+            line.push(Dab { at: pixel.pt(c.x + (b.w * 0.5 + more) * k + lean * s, c.y + (b.h * 0.5 + more) * s), r: pressed(width, around * t, around, v) })
+        }
+        out.push(move line)
+        from += h.off(0.6)
+    }
+    move out
+}
+
+fn Hand.along(mut h: Hand, line: Vec<Dab>, width: f32) -> Vec<Dab> {
+    let w = h.waver()
+    let (from, to) = (h.off(0.7 * h.much), h.off(0.7 * h.much))
+    let len: f32 = 0.0
+    for i in 1..line.len() { len += board.far(board.from_to(line[i - 1].at, line[i].at)) }
+    let d: f32 = 0.0
+    let out: Vec<Dab> = []
+    for i in 0..line.len() {
+        if i > 0 { d += board.far(board.from_to(line[i - 1].at, line[i].at)) }
+        let side = board.aside(board.unit(board.from_to(line[if i > 0 { i - 1 } else { 0 }].at, line[pixel.least(i + 1, line.len() - 1)].at)))
+        let t = d / len.max(0.01)
+        out.push(Dab { at: board.plus(line[i].at, side, from + (to - from) * t + w.at(d * 0.4) * 1.4 * h.much), r: pressed(width, d, len, w) })
+    }
+    move out
+}
