@@ -268,6 +268,10 @@ priv fn Was.fill(mut w: Was, first: Was) {
         w = first.clone()
         return
     }
+    if w.before == first.after {
+        w.before = first.before.clone()
+        return
+    }
     let .Some(now) = w.after else { return }
     let .Some(before) = w.before else { return }
     let .Some(then) = first.after else { return }

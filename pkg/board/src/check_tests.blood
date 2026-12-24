@@ -193,3 +193,12 @@ test "what was done twice over is undone all the way, but for what others did in
     let _ = c.apply(c.inverse(twice))
     assert c.copy_of("a") is .Some(a) && a.x == 77.0 && a.y == 0.0
 }
+
+test "an item that was made by what was done twice over is gone once that is undone" {
+    let b = blank()
+    let made_after_set = ops(r#"{"op":"set","id":"new","to":{"z":7}},{"op":"put","item":{"id":"new"}}"#)?
+    let first = b.perform(made_after_set)
+    let twice = b.perform(made_after_set).or(first)
+    let _ = b.apply(b.inverse(twice))
+    assert b.len() == 0
+}
