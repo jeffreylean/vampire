@@ -187,8 +187,8 @@ somebody makes room next to it.
 place is written down. So of all items that nobody else has moved, made or taken away since, an undo puts
 those you moved or took away over and under the same ones as before. The order of all items that you didn't
 move stays as others left it. An item that your deed knows and that somebody else moved stays on the side of
-yours that it was on all along, unless something comes between them that nobody else moved or that is newer
-than your step.
+yours that it was on all along, unless something comes between them that nobody else moved, that is newer
+than your step or that your deed doesn't know.
 
 A `Deed` has the items its ops named, as they were before and after. If they moved or took away an item, it
 also has the 8 nearest others on each side of the places the item lay at before and after, by id with their
