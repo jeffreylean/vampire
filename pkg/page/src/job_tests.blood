@@ -93,6 +93,28 @@ test "copied items are on the clipboard at once, and their picture follows unles
     }
 }
 
+test "the picture that follows is of what was copied last, also when an earlier one takes longer" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"near\"")?, put("pic", ",\"kind\":\"image\",\"src\":\"$PICTURE\",\"x\":600,\"y\":300,\"w\":100,\"h\":100")?])
+        w.open("a")
+        w.rest()
+        w.p.pics.clear()
+        let _ = w.p.tell(.Do { what: "save png" })
+        for id in ["pic", "x"] {
+            w.p.seats[0].desk.pick([id.clone()])
+            let _ = w.p.tell(.Clip { cut: false })
+        }
+        w.said = []
+        w.frames(3)
+        assert starting(w.take_said(), "art ").len() == 1
+        w.p.picture("a", PICTURE, 1, 1, false, [9, 9, 9, 255])
+        w.frames(3)
+        let late = starting(w.take_said(), "art ")
+        assert late.len() == 1 && late[0].starts_with("art Canvas.png")
+    }
+}
+
 test "a picture with a side too long for one is made smaller, and the person is told" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
