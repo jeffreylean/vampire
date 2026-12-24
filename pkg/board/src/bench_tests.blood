@@ -51,3 +51,22 @@ priv fn bench_set(mut b: std.perf.Bencher, n: u64) -> u64 {
 pub fn bench_two_sets_on_10k(mut b: std.perf.Bencher) -> u64 { bench_set(mut b, 10_000) }
 
 pub fn bench_two_sets_on_100(mut b: std.perf.Bencher) -> u64 { bench_set(mut b, 100) }
+
+priv fn bench_undo(mut b: std.perf.Bencher, board: Board, mine: Vec<Op>) -> u64 {
+    let now = board.clone()
+    let deed = now.perform(mine)
+    let sum: u64 = 0
+    while b.step() { sum += now.inverse(deed).len() }
+    sum
+}
+
+pub fn bench_undo_of_10k_taken_away(mut b: std.perf.Bencher) -> u64 {
+    let board = replay(long_log(10_000), 1_000_000, pixel.Measure.even())
+    bench_undo(mut b, board, board.drop([s.item.id.clone() for s in board.slots]))
+}
+
+pub fn bench_undo_of_a_step_among_10k_on_one_layer(mut b: std.perf.Bencher) -> u64 {
+    let board = Board.new(pixel.Measure.even())
+    let _ = board.apply([.Put { item: Item.new("item-$k", .Rect), top: false } for k in 0..10_000u64])
+    bench_undo(mut b, board, board.arrange(["item-0"], .Forward))
+}

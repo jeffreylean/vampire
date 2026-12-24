@@ -185,7 +185,7 @@ pub fn Entry.write(e: Entry, mut out: std.bytes.Bytes) {
 pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
     let d = parse(text)?
     let n = d.root()
-    only(n, "a deed", ["title", "was"])?
+    only(n, "a deed", ["title", "was", "beside"])?
     let title = two_texts(n, "title")?
     check_length("title", title.0, TITLE_MAX)?
     check_length("title", title.1, TITLE_MAX)?
@@ -194,7 +194,7 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
     let list = list_in(n, "was")?
     let it = list.elems()
     while it.next(list) is .Some(w) {
-        only(w, "an item of a deed", ["before", "then", "between"])?
+        only(w, "an item of a deed", ["before", "then"])?
         let before: Option<Item> = if w.get("before") is .Some(v) { .Some(read_whole(v)?) } else { .None }
         let .Some(v) = w.get("then") else { fail Bad { why: "\"then\" is missing" } }
         let then = read_op(v)?
@@ -211,17 +211,24 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
         }
         if before is .Some(i) && i.id != id { fail Bad { why: "\"then\" is about item \"$id\", \"before\" about \"${i.id}\"" } }
         if !named.insert(id.clone()) { fail Bad { why: "\"was\" has item \"$id\" twice" } }
-        let gap: Option<Gap> = .None
-        if w.get("between") is .Some(_) {
-            let g = two_texts(w, "between")?
-            if !g.0.is_empty() { check_id(g.0)? }
-            if !g.1.is_empty() { check_id(g.1)? }
-            gap = .Some(Gap { over: g.0.clone(), under: g.1.clone() })
-        }
         changed.push(id.clone())
-        was.push(Was { id: move id, before: move before, after: move after, gap: move gap })
+        was.push(Was { id: move id, before: move before, after: move after })
     }
-    Deed { changed: move changed, was: move was, title: move title }
+    let beside: Map<str, f32> = Map.new()
+    if n.get("beside") is .Some(layers) {
+        if !layers.is_object() { fail Bad { why: "\"beside\" is ${shown(layers)}; it must be an object of layers by id" } }
+        let it = layers.fields()
+        while it.next(layers) is .Some(f) {
+            let i = Item.new(f.key_str(), .Rect)
+            check_id(i.id)?
+            if !named.insert(i.id.clone()) { fail Bad { why: "\"beside\" has item \"${i.id}\", which the deed already has" } }
+            let p = Pass.new(.Read, f.value)
+            p.field(.Z, mut i, Item.new("", .Rect))
+            if !p.why.is_empty() { fail Bad { why: "\"beside\" has item \"${i.id}\": ${p.why}" } }
+            beside.insert(i.id.clone(), i.z)
+        }
+    }
+    Deed { changed: move changed, was: move was, beside: move beside, title: move title }
 }
 
 pub fn Deed.write(d: Deed, mut out: std.bytes.Bytes) {
@@ -242,16 +249,18 @@ pub fn Deed.write(d: Deed, mut out: std.bytes.Bytes) {
         }
         out.push_str("\"then\":")
         w.then().write(mut out)
-        if w.gap is .Some(g) {
-            out.push_str(",\"between\":[")
-            std.json.push_str(mut out, g.over)
-            out.push_byte(',')
-            std.json.push_str(mut out, g.under)
-            out.push_byte(']')
-        }
         out.push_byte('}')
     }
-    out.push_str("]}")
+    out.push_byte(']')
+    let row = FIELDS[std.EnumTag.tag(Field.Z)]
+    for i in 0..d.beside.len() {
+        out.push_str(if i == 0 { ",\"beside\":{" } else { "," })
+        std.json.push_str(mut out, d.beside.keys_view()[i])
+        out.push_byte(':')
+        push_num(mut out, d.beside.values_view()[i], row.places)
+    }
+    if d.beside.len() > 0 { out.push_byte('}') }
+    out.push_byte('}')
 }
 
 priv fn Was.then(w: Was) -> Op {

@@ -151,12 +151,23 @@ test "a list that is missing or isn't one is refused, not taken as empty" {
     assert canvas_error("{\"items\":[]}") == "taken" && deed_error("{\"title\":[\"a\",\"b\"],\"was\":[]}") == "taken"
 }
 
-test "a deed says between which two items another one lay" {
-    let del = "\"before\":{\"id\":\"a\",\"kind\":\"rect\"},\"then\":{\"op\":\"del\",\"id\":\"a\"}"
-    for (gap, why) in [
-        ("[\"b\",\"\"]", "taken"), ("[\"b\"]", "\"between\" is [\"b\"]; it must be two texts"), ("5", "\"between\" is 5; it must be a list")
-        ("[\"\",\"b c\"]", "\"id\" is \"b c\"; it must be 1 to 64 of a-z A-Z 0-9 _ - .")
-    ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{$del,\"between\":$gap}]}") == why }
+test "a deed says which other items lay beside those it moved or took away, and on what layer" {
+    let del = "{\"before\":{\"id\":\"a\",\"kind\":\"rect\"},\"then\":{\"op\":\"del\",\"id\":\"a\"}}"
+    for (beside, why) in [
+        ("{\"b\":1,\"c\":2.5}", "taken"), ("5", "\"beside\" is 5; it must be an object of layers by id")
+        ("{\"b c\":1}", "\"id\" is \"b c\"; it must be 1 to 64 of a-z A-Z 0-9 _ - ."), ("{\"a\":1}", "\"beside\" has item \"a\", which the deed already has")
+        ("{\"b\":\"top\"}", "\"beside\" has item \"b\": \"z\" is \"top\"; it can be a number from -1000000 to 8000000")
+    ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[$del],\"beside\":$beside}") == why }
+}
+
+test "what it takes to undo one item doesn't grow with the canvas" {
+    let b = blank()
+    let _ = b.apply([.Put { item: Item.new("item-$k", .Rect), top: true } for k in 0..2000u64])
+    for ops in [b.drop(["item-1000"]), b.arrange(["item-1000"], .Front)] {
+        let (now, out) = (b.clone(), std.bytes.Bytes.new())
+        now.perform(ops).write(mut out)
+        assert out.len() < 1000
+    }
 }
 
 test "a deed says of each item once what became of it" {

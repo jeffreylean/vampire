@@ -133,6 +133,58 @@ test "an undo puts nothing on another layer" {
 
 fn heap(items: [(str, u64)]) -> Board fails { Bad } { made(std.text.join([ "{\"id\":\"$id\",\"z\":$z,\"w\":50,\"h\":50}" for (id, z) in items ], ","))? }
 
+test "an undo puts nothing over what it lay under all along, also when all layers are other ones now" {
+    let b = heap([("p", 6), ("q", 7), ("t", 7), ("u", 8), ("v", 9)])?
+    let mine = b.perform(b.arrange(["p"], .Forward))
+    assert stacked(b) == "q p t u v"
+    let _ = b.apply(b.drop(["q"]))
+    let _ = b.apply(b.inverse(mine))
+    assert stacked(b) == "p t u v"
+
+    let c = heap([("p", 6), ("q", 7), ("t", 7), ("u", 8), ("v", 9)])?
+    let gone = c.perform(c.drop(["p"]))
+    let _ = c.apply(ops(r#"{"op":"set","id":"q","to":{"z":0}},{"op":"set","id":"u","to":{"z":1}},{"op":"set","id":"t","to":{"z":2}},{"op":"set","id":"v","to":{"z":3}}"#)?)
+    let _ = c.apply(c.drop(["q"]))
+    let _ = c.apply(c.inverse(gone))
+    assert stacked(c) == "u p t v"
+}
+
+test "an undo still puts an item back when it can't be told whether that one or another was moved since, or that it was lifted over something newer" {
+    let b = heap([("a", 0), ("b", 1), ("c", 2)])?
+    let mine = b.perform(b.arrange(["a"], .Front))
+    let _ = b.apply(ops(r#"{"op":"set","id":"b","to":{"z":11}},{"op":"set","id":"a","to":{"z":12}},{"op":"set","id":"c","to":{"z":13}}"#)?)
+    let _ = b.apply(b.inverse(mine))
+    assert stacked(b) == "a b c"
+
+    let c = heap([("a", 0), ("b", 1)])?
+    let to_front = c.perform(c.arrange(["a"], .Front))
+    let _ = c.apply(ops(r#"{"op":"put","item":{"id":"n","w":50,"h":50}}"#)?)
+    let _ = c.apply(c.arrange(["a"], .Front))
+    let _ = c.apply(c.inverse(to_front))
+    assert stacked(c) == "a b n"
+}
+
+test "a redo takes along no order that others made after an undo that had no room" {
+    let b = heap([("a", 0), ("b", 0), ("c", 0), ("d", 0), ("e", 0)])?
+    let mine = b.perform(b.arrange(["b"], .Front))
+    let _ = b.apply(ops(std.text.join([ "{\"op\":\"set\",\"id\":\"$id\",\"to\":{\"z\":$z}}" for (id, z) in [("a", 5u64), ("c", 5), ("d", 5), ("e", 5), ("b", 6)] ], ","))?)
+    let undo = b.perform(b.inverse(mine))
+    assert stacked(b) == "a b c d e"
+    let _ = b.apply(b.arrange(["c"], .Forward))
+    let _ = b.apply(b.inverse(undo))
+    assert stacked(b) == "a d c e b"
+}
+
+test "an item I made goes when all I did is undone, also if it has another layer now" {
+    let b = heap([("a", 0), ("b", 0), ("c", 0), ("t", 1)])?
+    let made_n = b.perform(ops(r#"{"op":"put","item":{"id":"n","w":50,"h":50}}"#)?)
+    let c_back = b.perform(b.arrange(["c"], .Backward))
+    let n_back = b.perform(b.arrange(["n"], .Back))
+    let _ = b.apply(ops(r#"{"op":"put","item":{"id":"k","w":50,"h":50}}"#)?)
+    for deed in [n_back, c_back, made_n] { let _ = b.apply(b.inverse(deed)) }
+    assert stacked(b) == "a b c t k"
+}
+
 test "undoing twice in turn goes all the way back, and undoing the undo comes forward" {
     let b = blank()
     let _ = b.apply(ops(r#"{"op":"put","item":{"id":"a","x":1}}"#)?)

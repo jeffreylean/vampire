@@ -8,7 +8,113 @@ fn Dice.changes(mut d: Dice, on: Board, most: u64) -> Vec<Op> {
     }
 }
 
-test "an undo leaves what others wrote and the order they see, in long play with kinds, layers and the highest one" (seed: u64) {
+fn Dice.heap(mut d: Dice, most: u64) -> Board {
+    let b = blank()
+    let (first, apart, layers, spots) = (d.roll(9).to_f32(), [1.0f32, 0.001][d.roll(2)], [1u64, 3, 20][d.roll(3)], d.roll(2) + 1)
+    for _ in 0..d.roll(most - 1) + 2 {
+        let i = Item { x: d.roll(spots).to_f32() * 90.0, w: 50.0, h: 50.0, z: first + d.roll(layers).to_f32() * apart, ..Item.new("i${d.roll(90)}", .Rect) }
+        if b.len() > 1 && d.roll(5) == 0 {
+            i.kind = .Arrow
+            i.line = Line { from: End { id: b.slots[d.roll(b.len())].item.id.clone() }, to: End { id: b.slots[0].item.id.clone() }, ..i.line }
+        }
+        let _ = b.apply([.Put { item: move i, top: false }])
+    }
+    move b
+}
+
+struct Turn { ops: Vec<Op>, moved: Vec<str> }
+
+fn Dice.turn(mut d: Dice, on: Board, whose: Vec<str>, moves: bool) -> Turn {
+    let here = [id.clone() for id in whose if has(on, id)]
+    let some: Vec<str> = if here.len() == 0 { [] } else { [here[d.roll(here.len())].clone() for _ in 0..[1u64, 1, 2, 3][d.roll(4)]] }
+    match d.roll(6) {
+        0 => Turn { ops: [.Put { item: Item { w: 50.0, h: 50.0, ..Item.new("new-${d.at}", .Rect) }, top: true }], moved: [] }
+        1 | 2 => Turn { ops: on.drop(some), moved: [] }
+        _ if !moves => Turn { ops: on.drop(some), moved: [] }
+        _ => Turn { ops: on.arrange(some, [Shift.Front, .Back, .Forward, .Backward][d.roll(4)]), moved: move some }
+    }
+}
+
+fn ids_of(b: Board) -> Vec<str> { [s.item.id.clone() for s in b.slots] }
+
+fn is_undone_right(start: Board, mine: Board, now: Board, undone: Board, by_me: Vec<str>, by_others: Vec<str>) -> bool {
+    for id in ids_of(start) { if has(undone, id) != (has(now, id) || !has(mine, id)) { return false } }
+    for s in mine.slots {
+        let is_theirs = now.copy_of(s.item.id) is .Some(i) && !but_layer(i.differs(s.item)).is_empty()
+        if !has(start, s.item.id) && has(undone, s.item.id) && !is_theirs { return false }
+    }
+    agree(start, undone, by_others) && agree(now, undone, by_me)
+}
+
+test "whatever others make, take away and once move after me, my undo puts all I moved or took away where it lay and leaves the rest, and so does my redo" (seed: u64) {
+    let d = Dice { at: seed * 49_979_687 + 3 }
+    for _ in 0..200u64 {
+        let b = d.heap(20)
+        let me = d.turn(b, ids_of(b), true)
+        let ops = me.ops.clone()
+        for _ in ["undo", "redo"] {
+            let start = b.clone()
+            let deed = b.perform(ops)
+            let (mine, by_others): (Board, Vec<str>) = (b.clone(), [])
+            for _ in 0..d.roll(3) + 1 {
+                let they = d.turn(b, ids_of(b), by_others.len() == 0)
+                let _ = b.apply(they.ops)
+                by_others.append_cloned(they.moved)
+            }
+            ops = b.inverse(deed)
+            assert is_undone_right(start, mine, b, with(b, unsent(ops)), me.moved, by_others)
+        }
+    }
+}
+
+test "a deed can be undone on any board, also on one it never was done to" (seed: u64) {
+    let d = Dice { at: seed * 67_867_967 + 1 }
+    let (b, other) = (blank(), blank())
+    for _ in 0..200u64 {
+        let deed = b.perform(d.changes(b, 4))
+        let _ = other.apply(d.changes(other, 4))
+        assert why_not(asked(other.inverse(deed)), other).is_empty()
+    }
+}
+
+test "all I did, undone from the latest on while others were at work, leaves what I started with and what they did, and redone it is all there again" (seed: u64) {
+    let d = Dice { at: seed * 86_028_121 + 7 }
+    for _ in 0..40u64 {
+        let start = d.heap(6)
+        let (b, they_move) = (start.clone(), d.roll(2) == 0)
+        let my = [id.clone() for id in ids_of(start) if d.roll(2) == 0]
+        let their = [id.clone() for id in ids_of(start) if !my.contains(id)]
+        let made: Vec<str> = []
+        let (deeds, before, after): (Vec<Deed>, Vec<Board>, Vec<Board>) = ([], [], [])
+        for _ in 0..d.roll(3) + 1 {
+            before.push(b.clone())
+            deeds.push(b.perform(d.turn(b, my, true).ops))
+            after.push(b.clone())
+            for id in ids_of(b) { if !has(before[before.len() - 1], id) { my.push(id.clone()) } }
+            for _ in 0..d.roll(3) {
+                let had = b.clone()
+                let _ = b.apply(d.turn(b, their, they_move).ops)
+                for id in ids_of(b) { if !has(had, id) { their.push(id.clone()) } }
+            }
+        }
+        for id in their { if !has(start, id) { made.push(id.clone()) } }
+        let end = b.clone()
+        let redo: Vec<Deed> = []
+        for back in 1..=deeds.len() {
+            let n = deeds.len() - back
+            let undo = b.inverse(deeds[n])
+            assert Story.of(before[n], after[n], b, undo).broken() == .None
+            redo.push(b.perform(undo))
+        }
+        for id in ids_of(start) { assert has(b, id) == (my.contains(id) || has(end, id)) }
+        for id in ids_of(b) { assert has(start, id) || made.contains(id) }
+        if !they_move { assert agree(start, b, []) }
+        for back in 1..=redo.len() { let _ = b.apply(b.inverse(redo[redo.len() - back])) }
+        assert b == end
+    }
+}
+
+test "an undo leaves what others wrote and puts back only what I moved, in long play with kinds, layers and the highest one" (seed: u64) {
     let d = Dice { at: seed * 15_485_863 + 9 }
     let b = blank()
     for _ in 0..80u64 {
@@ -48,7 +154,7 @@ fn any_change(mut t: std.Tape, on: Board) -> Vec<Op> {
     any_entry(mut t, on).ops.clone()
 }
 
-test "for any board, any entry of mine and any of others after it, my undo changes nothing they wrote and no order they see" {
+test "for any board, any entry of mine and any of others after it, my undo changes nothing they wrote and puts back only what I moved" {
     verify.property(seed: 5, trials: 4000, shrink_replays: 4000) { mut t =>
         let start = any_board(mut t)
         let mine = start.clone()

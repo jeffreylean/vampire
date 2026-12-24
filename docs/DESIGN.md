@@ -118,18 +118,53 @@ and apply each inverse before working out the next.
 Numbers are kept to as many decimals as the file has (`FIELDS` in `board` says how many), in memory
 too, so a page and the server never differ by a rounding.
 
+`drop`, `arrange` and `inverse` answer as many ops as it takes. That can be more than the 5,000 an
+entry may have. Whoever sends them splits them into several entries of one `turn`.
+
 **What an undo gives back.** For any board, any entry of yours and any entries of others after it, your
-undo changes nothing they wrote and no order they see. With nobody in between it brings the board back
-exactly.
+undo changes nothing they wrote and puts back only what you changed. With nobody in between it brings the
+board back exactly, layers and all. A redo is the undo of an undo, and all of this holds for it too.
 
 A kind goes back only if nobody has since written a field that the old kind doesn't have. Say you turn a
 text into a box and someone fills the box. Undo that, and the person sees the box stay, with its fill and with
 the dashes you gave it. What text and box both have, such as the place and the words, goes back.
 
-A layer goes back as a place, not as a number. A `Deed` notes between which two others an item lay that it
-moved or took away (`Gap`). The undo puts the item between those two, whatever layers they have now. Its old
-number comes back with it where that fits. If there is no room, the undo numbers all layers anew in the order
-they have. An item that somebody else has since put on another layer stays there.
+An item you made goes if nobody wrote anything to it but its layer. A layer isn't content: it changes when
+somebody makes room next to it.
+
+**Where a layer goes back to.** What counts is which items lie over and under which. A number is only how a
+place is written down. So of all items that nobody else has moved, made or taken away since, an undo puts
+those you moved or took away over and under the same ones as before. The order of all items that you didn't
+move stays as others left it.
+
+A `Deed` has the items its ops named, as they were before and after. If they moved or took away an item, it
+also has the 8 nearest others on each side of the places the item lay at before and after, by id with their
+layer (`beside`). For one item that is less than 1 kB of JSON, however big the canvas. When all items
+of a canvas are on one layer, though, one step forward gives another layer to all that lie above, and then
+the deed has all of those.
+
+From these the undo works out who was moved, first by you and then since. An item with the layer it had
+wasn't moved. Of the others, as few were moved as explain the order now. An item that goes back goes over all
+that lay under it and under all that lay over it, of those that nobody moved, and between them where its old
+layer says. The old layers come back if they give that order. Otherwise only the items that go back get other
+ones, and where there is no room for them their neighbours do.
+
+This works because an item that is passed keeps its layer. `arrange` and `inverse` give other layers only to
+what they move and, if there is no room, to what lies next to that on the far side. Keep to this in anything
+else that writes layers.
+
+**Where an undo can't tell.** It sees the board, not who did what. In the first two cases one board has two
+histories, and they ask for different things:
+
+- `a`, `b`, `c` lie in that order and you bring `a` to the front: `b c a`. Then others set another layer on
+  all three, and they lie `b a c`. Either somebody moved `a` down, and it should stay, or somebody moved `c`
+  up, and `a` should go back under `b`. It goes back: an undo that does nothing, without a word, is worse than
+  one that moves your own item once more. Between two items of others, either may be taken for the moved one.
+  `arrange` alone never leads here in one step, since it leaves a layer to all but those it moves and pushes.
+- You bring `a` over `b`, somebody puts a new `n` on top and lifts `a` over that. To all that your deed knows,
+  `a` lies where you left it, so it goes back under `b`.
+- All 8 noted on one side have been taken away or moved, and those beyond have other layers by now. Then the
+  item may go back to the wrong side of those beyond.
 
 ## The API
 

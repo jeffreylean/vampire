@@ -224,12 +224,12 @@ priv fn named(ops: Vec<Op>) -> Set<str> {
     move out
 }
 
-/// What some ops did, kept for undoing them. It has each item once.
-pub struct Deed { changed: Vec<str>, priv was: Vec<Was>, title: (str, str) }
+/// What some ops did, kept for undoing them. It has each item once: in `was` if the ops named it, or in
+/// `beside`, with its layer, if it lay next to one that they moved or took away.
+pub struct Deed { changed: Vec<str>, priv was: Vec<Was>, priv beside: Map<str, f32>, title: (str, str) }
 
-/// An item before some ops and after them; `.None` where it wasn't there. `gap` says where it lay
-/// if they moved it to another layer or took it away.
-pub struct Was { id: str, before: Option<Item>, after: Option<Item>, gap: Option<Gap> = .None }
+/// An item before some ops and after them; `.None` where it wasn't there.
+pub struct Was { id: str, before: Option<Item>, after: Option<Item> }
 
 pub fn Board.copy_of(b: Board, id: str) -> Option<Item> { .Some(b.slots[b.find(id)?].item.clone()) }
 
@@ -240,8 +240,8 @@ pub fn Board.perform(mut b: Board, ops: Vec<Op>) -> Deed {
     let title = b.title.clone()
     let changed = b.apply(ops)
     for w in mut was { w.after = b.copy_of(w.id) }
-    b.note_gaps(mut was)
-    Deed { changed: move changed, was: move was, title: (move title, b.title.clone()) }
+    let beside = b.beside(was)
+    Deed { changed: move changed, was: move was, beside: move beside, title: (move title, b.title.clone()) }
 }
 
 priv fn given_back(before: Item, after: Item, now: Item) -> Fields {
@@ -253,6 +253,13 @@ priv fn given_back(before: Item, after: Item, now: Item) -> Fields {
     Fields { bits: mine.bits & had & have & now.kind.fields().bits }
 }
 
+fn Board.is_as_made_but_for_layer(b: Board, w: Was) -> bool {
+    let .Some(s) = b.find(w.id) else { return false }
+    let .Some(after) = w.after else { return false }
+    let now = b.slots[s].item
+    w.before is .None && now == Item { z: now.z, ..after.clone() }
+}
+
 /// The ops that undo a deed on the board as it is now. Only what still is as the deed left it goes
 /// back, so nobody else's change is lost. To undo several, do the latest first and apply each
 /// before working out the next.
@@ -262,7 +269,7 @@ pub fn Board.inverse(b: Board, d: Deed) -> Vec<Op> {
     for w in d.was {
         let now = b.copy_of(w.id)
         let .Some(before) = w.before else {
-            if now is .Some(_) && now == w.after { out.push(.Del { id: w.id.clone() }) }
+            if b.is_as_made_but_for_layer(w) { out.push(.Del { id: w.id.clone() }) }
             continue
         }
         let item = before.clone()
