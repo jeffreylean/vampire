@@ -30,7 +30,7 @@ export async function open() {
     db.close()
     lost()
   }
-  await take_up().catch(() => {})
+  await put([]).catch(() => {})
   return true
 }
 
@@ -86,10 +86,27 @@ function goes({ canvas, row, again }) {
   return !row || !failed.has(canvas)
 }
 
+// What pages that went have left goes in first, so nothing newer gets ahead of it. Answers which canvases
+// have something new.
+async function put(all) {
+  const names = Object.keys(localStorage).filter(name => name.startsWith(LEFT)).sort()
+  const whole = [...names.flatMap(left_in), ...all]
+  if (whole.length) await write(whole)
+  names.forEach(name => localStorage.removeItem(name))
+  const canvases = new Set(whole.filter(c => !c.board).map(c => c.canvas))
+  canvases.forEach(canvas => tabs.postMessage(canvas))
+  return canvases
+}
+function left_in(name) {
+  try { return JSON.parse(localStorage.getItem(name)) ?? [] } catch { return [] }
+}
+const tell_all = canvases => canvases.forEach(canvas => tell({ Stirred: { canvas } }))
+
 let lasts = false
 async function keep() {
   const with_it = [...pictures.keys()]
-  try { await write(now) } catch {
+  let canvases
+  try { canvases = await put(now) } catch {
     for (const canvas of new Set(now.filter(c => c.row).map(c => c.canvas))) {
       failed.add(canvas)
       tell({ Unkept: { canvas } })
@@ -98,15 +115,11 @@ async function keep() {
     return
   }
   for (const src of with_it) pictures.delete(src)
-  for (const canvas of stirred(now)) {
-    tell({ Stirred: { canvas } })
-    tabs.postMessage(canvas)
-  }
+  tell_all(canvases)
   if (lasts || !now.some(c => c.entries?.length)) return
   lasts = true
   navigator.storage?.persist?.()
 }
-const stirred = all => new Set(all.filter(c => !c.board).map(c => c.canvas))
 
 export const append = ({ canvas, title, changed, items, again, entries }) => ask({ canvas, row: { title, changed, items }, again, entries })
 export const board = (canvas, n, text) => ask({ canvas, board: { n, text } })
@@ -114,25 +127,16 @@ export const trash = (canvas, on) => ask({ canvas, trash: on })
 
 // A page that goes can't wait for what isn't through yet, and the browser may drop it. So the others that
 // are open keep it, or the next one that opens. What did get there is passed over by its key.
-const LEFT = 'left/'
+const LEFT = 'left/', ROOM = 4e6
+const waiting = () => JSON.stringify([...now, ...asked].filter(c => !c.board))
 export function leave() {
-  const all = [...now, ...asked].filter(c => !c.board)
-  try { if (all.length) localStorage.setItem(LEFT + crypto.randomUUID(), JSON.stringify(all)) } catch {}
+  const all = waiting()
+  try { if (all !== '[]') localStorage.setItem(`${LEFT}${Date.now()}-${crypto.randomUUID()}`, all) } catch {}
 }
-async function take_up() {
-  const canvases = []
-  for (const name of Object.keys(localStorage).filter(name => name.startsWith(LEFT))) {
-    const all = JSON.parse(localStorage.getItem(name) ?? '[]')
-    await write(all)
-    localStorage.removeItem(name)
-    canvases.push(...stirred(all))
-  }
-  canvases.forEach(canvas => tabs.postMessage(canvas))
-  return canvases
-}
-addEventListener('storage', e => {
-  if (e.newValue && e.key.startsWith(LEFT)) take_up().then(all => all.forEach(canvas => tell({ Stirred: { canvas } }))).catch(() => {})
-})
+addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) put([]).then(tell_all).catch(() => {}) })
+
+/** Whether the page can go without losing anything: `localStorage` takes about 5 million characters. */
+export const can_leave = () => !failed.size && waiting().length < ROOM
 
 /** Tell the page of all canvases, once what was asked for before is through. */
 export async function list() {

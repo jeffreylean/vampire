@@ -5,6 +5,7 @@ impl verify.Named<Step> for Plan {
         let tab = "page ${a.who + 1}"
         match a.what {
             .Open => "a page is opened"
+            .OpenFull => "a page is opened without room for what was left"
             .Do => "something is done on $tab"
             .Go => "$tab is told that it goes, and is gone"
             .Keep => "the browser keeps what $tab asked for"
@@ -107,6 +108,10 @@ test "a page does two things in a browser that may have no room: they are kept i
     assert verdict(Plan { pages: [[does(CARD), does(NOTE)], []], at_once: 1, goes: true, fills: true, boards: true }) == "proved"
 }
 
+test "a page goes while there is no room, and the next does something: what was left is kept before it" {
+    assert verdict(Plan { pages: [[does(CARD)], [does(NOTE)]], at_once: 1, goes: true, fills: true }) == "proved"
+}
+
 test "another page is open while there is no room: it has all that was kept" { assert verdict(Plan { pages: [[does(CARD)], []], fills: true }) == "proved" }
 
 test "a card goes as high as one that another page deletes: whether that is allowed is the same for all" {
@@ -135,6 +140,7 @@ test "these checks catch a browser that keeps something twice or in another orde
         fills.catches(.SaysNothing, .Kept)
         goes.catches(.ForgetsWhatIsLeft, .Kept)
         goes.catches(.KeepsKeysTwice, .Once)
+        Plan { pages: [[does(CARD)], [does(NOTE)]], at_once: 1, goes: true, fills: true }.catches(.LetsNewerAhead, .Once)
         fills.catches(.KeepsWhatFollowsAFailure, .Once)
         fills.catches(.HandsOverOnlyWhatIsNew, .Even)
         two.catches(.MissesWhatComesWhileItReads, .Even)

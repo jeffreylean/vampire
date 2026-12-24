@@ -117,6 +117,7 @@ const parts = {
       return heard
     })
     assert.deepEqual(told, [{ Unkept: { canvas: "a" } }, { Unkept: { canvas: "b" } }, { Stirred: { canvas: "c" } }])
+    assert.equal(await t.eval(() => store.can_leave()), false)
     await t.get("Stirred", () => { store.append(entry("a", "k5")); store.append(entry("c", "k6")) })
     assert.deepEqual([await u.keys("a"), await u.keys("b"), await u.keys("c")], [["k0"], [], ["k4", "k6"]])
     await room()
@@ -164,6 +165,30 @@ const parts = {
     await Promise.all(Object.keys(ways).map(async way => { const stays = await open(url); for (let k = 0; k < 6; k++) await one(way, k, stays) }))
     const t = await open(url)
     assert.deepEqual(await t.eval(() => Object.keys(localStorage)), [])
+  },
+
+  // What was left while there was no room goes in before what comes later, in the order it was left, and what
+  // can't be read among it does no harm.
+  async left(url) {
+    const t = await open(url)
+    await t.eval(() => {
+      localStorage.setItem("left/2-b", JSON.stringify([entry("a", "k2")]))
+      localStorage.setItem("left/1-c", JSON.stringify([entry("a", "k1")]))
+      localStorage.setItem("left/0-a", "{rubbish")
+    })
+    await t.get("Stirred", () => store.append(entry("a", "k3")))
+    assert.deepEqual(await t.keys("a"), ["k1", "k2", "k3"])
+    assert.equal(await t.eval(() => localStorage.length), 0)
+    // A page can go when what is under way can be left, and there is nothing it couldn't keep.
+    const can = await t.eval(() => {
+      const can = [store.can_leave()]
+      store.append(entry("a", "k4"))
+      can.push(store.can_leave())
+      store.append({ ...entry("a"), entries: [{ key: "k5", text: "x".repeat(5e6) }] })
+      return [...can, store.can_leave()]
+    })
+    assert.deepEqual(can, [true, true, false])
+    await until("all to be through", () => t.eval(() => store.can_leave()))
   },
 
   // The database of an older Vampire is made anew, and a newer Vampire can do the same.

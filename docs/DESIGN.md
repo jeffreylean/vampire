@@ -249,7 +249,7 @@ away.
 
 `localStorage` has what is small and read before anything else: the camera of each canvas (`view/<name>`), the
 canvas used last (`last`), the light once it is chosen (`light`), and what a page that went had under way
-(`left/<uuid>`).
+(`left/<time>-<uuid>`).
 
 ### Between the page and `web/store.js`
 
@@ -282,8 +282,13 @@ every append comes back as `Unkept`. The page works as always, and tells the per
 A browser may drop what a page asks for in the moment it goes. So when `pagehide` comes, the page is told
 `Leave` and hands over all it has in that call: words that are being typed, what couldn't be kept before, and
 what waits for the shelf. JavaScript then writes every append that isn't through yet into `localStorage`, which
-is done at once, under `left/<uuid>`. Other pages that are open hear of that and put it in the database, and so
-does each page that opens, before it reads anything. What got there after all is passed over by its key.
+is done at once, under `left/<time>-<uuid>`. Other pages that are open hear of that and put it in the database,
+and so does each page that opens, before it reads anything. When there is no room for it then, it goes in with the
+next append that any page makes, and before it: so older work never comes after newer. What got there after all is
+passed over by its key.
+
+`localStorage` takes about 5 million characters. When more than 4 million are under way, or something couldn't be
+kept, `beforeunload` has the browser ask the person whether to go.
 
 ## The page's copy
 
@@ -303,7 +308,8 @@ five, and at once when the page is hidden. All entries of one typing are one tur
 as if it had never been.
 
 Opening a canvas doesn't replay all of its log. Once a page has heard 200 entries since the board that is kept,
-it keeps a new one, from `truth` and never from what is only on its way. Beside the items a board has the
+it keeps a new one, from `truth` and never from what is only on its way. A kept board that can't be read costs
+nothing: the page then reads the whole log. Beside the items a board has the
 highest layer there ever was (`top`), if that is above the limit, since later entries may ask for a layer as
 high.
 

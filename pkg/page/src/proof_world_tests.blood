@@ -19,15 +19,15 @@ enum Deed { Do { ops: str }, Make, Stow, Return }
 enum Law { Kept, Once, Same, Whole, Even }
 
 @derive(Copy, Eq, Show)
-enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast }
+enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast, LetsNewerAhead }
 
 @derive(Copy, Eq)
 struct Step { who: u64, what: Act }
 
 /// The browser looks up what a page wants to read, and gives it later. A `Straggler` is what a page that is
-/// gone had under way.
+/// gone had under way. A page that is `OpenFull` finds no room for what was left.
 @derive(Copy, Eq)
-enum Act { Open, Do, Go, Keep, Fail, Look { at: u64 }, Give { at: u64 }, Hear, Wake, Straggler { at: u64 } }
+enum Act { Open, OpenFull, Do, Go, Keep, Fail, Look { at: u64 }, Give { at: u64 }, Hear, Wake, Straggler { at: u64 } }
 
 struct Reading { what: str, looked: bool, found: Option<Kept> }
 
@@ -37,7 +37,8 @@ struct Tab { p: Page, nth: u64, draws: u64, did: u64, way: Way, reads: Vec<Readi
 @derive(Eq)
 struct Done { nth: u64, canvas: str, key: str }
 
-struct Moment { tabs: Vec<Tab>, store: Store, left: Vec<Change>, stragglers: Vec<Vec<Change>>, opened: u64, done: Vec<Done>, broken: Vec<(Law, str)>, key: Vec<u8> }
+/// `since`: how much had been done when a page last left something.
+struct Moment { tabs: Vec<Tab>, store: Store, left: Vec<Change>, since: u64, stragglers: Vec<Vec<Change>>, opened: u64, done: Vec<Done>, broken: Vec<(Law, str)>, key: Vec<u8> }
 
 impl Eq for Moment { fn eq(a: Moment, b: Moment) -> bool { a.key == b.key } }
 
@@ -45,7 +46,7 @@ impl std.Hash for Moment { fn hash(m: Moment) -> u64 { m.key.hash() } }
 
 impl verify.Model<Moment, Step> for Plan {
     fn init(p: Plan, mut out: Vec<Moment>) {
-        let m = Moment { tabs: [], store: Store.new(), left: [], stragglers: [], opened: 0, done: [], broken: [], key: [] }
+        let m = Moment { tabs: [], store: Store.new(), left: [], since: 0, stragglers: [], opened: 0, done: [], broken: [], key: [] }
         try {
             m.store.add("a", "first", [])
             for k in 0..p.start.len() { m.store.add("a", "start$k", ops(p.start[k])?) }
@@ -57,7 +58,10 @@ impl verify.Model<Moment, Step> for Plan {
     fn actions(p: Plan, m: Moment, mut out: Vec<Step>) {
         if m.broken.len() > 0 { return }
         m.to_come(p, mut out)
-        if m.opened < p.pages.len() && m.tabs.len() < p.at_once { out.push(Step { who: m.tabs.len(), what: .Open }) }
+        if m.opened < p.pages.len() && m.tabs.len() < p.at_once {
+            out.push(Step { who: m.tabs.len(), what: .Open })
+            if p.fills && m.left.len() > 0 { out.push(Step { who: m.tabs.len(), what: .OpenFull }) }
+        }
         for who in 0..m.tabs.len() {
             let t = m.tabs[who]
             if t.did < p.pages[t.nth].len() && t.can(p.pages[t.nth][t.did]) { out.push(Step { who, what: .Do }) }
@@ -69,12 +73,12 @@ impl verify.Model<Moment, Step> for Plan {
         let m = was.clone()
         let who = a.who
         match a.what {
-            .Open => {
+            .Open | .OpenFull => {
                 m.tabs.push(Tab.new(m.opened))
                 m.opened += 1
-                if !(p.flaw is .ForgetsWhatIsLeft) { m.stir(m.store.keep(m.left)) }
-                m.left = []
+                if p.flaw is .ForgetsWhatIsLeft { m.left = [] } else if a.what is .Open { m.keep_left() }
             }
+            .Keep => if !(p.flaw is .LetsNewerAhead) { m.keep_left() }
             .Straggler { at } => if m.stragglers.try_remove(at) is .Some(all) {
                 // Nobody is told of it, but a page that is seen again reads it. Here that is taken as one.
                 if p.flaw is .KeepsKeysTwice { for c in all { if c is .Append { a: too } { for e in too.entries { m.store.log.push(Logged { n: m.store.log.len() + 1, canvas: too.canvas.clone(), key: e.key.clone(), text: e.text.clone() }) } } } }
@@ -90,7 +94,9 @@ impl verify.Model<Moment, Step> for Plan {
             m.touch(p, mut t, a.what)
             if a.what is .Go {
                 if t.p.seats.any({ s => s.stows.len() > 0 }) { m.broken.push((.Kept, "a page that goes keeps something to itself")) }
-                m.left.append_move(t.way.left())
+                let left = t.way.left()
+                if left.len() > 0 { m.since = m.done.len() }
+                m.left.append_move(move left)
                 if t.way.now.len() > 0 { m.stragglers.push(t.way.now.clone()) }
             } else { m.tabs.insert(who, move t) catch { std.NotFound => m.broken.push((.Kept, "a page got lost")) } }
         }
@@ -101,6 +107,7 @@ impl verify.Model<Moment, Step> for Plan {
     fn check(p: Plan, m: Moment, mut broken: Vec<verify.FailureId>) {
         for b in m.broken { broken.push(b.0.broken(b.1)) }
         m.check_done(mut broken)
+        if m.is_overtaken() { broken.push(Law.Once.broken("something is in the log before what a page had left before it was done")) }
         for t in m.tabs { for s in t.p.seats { if s.ready && s.desk.sync.truth != m.store.up_to(s.name.text, s.desk.sync.n) { broken.push(Law.Same.broken("a page has something else than the log makes up to where it has read")) } } }
         for name in m.store.boards.keys() {
             let .Some((n, text)) = m.store.boards.lookup(name) else { continue }
@@ -115,6 +122,8 @@ impl verify.Model<Moment, Step> for Plan {
         if m.broken.len() == 0 && next.len() == 0 && !m.is_even() { broken.push(Law.Even.broken("nothing more is to come, and a page or the list doesn't have all there is")) }
     }
 }
+
+fn Moment.keep_left(mut m: Moment) { m.stir(m.store.keep(std.mem.take(mut m.left))) }
 
 fn Law.broken(law: Law, why: str) -> verify.FailureId { verify.FailureId.invariant(why, .Custom(std.text.show(law))) }
 
@@ -144,6 +153,13 @@ fn Moment.check_done(m: Moment, mut broken: Vec<verify.FailureId>) {
         } else if !has_entry(m.left, d.key) && !m.tabs.any({ t => t.nth == d.nth && t.has(d) }) { broken.push(Law.Kept.broken("something isn't kept nor on its way, and nobody was told")) }
     }
 }
+
+/// Whether something was kept that was done after a page had left what isn't kept yet.
+fn Moment.is_overtaken(m: Moment) -> bool {
+    m.left.any({ c => c is .Append { a } && a.entries.any({ e => !m.store.logs(e.key) }) }) && m.done.slice(m.since, m.done.len()).any({ d => m.store.logs(d.key) })
+}
+
+fn Store.logs(s: Store, key: str) -> bool { s.log.any({ e => e.key == key }) }
 
 /// Whether something that isn't in the log is on its way there from this page, or waits and the person was told.
 fn Tab.has(t: Tab, d: Done) -> bool {
@@ -219,7 +235,7 @@ fn Moment.touch(mut m: Moment, p: Plan, mut t: Tab, what: Act) {
 
 fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std.sys.Clock, std.sys.Random } {
     match what {
-        .Open => {
+        .Open | .OpenFull => {
             // Nobody looks at these pages, so nothing is drawn.
             let _ = t.p.tell(.Seen { on: false })
             let _ = t.p.tell(.Open { name: "a", dark: false, keeps: true })
@@ -314,7 +330,7 @@ fn Moment.name(mut m: Moment) {
     for e in m.store.log { k.push_str("\n${e.n} ${e.canvas} ${e.key} ${e.text}") }
     for name in sorted(m.store.rows.keys()) { if m.store.rows.lookup(name) is .Some(r) { k.push_str("\n${std.json.encode(r)}") } }
     for name in sorted(m.store.boards.keys()) { if m.store.boards.lookup(name) is .Some(b) { k.push_str("\n$name ${b.0} ${b.1}") } }
-    k.push_str("\n${m.opened} left")
+    k.push_str("\n${m.opened} left ${m.since}")
     for c in m.left { c.write(mut k) }
     for all in m.stragglers {
         k.push_str("\nstraggler")

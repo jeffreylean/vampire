@@ -421,6 +421,18 @@ test "an entry that can't be read is passed over, and what follows it counts" {
     }
 }
 
+test "a canvas whose kept board can't be read comes from its whole log" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.store.add("a", "k1", [put("x", "")?])
+        w.store.add("a", "k2", [put("y", "")?])
+        w.store.boards.insert("a", (1, "{\"items\":[{\"id\":7}]}"))
+        w.open("a")
+        w.rest()
+        assert w.is_even() && w.open_board().len() == 2
+    }
+}
+
 test "a copy has all that the canvas shows, one that isn't at hand is read first, and a long title keeps its end" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let long = "é".repeat(100)

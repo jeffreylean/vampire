@@ -126,7 +126,11 @@ pub fn Page.read(mut p: Page, canvas: str, kept: Option<Kept>) needs { Browser, 
 
 priv fn Page.take_in(mut p: Page, i: u64, k: Kept) needs { Browser } {
     let had = p.seats[i].ready
-    p.seats[i].hear(k) catch { board.Bad { why } => return Browser.say("This canvas can't be read: $why", false) }
+    p.seats[i].hear(k) catch { board.Bad { .. } => {
+        // The log has all that the board had which can't be read.
+        p.seats[i].reading = true
+        return Browser.read(p.seats[i].name.text, .Some(0))
+    } }
     if !had && !p.seats[i].look() { p.seats[i].desk.fit() }
     if !had && i == 0 { p.show_seat() }
     p.seats[i].keep_up(k)

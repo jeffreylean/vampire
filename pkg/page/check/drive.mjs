@@ -18,12 +18,14 @@ const sample = fileURLToPath(new URL("../../../screenshot.png", import.meta.url)
 /** The page at an address of its own, and what its browser keeps, read and written from a tab that isn't the page. */
 async function site(b) {
   const url = await serve(), raw = await tab(b), tabs = []
-  await raw.send("Page.navigate", { url: `${url}/icon.svg` })
-  await until("the other tab", () => raw.eval(() => location.pathname === "/icon.svg" && document.readyState === "complete").catch(() => false))
+  // All that is taken from the page is that it makes the database, in a tab that is gone by then.
+  for (const name of ["icon.svg", "page.css"]) {
+    await raw.send("Page.navigate", { url: `${url}/${name}` })
+    await until("the other tab", () => raw.eval(name => location.pathname === `/${name}` && document.readyState === "complete", name).catch(() => false))
+    if (name === "icon.svg") await raw.eval(async () => { await (await import("/store.js")).open() })
+  }
   await raw.eval(async () => {
     window.done = asked => new Promise((yes, no) => { asked.onsuccess = () => yes(asked.result); asked.onerror = () => no(asked.error) })
-    // All that is taken from the page is that it makes the database.
-    await (await import("/store.js")).open()
     const db = await done(indexedDB.open("vampire")), others = new BroadcastChannel("vampire")
     window.look = name => db.transaction(name).objectStore(name)
     window.write = (canvas, puts, quiet) => new Promise((yes, no) => {
@@ -753,13 +755,46 @@ const parts = {
     assert.equal(new Set(log.map(e => e.key)).size, log.length)
     assert.deepEqual(at.slice(1).map(x => Math.round(x)), [60, 150, 200, 290, 380, 200, 500], "in the order it was done")
 
-    // What couldn't be kept before the page was closed is there once there is room.
+    // What couldn't be kept before the page was closed is there once there is room, and before what is done
+    // on a page that was opened meanwhile.
     await none()
     await strokes(600, 2)
     await t.close()
+    const v = await s.tab(name)
+    assert.equal((await v.read()).items.length, 7)
     await room(2e6)
-    await s.tab(name)
-    await has(s, name, all => all.length === 9)
+    await v.key("r")
+    await v.drag(800, 60, 860, 110)
+    await until("all of it", async () => (await v.read()).items.length === 10)
+    assert.deepEqual((await s.log(name)).slice(-3).flatMap(e => e.ops).map(o => Math.round(o.item.x)), [600, 690, 800])
+  },
+
+  // More than a page can leave behind when it goes: the browser asks first, and has it kept by then.
+  async much(s) {
+    const { t, name } = await canvas(s), pts = Array.from({ length: 400 }, (_, k) => [k * 1.37, 90 + 80 * Math.sin(k / 9), 0.5].map(v => Math.round(v * 100) / 100)).flat()
+    for (let k = 0; k < 6; k++) await s.post(name, ...Array.from({ length: 200 }, (_, i) => put({ id: `s${k}-${i}`, kind: "ink", w: undefined, h: undefined, x: i * 3, y: k * 60, pts })))
+    const there = async n => { await until(`${n} strokes`, async () => (await t.read())?.items.length === n) }
+    await there(1200)
+    await t.key("a", META)
+    await t.key("Delete")
+    await there(0)
+    const asks = []
+    t.on = d => {
+      if (d.method !== "Page.javascriptDialogOpening") return
+      asks.push(d.params.type)
+      t.send("Page.handleJavaScriptDialog", { accept: false })
+    }
+    // The page is busy with the undo when it is to be loaded again.
+    const undone = t.key("z", META)
+    await wait(20)
+    await t.send("Page.reload").catch(() => {})
+    await undone
+    await until("the browser to ask", () => asks.length)
+    assert.deepEqual(asks, ["beforeunload"])
+    await there(1200)
+    await t.reload()
+    await there(1200)
+    assert.equal(asks.length, 1, "it asks only when something would be lost")
   },
 
   // A browser that is set to keep nothing for any site.
