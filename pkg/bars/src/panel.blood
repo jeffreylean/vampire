@@ -105,10 +105,25 @@ priv fn along(f: board.Field, v: f32) -> f32 { (if f is .Alpha { (v - 0.05) / 0.
 priv const THUMB: f32 = 8.0
 
 fn Bars.slide(b: Bars, f: board.Field, at: pixel.Box, x: f32, done: bool, mut d: desk.Desk) {
-    let v = slid(f, ((x - at.x - THUMB) / (at.w - THUMB * 2.0)).max(0.0).min(1.0))
+    d.restyle(styled(f, slid(f, ((x - at.x - THUMB) / (at.w - THUMB * 2.0)).max(0.0).min(1.0))), done)
+}
+
+fn styled(f: board.Field, v: f32) -> board.Patch {
     let i = carrier(f)
     if f is .Alpha { i.alpha = v } else { i.width = v }
-    d.restyle(board.Patch.of(move i, [f]), done)
+    board.Patch.of(move i, [f])
+}
+
+fn value(i: board.Item, f: board.Field) -> f32 { if f is .Alpha { i.alpha } else { i.width } }
+
+/// All that a slider can be set to.
+fn steps(f: board.Field) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for k in 1..=100u64 {
+        let v = slid(f, (k - 1).to_f32() / 99.0)
+        if out.len() == 0 || v > out[out.len() - 1] { out.push(v) }
+    }
+    move out
 }
 
 fn Bars.has_style(b: Bars, d: desk.Desk) -> bool { d.picked.len() > 0 || !(d.tool is .Select | .Hand | .Eraser | .Lasso | .Laser) || d.doing is .Type { .. } }
@@ -264,7 +279,7 @@ priv fn chosen(i: board.Item, f: board.Field, k: u64) -> bool {
 
 priv fn Bars.slider(b: Bars, mut f: Flow, name: str, field: board.Field, l: desk.Look) {
     let c = b.palette
-    let v = if field is .Alpha { l.item.alpha } else { l.item.width }
+    let v = value(l.item, field)
     let mixed = l.mixed.has(field)
     b.head(mut f.p, name, f.x + 2.0, f.y + 6.0)
     let says = if mixed { "Mixed" } else if field is .Alpha { "${(v * 100.0).round().to_u32()} %" } else { short(v) }
@@ -272,7 +287,8 @@ priv fn Bars.slider(b: Bars, mut f: Flow, name: str, field: board.Field, l: desk
     f.y += 14.0
     let high: f32 = if b.facts.touch { 44.0 } else { 26.0 }
     let at = box(f.x, f.y, f.w, high)
-    let _ = b.tap(mut f.p, Tap { does: .Slide { field }, label: name.clone(), box: at }, .Bare)
+    let all = steps(field)
+    let _ = b.tap(mut f.p, Tap { does: .Slide { field }, label: name.clone(), box: at, level: .Some(Level { at: [0u8 for k in all if k < v - 0.001].len(), most: all.len() - 1, says: says.clone() }) }, .Bare)
     let mid = f.y + high * 0.5
     let (from, to) = (f.x + THUMB, f.x + f.w - THUMB)
     let ink = c.dye(b.samples.hue).line

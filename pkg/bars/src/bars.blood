@@ -72,12 +72,28 @@ pub struct Field {
     quiet: u32
 }
 
-/// A button as it is on the page, for those who can't see it: the page keeps a hidden one of its own
-/// for each, and presses in the middle of `box` when that is used.
+/// A button for those who can't see it or have no pointer: the page keeps a hidden one of its own for
+/// each, in this order, and gives the browser's focus to the one that is `lit`. Hand it to `Bars.push`
+/// when it is pressed, and to `Bars.reach` when the browser moves the focus to it.
 @derive(Eq, Show)
-pub struct Button { label: str, box: pixel.Box, on: bool, off: bool }
+pub struct Button {
+    spot: Spot
+    label: str
+    /// What there is to see of it. A list may have scrolled it away.
+    box: pixel.Box
+    on: bool
+    off: bool
+    /// It has the keys.
+    lit: bool
+    depth: Depth
+    level: Option<Level>
+}
 
-/// Where a slider stands, in steps from 0 to `most`.
+/// What is `Behind` a sheet or a menu isn't to be reached by Tab. What is in `Front` shows itself that it is lit.
+@derive(Copy, Eq, Show)
+pub enum Depth { Bar, Behind, Front }
+
+/// Where a slider stands, in steps from 0 to `most`: see `Bars.slide_to`.
 @derive(Eq, Show)
 pub struct Level { at: u64, most: u64, says: str }
 
@@ -90,6 +106,8 @@ pub struct Bars {
     palette: look.Palette
     measure: pixel.Measure
     panes: Vec<Pane>
+    /// Grows whenever `buttons` may answer something else.
+    laid: u64
     seen: Seen
     stale: bool
     here: Here
@@ -132,7 +150,7 @@ enum Grab { Nothing, Tap { does: Do, box: pixel.Box }, Slide { field: board.Fiel
 pub fn Bars.new() -> Bars {
     Bars {
         facts: Facts {}, wishes: [], page: pixel.pt(1280.0, 800.0), now: 0.0, minute: 0, palette: look.Palette.of(false), measure: pixel.Measure.even()
-        panes: [], stale: true
+        panes: [], laid: 0, stale: true
         seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", minute: 0 }
         here: Here.new(""), shelf: false, low: false
         file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], finger: false, over: .None, hover: .None, tip: .None
@@ -163,6 +181,7 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
         .Words { text } => b.typed(text, mut d)
         .Blur => {
             b.hush()
+            b.end_turn(true, mut d)
             false
         }
         .Size { w, h, .. } => {
@@ -170,7 +189,11 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
             b.stale = true
             false
         }
-        .KeyUp { .. } | .Tick => false
+        .KeyUp { key, .. } => {
+            b.end_turn(true, mut d)
+            key == " " && !d.space && b.lit() is .Some(_)
+        }
+        .Tick => false
     }
 }
 
@@ -213,6 +236,8 @@ pub fn Bars.tick(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys
     b.note_seen(d)
     let was = std.mem.take(mut b.panes)
     b.lay_out(d)
+    b.laid += 1
+    b.put_out()
     let page = box(0.0, 0.0, b.page.x, b.page.y)
     let out = shared(apart(was, b.panes, b.measure)?, page)
     if out.w > 0.0 && out.h > 0.0 { .Some(out) } else { .None }
@@ -260,12 +285,17 @@ pub fn Bars.field(b: Bars) -> Option<Field> {
 }
 
 pub fn Bars.buttons(b: Bars) -> Vec<Button> {
+    let front = b.here.front is .Some(_)
+    let lit = b.lit()
     let out: Vec<Button> = []
     for i in 0..b.panes.len() {
-        for t in b.panes[i].taps {
-            let at = b.panes[i].seen(t)
-            if at.w < 1.0 || at.h < t.box.h.min(12.0) || b.pane_at(board.center(at)) is .Some(k) && k != i { continue }
-            out.push(Button { label: t.label.clone(), box: at, on: t.on, off: t.off })
+        let p = b.panes[i]
+        for t in p.taps {
+            let at = p.seen(t)
+            if t.rolls && p.roll is .Some(r) { at.y = at.y.min(r.box.y + r.box.h) }
+            if at.w > 0.0 && at.h > 0.0 && b.pane_at(board.center(at)) is .Some(k) && k != i { continue }
+            let spot = Spot { pane: p.name, does: t.does.clone() }
+            out.push(Button { label: t.label.clone(), box: at, on: t.on, off: t.off, lit: lit is .Some(s) && s == spot, depth: if p.name is .Pop | .Sub { .Front } else if front { .Behind } else { .Bar }, level: t.level.clone(), spot: move spot })
         }
     }
     move out

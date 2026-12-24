@@ -1,7 +1,7 @@
 /// What the bars remember of the canvas that is open, and what is in front of it.
 namespace bars
 
-struct Here { canvas: str, front: Option<Front>, keys: Keys, hunt: Option<Hunt>, held: Option<Held> }
+struct Here { canvas: str, front: Option<Front>, keys: Keys, hunt: Option<Hunt>, held: Option<Held>, turn: Option<Turn> }
 
 struct Front {
     what: Open
@@ -21,16 +21,19 @@ enum Open { Canvases, Export, Keys, Link, List { menu: Menu } }
 @derive(Copy, Eq, Show)
 enum Blank { Find, Canvas, Rename, Link, Keys }
 
-/// Where the keys go while nothing is in front.
-@derive(Copy, Eq)
-enum Keys { Canvas, Search }
+/// Where the keys go while nothing is in front, and again once that is closed.
+@derive(Eq, Show)
+enum Keys { Canvas, Button { at: Spot }, Search }
 
 @derive(Eq, Show)
 struct Spot { pane: Name, does: Do }
 
-struct Hunt { text: str, hits: Vec<str>, at: u64, view: pixel.View, picked: Vec<str> }
+struct Hunt { text: str, hits: Vec<str>, at: u64, view: pixel.View, picked: Vec<str>, from: Keys }
 
-fn Here.new(canvas: str) -> Here { Here { canvas: canvas.clone(), front: .None, keys: .Canvas, hunt: .None, held: .None } }
+/// A slider that a key is moving. It is one change, made when the key is let go.
+struct Turn { field: board.Field, to: f32 }
+
+fn Here.new(canvas: str) -> Here { Here { canvas: canvas.clone(), front: .None, keys: .Canvas, hunt: .None, held: .None, turn: .None } }
 
 fn Bars.arrive(mut b: Bars) {
     if b.here.canvas == b.facts.name { return }
@@ -38,7 +41,7 @@ fn Bars.arrive(mut b: Bars) {
     b.stale = true
 }
 
-fn Bars.keys_to(mut b: Bars, to: Keys) {
+fn Bars.keys_to(mut b: Bars, move to: Keys) {
     if b.here.keys == to { return }
     b.here.keys = to
     b.stale = true
@@ -86,6 +89,7 @@ priv fn Open.field(o: Open) -> Option<Blank> { match o { .Canvases => .Some(.Can
 
 /// Close what is in front. What is typed there to set something, such as a name, is set.
 pub fn Bars.shut(mut b: Bars, mut d: desk.Desk) {
+    b.end_turn(true, mut d)
     b.settle(mut d)
     b.drop_front()
 }

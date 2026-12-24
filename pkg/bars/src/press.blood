@@ -74,6 +74,7 @@ fn Bars.hush(mut b: Bars) {
 
 fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
     b.hush()
+    b.end_turn(true, mut d)
     b.finger = touch
     let .Some(on) = b.pane_at(at) else {
         let open = b.here.front is .Some(_)
@@ -253,6 +254,7 @@ fn Bars.open_beside(mut b: Bars, m: Menu) {
 
 fn Bars.show_shelf(mut b: Bars, on: bool) {
     b.shelf = on
+    if !on { b.hand_back(.Shelf, Spot { pane: .Views, does: .Shelf }) }
     b.rolls[1] = 0.0
     if on {
         b.low = false
@@ -261,9 +263,15 @@ fn Bars.show_shelf(mut b: Bars, on: bool) {
     b.stale = true
 }
 
+fn Bars.close_low(mut b: Bars) {
+    b.low = false
+    b.hand_back(.Panel, Spot { pane: .Pick, does: .Low })
+    b.stale = true
+}
+
 fn Bars.search(mut b: Bars, mut d: desk.Desk) {
     b.shut(mut d)
-    if b.here.hunt is .None { b.here.hunt = .Some(Hunt { text: "", hits: [], at: 0, view: d.view, picked: d.picked.items() }) }
+    if b.here.hunt is .None { b.here.hunt = .Some(Hunt { text: "", hits: [], at: 0, view: d.view, picked: d.picked.items(), from: b.here.keys.clone() }) }
     b.keys_to(.Search)
     b.stale = true
 }
@@ -297,7 +305,7 @@ fn Bars.end_hunt(mut b: Bars, back: bool, mut d: desk.Desk) {
         d.glide_to(h.view)
         d.pick([id.clone() for id in h.picked if d.shown.find(id) is .Some(_)])
     }
-    b.keys_to(.Canvas)
+    b.keys_to(h.from.clone())
     b.stale = true
 }
 
@@ -341,9 +349,9 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
         .Style { field, at } => b.restyle(field, at, mut d)
         .Slide { .. } | .Stand => {}
         .Hush => b.note = .None
-        .Low => {
-            b.low = !b.low
-            if b.low { b.shelf = false }
+        .Low => if b.low { b.close_low() } else {
+            b.low = true
+            b.show_shelf(false)
         }
         .UnlockAll => {
             b.shut(mut d)
