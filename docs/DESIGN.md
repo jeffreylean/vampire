@@ -300,6 +300,14 @@ around what is different. An item being dragged isn't such a change until it is 
 the changes to a board, so nothing has to be compared to know. A page under 640 wide has the style as a
 low sheet, and the tools that don't fit in a menu.
 
+**Who has the keys** is one value in the bars. While a sheet or a menu is in front, it has them all; then
+one button of a bar, the search, or the canvas. What closes gives them back to the button that opened it,
+and what is remembered of a canvas goes when another is opened. What is typed in a field is kept however
+the field is left, except with Escape: the page calls `Bars.shut` before it leaves a canvas.
+
+**A finger's targets** are larger than a mouse's. The bars see from each press which it is, and change size
+only when nothing is held down, so nothing moves under a finger.
+
 **A frame** has two surfaces. `ground` has the items, kept between frames and drawn only where they
 changed. `screen` is what is shown: for each part of it that changed, the ground is laid down, then what
 the desk puts on top (selection, handles, guides), then the bars. Only those parts are handed to the
@@ -319,7 +327,10 @@ items is one thing to put on a canvas. What is taken off it can be put back from
 for as long as the shelf is open; `Wish.Shelve` has the ops for either. Agents can fill it as they fill any
 canvas. It isn't in the list.
 
-**Who can't see it**, and scripts, get the canvas's buttons from `Bars.buttons` as hidden ones of the page's own.
+**Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
+ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The
+page tells the bars when one is pressed (`Bars.push`), when the browser moves the focus (`Bars.reach`), and
+when a slider is moved (`Bars.slide_to`). Keys go to the bars as always.
 
 ## Look
 
