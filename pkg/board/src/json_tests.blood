@@ -159,6 +159,11 @@ test "a deed says between which two items another one lay" {
     ] { assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{$del,\"between\":$gap}]}") == why }
 }
 
+test "a deed holds only a title that a canvas can have" {
+    let long = "x".repeat(TITLE_MAX + 1)
+    for t in ["[\"$long\",\"\"]", "[\"\",\"$long\"]"] { assert deed_error("{\"title\":$t,\"was\":[]}").ends_with("it can be a text of at most $TITLE_MAX bytes") }
+}
+
 test "a deed holds only items that keep the rules" {
     let r = "{\"id\":\"a\",\"kind\":\"rect\",\"link\":\"javascript:x\"}"
     assert deed_error("{\"title\":[\"\",\"\"],\"was\":[{\"before\":$r,\"then\":{\"op\":\"del\",\"id\":\"a\"}}]}").starts_with("item \"a\": \"link\" is \"javascript:x\"; it can be ")

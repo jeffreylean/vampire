@@ -187,6 +187,8 @@ pub fn Deed.read(text: [u8]) -> Deed fails { Bad } {
     let n = d.root()
     only(n, "a deed", ["title", "was"])?
     let title = two_texts(n, "title")?
+    check_length("title", title.0, TITLE_MAX)?
+    check_length("title", title.1, TITLE_MAX)?
     let (changed, was): (Vec<str>, Vec<Was>) = ([], [])
     let list = list_in(n, "was")?
     let it = list.elems()
