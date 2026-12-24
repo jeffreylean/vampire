@@ -92,6 +92,19 @@ test "what is refused is taken back, and can't be undone or redone" {
     }
 }
 
+test "an undo leaves what somebody else made like a change that was refused" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        let e = h.d.asks_for()
+        h.d.refused(e.key, "not now")
+        assert !h.d.can(.Undo)
+        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":10}}"#)?)
+        h.undo()
+        assert h.box("a").x == 10.0 && h.sent() == 0
+    }
+}
+
 test "a page that closes before the answer loses nothing, whether the server had it or not" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
@@ -326,6 +339,34 @@ test "a change to more things than an entry holds is undone as one" {
         assert h.d.shown.len() == 0 && h.answers() == ["", ""]
         h.undo()
         assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+    }
+}
+
+test "undo goes back five hundred steps, and lets go of the oldest" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        for i in 0..502u64 { h.d.rename("Title $i") }
+        for i in 0..500u64 {
+            h.undo()
+            assert h.d.shown.title == "Title ${500 - i}"
+        }
+        assert !h.d.can(.Undo) && h.d.can(.Redo)
+    }
+}
+
+test "a change that took several requests is undone from its end to its beginning" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        h.d.rename("Old")
+        let steps: Vec<board.Op> = [.Title { to: "Halfway" }]
+        for i in 0..board.OPS_MAX { steps.push(.Put { item: board.Item.new("i$i", .Rect), top: true }) }
+        steps.push(.Title { to: "New" })
+        h.d.commit(steps)
+        assert h.d.shown.title == "New" && h.sent() == 3
+        h.undo()
+        assert h.d.shown.title == "Old" && h.d.shown.len() == 0
+        let _ = h.key("y", CMD)
+        assert h.d.shown.title == "New" && h.d.shown.len() == board.OPS_MAX
     }
 }
 

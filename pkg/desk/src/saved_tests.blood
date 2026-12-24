@@ -104,6 +104,18 @@ test "a canvas that is no longer the one the page left gets what was made, and t
     }
 }
 
+test "an undo of a change to what the canvas no longer has is no loss" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        let _ = h.answers()
+        h.undo()
+        let next = Hands { d: open_page(board_with("")?, 0, "me", 8)? }
+        next.d.resume(h.d.unsent())?
+        assert next.told() == 0
+    }
+}
+
 test "a board that is later than the one the page left is refused, and what it left is still good" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
@@ -140,6 +152,41 @@ test "a change that can't be read again costs none of the others, and the person
         next.undo()
         next.undo()
         assert next.box("b").x == 300.0 && !next.d.can(.Undo) && next.answers().all({ why => why.is_empty() })
+    }
+}
+
+test "an undo that is over isn't gone into again when the page is opened again" {
+    provide { std.sys.Clock.Test } {
+        for came_to_nothing in [false, true] {
+            let h = sit(PAIR, 1.0)?
+            h.d.rename("Plans")
+            h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+            let _ = h.answers()
+            h.undo()
+            if came_to_nothing { h.d.heard(other(3, r#"{"op":"set","id":"a","to":{"x":77}}"#)?) }
+            let _ = h.answers()
+            assert h.d.can(.Redo) != came_to_nothing
+            h.drag(350.0, 30.0, 360.0, 30.0, NONE)
+            let next = h.open_again([])?
+            next.undo()
+            assert next.box("b").x == 300.0 && !next.d.can(.Undo) && next.d.shown.title == "Plans"
+        }
+    }
+}
+
+test "an undo that can't be read again can be asked for again" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.drag(50.0, 30.0, 63.0, 30.0, NONE)
+        let _ = h.answers()
+        h.undo()
+        let _ = h.d.next()
+        let next = Hands { d: open_page(h.d.sync.truth, 1, "me", 8)? }
+        next.d.resume(h.d.unsent().replace("\"x\":0", "\"x\":\"far\""))?
+        next.d.caught_up([])
+        assert next.box("a").x == 13.0 && next.told() == 1
+        next.undo()
+        assert next.box("a").x == 0.0 && next.sent() == 1
     }
 }
 

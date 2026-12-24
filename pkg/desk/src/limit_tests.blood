@@ -142,9 +142,39 @@ test "an undo that waits takes more requests when there is more to bring back" {
         h.d.heard(board.Entry { n: 2, t: 2, by: "you", turn: "y", key: "y2", ops: move back })
         h.undo()
         h.d.heard(board.Entry { n: 3, t: 3, by: "you", turn: "y", key: "y3", ops: move gone })
+        h.d.heard(other(4, r#"{"op":"title","to":"Strokes"}"#)?)
+        b.title = "Strokes"
         assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
         let _ = h.key("y", CMD)
         assert h.d.shown.len() == 0
+    }
+}
+
+test "a gesture that a part of can't be sent changes nothing, and the person is told" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let ops: Vec<board.Op> = [.Put { item: board.Item.new("i$i", .Rect), top: true } for i in 0..board.OPS_MAX]
+        ops.push(.Title { to: "a".repeat(board.TITLE_MAX + 1) })
+        h.d.commit(ops)
+        assert h.d.shown.len() == 2 && h.sent() == 0 && h.told() == 1 && !h.d.can(.Undo) && h.calm()
+    }
+}
+
+test "a gesture that only just isn't more than a request holds goes in two" {
+    provide { std.sys.Clock.Test } {
+        let h = sit("", 1.0)?
+        let text = std.bytes.Bytes.new()
+        let items: Vec<board.Item> = []
+        for i in 0..84u64 {
+            let it = board.Item.new("i$i", .Card)
+            it.by = "me"
+            if i < 83 { it.text = "a".repeat(100_000) }
+            board.Op.Put { item: it.clone(), top: false }.write(mut text)
+            items.push(move it)
+        }
+        items[83].text = "a".repeat(board.ENTRY_BYTES - text.len() - items.len() - 20)
+        h.d.commit([.Put { item: i.clone(), top: false } for i in items])
+        assert h.sent() == 2
     }
 }
 
