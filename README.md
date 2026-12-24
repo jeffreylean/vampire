@@ -43,6 +43,13 @@ close it, and sends it when the server is back.
 | Arrange | arrow keys, ⌘] and ⌘[ forward and back, ⇧H and ⇧V flip |
 | All of them | ? |
 
+The crescent marks the tool in hand. Click the moon to change the light. To pick a tool from the
+wheel, click the star or press the backtick key. You can also hold either one, move towards the tool
+and release. On a phone, open **More tools** at the end of the arc.
+
+Right-click, press and hold on a touch screen, or use the Menu key or Shift+F10 for commands.
+Press the centre to close the menu.
+
 Drag from a ring beside an item to draw an arrow from it. Hold ⌘ while you drag to stop things falling
 into line.
 
@@ -80,4 +87,6 @@ node pkg/page/check/drive.mjs ./vampire
 
 The last one drives the page in a Chrome of its own, without a window, and needs Node 22 or newer.
 
-The font is [Inter](https://rsms.me/inter/), under the SIL Open Font License 1.1.
+The canvas uses [Inter](https://rsms.me/inter/). The titles use Eclipse Book, a subset of Linux Libertine
+G Bold, with Inter for missing letters. Both fonts use the SIL Open Font License 1.1
+([Inter](web/Inter-LICENSE.txt), [Eclipse Book](web/EclipseBook-LICENSE.txt)).
