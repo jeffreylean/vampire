@@ -355,7 +355,8 @@ for letters it lacks. The browser draws letters Inter lacks when `Type.lacking` 
 of each goes to the server for its own pictures.
 
 **The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens
-the canvas used last, or the newest, or makes one.
+the canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first,
+as the server's names are: a text that can't be one goes into no request and isn't kept.
 
 **What the browser keeps**, in `localStorage`: the camera of each canvas (`view/<name>`), the canvas used
 last (`last`), the light once it is chosen (`light`), and requests not yet answered

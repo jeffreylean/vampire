@@ -93,7 +93,7 @@ function address(name, push) {
   if (location.hash !== to) history[push ? 'pushState' : 'replaceState'](null, '', to)
   watch(name)
 }
-const named = () => { try { return decodeURIComponent(location.hash.slice(1)) } catch { return '' } }
+const named = () => { const text = location.hash.slice(1); try { return decodeURIComponent(text) } catch { return text } }
 addEventListener('popstate', () => tell({ Went: { name: named() } }))
 
 const line = document.getElementById('say')

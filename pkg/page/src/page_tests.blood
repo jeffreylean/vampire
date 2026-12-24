@@ -13,14 +13,14 @@ layer Draws: std.sys.Random {
     }
 }
 
-struct World { p: Page, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, said: Vec<str>, live: str }
+struct World { p: Page, logs: Map<str, Vec<board.Entry>>, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str }
 
 fn put(id: str, more: str) -> board.Op fails { board.Bad } { board.Canvas.read("{\"items\":[{\"id\":\"$id\"$more}]}")?.items.map({ i => board.Op.Put { item: i.clone(), top: false } })[0].clone() }
 
 fn World.new(names: Vec<str>) -> World needs { std.sys.Random } {
     let logs: Map<str, Vec<board.Entry>> = Map.new()
     for n in names { logs.insert(n.clone(), []) }
-    World { p: Page.new(), logs: move logs, asks: [], said: [], live: "" }
+    World { p: Page.new(), logs: move logs, asks: [], gone_for: [], said: [], live: "" }
 }
 
 /// Write to a canvas's log, once for each key, and tell the page if it follows that canvas.
@@ -75,7 +75,10 @@ fn World.reply_to(mut w: World, line: str) -> (u32, str) needs { Browser, std.sy
 
 fn World.listen(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     for line in Asked.take() {
-        if line.starts_with("ask ") { w.asks.push(line[4..].clone()) } else if line.starts_with("follow ") {
+        if line.starts_with("ask ") {
+            w.asks.push(line[4..].clone())
+            w.gone_for.push(line.split(" ")[2].clone())
+        } else if line.starts_with("follow ") {
             w.live = if line.len() > 7 { line.split("/")[3].clone() } else { "" }
             if !w.live.is_empty() { w.greet() }
         } else if line.starts_with("claim ") { w.hand_in(line[6..].clone()) } else { w.said.push(line.clone()) }
@@ -203,16 +206,16 @@ test "with no canvas named the page opens the last, then the first there is, and
         pass(3000)
         w.p.frame()
         w.rest()
-        let first = w.p.seats[0].name.clone()
+        let first = w.p.seats[0].name.text.clone()
         assert w.logs.contains(first) && w.p.seats[0].ready && w.heard("address $first false")
         let _ = w.p.tell(.Do { what: if first == "a" { "open b" } else { "open a" } })
         w.rest()
-        let second = w.p.seats[0].name.clone()
+        let second = w.p.seats[0].name.text.clone()
         assert second != first && w.heard("address $second true")
         w.open("")
-        assert w.p.seats[0].name == second
+        assert w.p.seats[0].name.text == second
         let _ = w.p.tell(.Went { name: first.clone() })
-        assert w.p.seats[0].name == first
+        assert w.p.seats[0].name.text == first
 
         let empty = World.new([])
         empty.open("nowhere")
@@ -232,9 +235,9 @@ test "a canvas that is thrown away elsewhere is left, and what wasn't sent stays
         w.draw(pixel.pt(500.0, 300.0))
         let _ = w.logs.remove("a")
         let _ = w.p.tell(.Stream { event: "gone", text: "" })
-        assert w.p.seats[0].name != "a"
+        assert w.p.seats[0].name.text != "a"
         w.rest()
-        assert w.p.seats[0].name == "b" && w.heard("say “a” was moved to the trash.") && Asked.store().any({ s => s.starts_with("unsent/a/") })
+        assert w.p.seats[0].name.text == "b" && w.heard("say “a” was moved to the trash.") && Asked.store().any({ s => s.starts_with("unsent/a/") })
     }
 }
 
@@ -365,6 +368,27 @@ test "a new name that is still in its field is kept when another canvas opens an
             let _ = w.p.tell(last)
             w.rest()
             assert w.board("a").title == "Owls" && w.board("b").title == ""
+        }
+    }
+}
+
+test "an address that can't be a canvas's name is said, and goes into no request" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for odd in ["plan/../plan", "plan?x=1", "plan/log", "Plan", "the plan", "${"p".repeat(65)}"] {
+            let w = World.new(["plan"])
+            w.open(odd)
+            w.rest()
+            assert w.heard("say There is no canvas called “$odd”.") && w.p.seats[0].name.text == "plan" && w.p.seats[0].ready
+            for news in [News.Went { name: odd.clone() }, .Do { what: "open $odd" }] {
+                w.said = []
+                let _ = w.p.tell(news)
+                w.rest()
+                assert w.heard("say There is no canvas called “$odd”.") && w.p.seats[0].name.text == "plan"
+            }
+            w.p.grant(.Follow { link: "canvas:$odd" })
+            w.rest()
+            assert w.p.seats[0].name.text == "plan" && Asked.store().contains("last=plan")
+            assert !w.gone_for.any({ s => s.contains(odd) })
         }
     }
 }

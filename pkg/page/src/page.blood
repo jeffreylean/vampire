@@ -30,7 +30,7 @@ pub struct Page {
 /// A canvas the page has at hand; the first is the one that is open. The others are kept for a quick
 /// way back, and for as long as they have something to send.
 struct Seat {
-    name: str
+    name: Name
     desk: desk.Desk
     ready: bool
     behind: bool
@@ -91,17 +91,15 @@ priv const SEATS: u64 = 8
 /// How long the last canvas stays on the page while the next is being read.
 priv const HOLD: f64 = 250.0
 
-const SHELF: str = "shelf"
-
 pub fn Page.new() -> Page needs { std.sys.Random } {
     Page {
-        glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new("")], w: 1.0, h: 1.0, sides: (0.0, 0.0, 0.0, 0.0), seen: true, lit: false
+        glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new(Name.none())], w: 1.0, h: 1.0, sides: (0.0, 0.0, 0.0, 0.0), seen: true, lit: false
         opened: 0.0, due: std.f64.MAX, tab: "", net: Net.new(), pics: Map.new(), shared: Set.new(), jobs: [], stowed: [], copied: ("", ""), over_bars: false
         field: .None, css: "", title: "", buttons: [], laid: 0
     }
 }
 
-fn Seat.new(name: str) -> Seat needs { std.sys.Random } {
+fn Seat.new(name: Name) -> Seat needs { std.sys.Random } {
     Seat { name: name.clone(), desk: new_desk(board.Board.new(pixel.Measure.even()), 0), ready: false, behind: false, again: 0.0, mark: "", pics: Set.new() }
 }
 
@@ -144,7 +142,7 @@ priv fn Page.wait(p: Page) needs { Browser, std.sys.Clock } { Browser.wake(if p.
 priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Clock, std.sys.Random } {
     match news {
         .Open { name, dark } => p.begin(name, dark)
-        .Went { name } => if !name.is_empty() { p.open(name, false) }
+        .Went { name } => if !name.is_empty() { p.go(name, false) }
         .Seen { on } => {
             p.seen = on
             if on { p.glass.whole = true } else { p.keep_view() }
@@ -239,7 +237,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
         for w in wishes { p.grant(w) }
     }
     p.stow()
-    p.bars.facts.name = p.seats[0].name.clone()
+    p.bars.facts.name = p.seats[0].name.text.clone()
     p.bars.facts.link = if p.net.away { .Away } else if p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Sending } else { .Live }
     if p.bars.tick(p.seats[0].desk) is .Some(b) { p.glass.soil_page(b) }
     let sides = p.bars.sides()
@@ -311,8 +309,8 @@ priv fn Page.begin(mut p: Page, name: str, dark: bool) needs { Browser, std.sys.
     let light = Browser.kept("light")
     p.lit = !light.is_empty()
     p.light(if p.lit { light == "dark" } else { dark })
-    let first = if name.is_empty() { Browser.kept("last") } else { name.clone() }
-    if !first.is_empty() { p.open(first, false) }
+    if !name.is_empty() { p.go(name, false) }
+    if p.seats[0].name.is_none() && Name.of(Browser.kept("last")) is .Some(last) { p.open(last, false) }
     Browser.claim("unsent/")
 }
 
@@ -327,30 +325,37 @@ fn Page.show_seat(mut p: Page) {
     p.bars.stale = true
 }
 
-fn Page.seat(p: Page, name: str) -> Option<u64> { p.seats.find_index({ s => s.name == name }) }
+fn Page.seat(p: Page, name: Name) -> Option<u64> { p.seats.find_index({ s => s.name == name }) }
 
-fn Page.fetch(mut p: Page, name: str) needs { std.sys.Random } { if p.seat(name) is .None { p.seats.push(Seat.new(name)) } }
+fn Page.fetch(mut p: Page, name: Name) needs { std.sys.Random } { if p.seat(name) is .None { p.seats.push(Seat.new(name)) } }
+
+/// Open what an address or a link names.
+fn Page.go(mut p: Page, text: str, push: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
+    if Name.of(text) is .Some(name) { p.open(name, push) } else { say_none(text) }
+}
+
+fn say_none(text: str) needs { Browser } { Browser.say("There is no canvas called “$text”.", false) }
 
 /// Open a canvas; with `push` on, Back leads to the one open now.
-fn Page.open(mut p: Page, name: str, push: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
+fn Page.open(mut p: Page, name: Name, push: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
     if p.seats[0].name == name { return }
     p.settle_words()
     p.keep_view()
     p.keep_unsent(0)
     let had: Option<Seat> = if p.seat(name) is .Some(i) { p.seats.try_remove(i) } else { .None }
     p.sit(had.unwrap_or(Seat.new(name)))
-    let spare = [i for i in 1..p.seats.len() if p.seats[i].name != SHELF && p.seats[i].desk.sync.pending.len() == 0]
+    let spare = [i for i in 1..p.seats.len() if !p.seats[i].name.is_shelf() && p.seats[i].desk.sync.pending.len() == 0]
     if p.seats.len() > SEATS && spare.len() > 0 { let _ = p.seats.try_remove(spare[spare.len() - 1]) }
     p.opened = desk.now_ms()
     let _ = p.seats[0].desk.feed(p.size())
     p.show_seat()
-    Browser.address(name, push)
-    Browser.keep("last", name)
+    Browser.address(name.text, push)
+    Browser.keep("last", name.text)
 }
 
 /// Put a canvas in the first place, which one without a name gives up.
 fn Page.sit(mut p: Page, move s: Seat) {
-    let rest = [x.clone() for x in p.seats if !x.name.is_empty()]
+    let rest = [x.clone() for x in p.seats if !x.name.is_none()]
     p.seats = [move s]
     p.seats.append_move(move rest)
 }
@@ -362,11 +367,11 @@ priv fn Page.settle_words(mut p: Page) {
 
 priv fn Page.keep_view(p: Page) needs { Browser } {
     let s = p.seats[0]
-    if s.ready { Browser.keep("view/${s.name}", "${s.desk.view.cam.x} ${s.desk.view.cam.y} ${s.desk.view.k}") }
+    if s.ready { Browser.keep("view/${s.name.text}", "${s.desk.view.cam.x} ${s.desk.view.cam.y} ${s.desk.view.k}") }
 }
 
 /// Look where a canvas was looked at last, or at all of it.
 fn Seat.look(mut s: Seat) needs { Browser } {
-    let v = [(std.num.parse_f64(part) ?? std.f64.NAN).to_f32() for part in Browser.kept("view/${s.name}").split(" ")]
+    let v = [(std.num.parse_f64(part) ?? std.f64.NAN).to_f32() for part in Browser.kept("view/${s.name.text}").split(" ")]
     if v.len() == 3 && v[0].is_finite() && v[1].is_finite() && v[2] >= desk.ZOOM_MIN && v[2] <= desk.ZOOM_MAX { s.desk.view = pixel.View { cam: pixel.pt(v[0], v[1]), k: v[2] } } else { s.desk.fit() }
 }

@@ -24,23 +24,23 @@ priv const APART: f32 = 40.0
 
 fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys.Random } {
     match w {
-        .Open { name } => p.open(name, true)
-        .Make { title, link } => p.ask("", .Make { link }, "/api/canvases", .Some(std.json.encode(Title { title: title.clone() })))
-        .Double { name } => p.ask("", .Make { link: false }, "/api/canvases/$name/copy", .Some("{}"))
-        .Trash { name } => p.ask(name, .Trash, "/api/canvases/$name/trash", .Some("{}"))
-        .List => p.ask("", .List, "/api/canvases", .None)
+        .Open { name } => p.go(name, true)
+        .Make { title, link } => p.ask(Name.none(), .Make { link }, "", .Some(std.json.encode(Title { title: title.clone() })))
+        .Double { name } => if Name.of(name) is .Some(of) { p.ask(of, .Make { link: false }, "/copy", .Some("{}")) }
+        .Trash { name } => if Name.of(name) is .Some(of) { p.ask(of, .Trash, "/trash", .Some("{}")) }
+        .List => p.ask(Name.none(), .List, "", .None)
         .Shelf => {
-            p.fetch(SHELF)
-            if p.seat(SHELF) is .Some(i) { p.seats[i].behind = true }
+            p.fetch(Name.shelf())
+            if p.seat(Name.shelf()) is .Some(i) { p.seats[i].behind = true }
         }
         .Stow => {
             let ids = p.seats[0].desk.carried()
             if ids.len() == 0 { return }
             p.stowed.push(Stowed { from: p.seats[0].desk.shown.clone(), ids: move ids })
-            p.fetch(SHELF)
+            p.fetch(Name.shelf())
         }
-        .Shelve { ops } => if p.seat(SHELF) is .Some(i) && p.seats[i].ready { p.seats[i].desk.commit(ops.clone()) }
-        .Follow { link } => if link.starts_with("canvas:") { p.open(link[7..].clone(), true) } else { Browser.visit(link) }
+        .Shelve { ops } => if p.seat(Name.shelf()) is .Some(i) && p.seats[i].ready { p.seats[i].desk.commit(ops.clone()) }
+        .Follow { link } => if link.starts_with("canvas:") { p.go(link[7..], true) } else { Browser.visit(link) }
         .Upload => Browser.choose()
         .Snapshot => Browser.snap()
         .Cut => p.clip(true)
@@ -66,7 +66,7 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
 fn Page.order(mut p: Page, what: str) -> bool needs { Browser, std.sys.Clock, std.sys.Random } {
     let cut = what.find(" ") ?? what.len()
     let rest = what[pixel.least(cut + 1, what.len())..].clone()
-    let name = p.seats[0].name.clone()
+    let name = p.seats[0].name.text.clone()
     let picked = p.seats[0].desk.picked.len() > 0
     let dark = p.bars.facts.dark
     match what[0..cut] {
@@ -124,7 +124,7 @@ fn Page.paste(mut p: Page, words: str, items: str) {
 
 /// Put down a picture, each of several a little further on.
 fn Page.place(mut p: Page, canvas: str, src: str, w: f32, h: f32, at: Vec<f32>, nth: u64) {
-    let .Some(i) = p.seat(canvas) else { return }
+    let .Some(i) = p.seats.find_index({ s => s.name.text == canvas }) else { return }
     let was = p.seats[i].desk.hand.at
     let on = if at.len() == 2 { pixel.pt(at[0], at[1]) } else if board.holds(p.seats[i].desk.clear, was) { was } else { board.center(p.seats[i].desk.clear) }
     let by = nth.to_f32() * 24.0
@@ -135,7 +135,7 @@ fn Page.place(mut p: Page, canvas: str, src: str, w: f32, h: f32, at: Vec<f32>, 
 
 /// Put what is waiting on the shelf, each to the right of all that is there, as one thing.
 fn Page.stow(mut p: Page) {
-    let .Some(i) = p.seat(SHELF) else { return }
+    let .Some(i) = p.seat(Name.shelf()) else { return }
     if !p.seats[i].ready { return }
     for it in std.mem.take(mut p.stowed) {
         let size = it.from.bounds_of(it.ids) ?? pixel.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
@@ -161,7 +161,7 @@ priv fn Page.need(mut p: Page, i: u64, src: str, long: f32) -> bool needs { Brow
         if l.side >= side && p.seats[i].pics.contains(src) { return false }
         if l.side > side { side = if l.side < SIDE_MAX { l.side } else { SIDE_MAX } }
     }
-    Browser.picture(p.seats[i].name, src, side)
+    Browser.picture(p.seats[i].name.text, src, side)
     p.pics.insert(src.clone(), Loaded { side, waits: true })
     true
 }
@@ -171,7 +171,7 @@ fn Page.seek_pictures(mut p: Page) needs { Browser } {
     let (k, seen) = (d.view.k * p.glass.density(), d.seen())
     for (src, long) in [(s.item.src.clone(), s.box.w.max(s.box.h) * k) for s in d.shown.slots if s.item.kind is .Image && !s.item.src.is_empty() && board.meets(s.box, board.grown(seen, 200.0 / d.view.k))] { let _ = p.need(0, src, long) }
     if !p.bars.shelf { return }
-    let .Some(i) = p.seat(SHELF) else { return }
+    let .Some(i) = p.seat(Name.shelf()) else { return }
     for src in [s.item.src.clone() for s in p.seats[i].desk.shown.slots if s.item.kind is .Image && !s.item.src.is_empty()] { let _ = p.need(i, src, TILE * p.glass.density()) }
 }
 
@@ -191,7 +191,7 @@ fn Page.lost(mut p: Page, canvas: str, src: str) { p.came(canvas, src, std.u32.M
 
 priv fn Page.came(mut p: Page, canvas: str, src: str, side: u32) {
     p.pics.insert(src.clone(), Loaded { side, waits: false })
-    if p.seat(canvas) is .Some(i) { let _ = p.seats[i].pics.insert(src.clone()) }
+    if p.seats.find_index({ s => s.name.text == canvas }) is .Some(i) { let _ = p.seats[i].pics.insert(src.clone()) }
 }
 
 /// Ask for the letters the fonts lack, and once for each a large one that the server gets too.
