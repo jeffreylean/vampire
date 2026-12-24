@@ -101,16 +101,8 @@ fn Page.clip(mut p: Page, cut: bool) needs { Browser, std.sys.Clock } {
     let items = p.seats[0].desk.copy_text()
     if items.is_empty() { return }
     let ids = p.seats[0].desk.shown.family(p.seats[0].desk.picked.items())
-    let words = words_of(p.seats[0].desk.shown, ids)
-    Browser.copy(words, items, p.job(.BesideItems, true, p.bars.facts.dark))
+    Browser.copy(words_of(p.seats[0].desk.shown, ids), items, p.job(.BesideItems, true, p.bars.facts.dark))
     if cut { p.seats[0].desk.act(.Delete) }
-    p.copied = (move words, move items)
-}
-
-fn Page.paste(mut p: Page, words: str, items: str) {
-    // Some browsers keep nothing but the words.
-    let known = if items.is_empty() && words == p.copied.0 { p.copied.1.clone() } else { items.clone() }
-    p.seats[0].desk.paste(if known.is_empty() { words } else { known })
 }
 
 /// Put down a picture, each of several a little further on.

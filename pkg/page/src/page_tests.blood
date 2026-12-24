@@ -435,3 +435,21 @@ test "throwing away the only canvas makes one new one" {
         }
     }
 }
+
+test "plain text is pasted as text, also when it is what the last copied item says" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0,\"text\":\"hello\"")?])
+        w.open("a")
+        w.rest()
+        w.p.seats[0].desk.pick(["x"])
+        let _ = w.p.tell(.Clip { cut: false })
+        w.listen()
+        let items = starting(w.said, "copy hello ")[0]["copy hello ".len()..].clone()
+        let _ = w.p.tell(.Paste { words: "hello", items: "" })
+        w.rest()
+        let _ = w.p.tell(.Paste { words: "hello", items })
+        w.rest()
+        assert w.board("a").slots.filter({ s => s.item.kind is .Text }).len() == 1 && w.board("a").slots.filter({ s => s.item.kind is .Rect }).len() == 2
+    }
+}

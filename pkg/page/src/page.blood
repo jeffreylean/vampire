@@ -18,7 +18,6 @@ pub struct Page {
     shared: Set<str>
     jobs: Vec<Job>
     stowed: Vec<Stowed>
-    copied: (str, str)
     over_bars: bool
     field: Option<Field>
     css: str
@@ -94,7 +93,7 @@ priv const HOLD: f64 = 250.0
 pub fn Page.new() -> Page needs { std.sys.Random } {
     Page {
         glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new(Name.none())], w: 1.0, h: 1.0, sides: (0.0, 0.0, 0.0, 0.0), seen: true, lit: false
-        opened: 0.0, due: std.f64.MAX, tab: "", net: Net.new(), pics: Map.new(), shared: Set.new(), jobs: [], stowed: [], copied: ("", ""), over_bars: false
+        opened: 0.0, due: std.f64.MAX, tab: "", net: Net.new(), pics: Map.new(), shared: Set.new(), jobs: [], stowed: [], over_bars: false
         field: .None, css: "", title: "", buttons: [], laid: 0
     }
 }
@@ -173,7 +172,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Reach { nth } => p.bars.reach(if nth is .Some(n) && p.buttons.get_view(n) is .Some(b) { .Some(b.spot.clone()) } else { .None }, mut p.seats[0].desk)
         .Slide { nth, to } => if p.buttons.get_view(nth) is .Some(b) { p.bars.slide_to(b.spot, to, mut p.seats[0].desk) }
         .Clip { cut } => p.clip(cut)
-        .Paste { words, items } => p.paste(words, items)
+        .Paste { words, items } => p.seats[0].desk.paste(if items.is_empty() { words } else { items })
         .Image { canvas, src, w, h, at, nth } => p.place(canvas, src, w, h, at, nth)
         .Lost { canvas, src } => p.lost(canvas, src)
         .Trouble { why } => Browser.say(why, false)
