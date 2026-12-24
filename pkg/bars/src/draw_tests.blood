@@ -121,8 +121,8 @@ test "nothing is drawn again when nothing changed, nor while an item is dragged"
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?
         s.b.facts.shelf = .Some(board_with(SHELF)?)
-        for open in [Open.Nothing, .Canvases, .Export, .Keys, .Link, .List(.Thing)] {
-            s.b.show(open, s.d)
+        for open in [Option<Open>.None, .Some(.Canvases), .Some(.Export), .Some(.Keys), .Some(.Link), .Some(.List(.Thing))] {
+            if open is .Some(what) { s.b.show(what, mut s.d) }
             let _ = s.frame(16)
             assert s.frame(16) is .None && s.frame(16) is .None && !s.b.is_busy()
         }
@@ -176,11 +176,11 @@ test "an act that a bar and a menu both have lights up only where the pointer or
     }
 }
 
-priv fn bench_frame(mut b: std.perf.Bencher, all: bool, open: Open) -> u64 {
+priv fn bench_frame(mut b: std.perf.Bencher, all: bool, open: Option<Open>) -> u64 {
     provide { std.sys.Clock.Test } {
         let s = try { sit(PAIR, 1600.0, 1000.0)? } catch { board.Bad { why: _ } => return 0 }
         s.d.pick(["a", "w"])
-        s.b.show(open, s.d)
+        if open is .Some(what) { s.b.show(what, mut s.d) }
         let _ = s.frame(16)
         let sum: u64 = 0
         while b.step() {
@@ -191,8 +191,8 @@ priv fn bench_frame(mut b: std.perf.Bencher, all: bool, open: Open) -> u64 {
     }
 }
 
-pub fn bench_tick_nothing_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, false, .Nothing) }
+pub fn bench_tick_nothing_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, false, .None) }
 
-pub fn bench_tick_everything_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .Nothing) }
+pub fn bench_tick_everything_changed(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .None) }
 
-pub fn bench_tick_everything_changed_with_the_keys(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .Keys) }
+pub fn bench_tick_everything_changed_with_the_keys(mut b: std.perf.Bencher) -> u64 { bench_frame(mut b, true, .Some(.Keys)) }

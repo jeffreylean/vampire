@@ -125,7 +125,7 @@ priv fn called_by(shelf: Option<board.Board>, t: Thing) -> str {
 }
 
 fn Bars.ghost(b: Bars, d: desk.Desk) -> Option<Pane> {
-    let h = b.held?
+    let h = b.here.held?
     let .Thing { id } = h.grab else { return .None }
     if !h.moved { return .None }
     let t = b.things.all[b.things.all.find_index({ x => x.id == id })?]

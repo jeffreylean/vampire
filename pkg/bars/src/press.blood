@@ -1,6 +1,6 @@
 namespace bars
 
-@derive(Eq)
+@derive(Eq, Show)
 enum Do {
     Act { act: desk.Act }
     Show { open: Open }
@@ -64,13 +64,7 @@ priv fn Bars.tap_at(b: Bars, p: pixel.Pt) -> Option<Tap> {
 
 fn Bars.is_over(b: Bars, pane: Name, does: Do) -> bool { b.over is .Some(n) && n == pane && b.hover is .Some(h) && h == does }
 
-fn Bars.is_down(b: Bars, pane: Name, does: Do) -> bool { b.is_over(pane, does) && b.held is .Some(h) && h.grab is .Tap { does: d } && d == does }
-
-fn Bars.is_lit(b: Bars, _pane: Name, does: Do) -> bool { b.focus is .Some(f) && f == does }
-
-fn Bars.is_open(b: Bars, what: Open) -> bool { b.open == what }
-
-fn Bars.is_hunting(b: Bars) -> bool { b.hunt is .Some(_) }
+fn Bars.is_down(b: Bars, pane: Name, does: Do) -> bool { b.is_over(pane, does) && b.here.held is .Some(h) && h.grab is .Tap { does: d } && d == does }
 
 fn Bars.hush(mut b: Bars) {
     if b.tip.take() is .Some(h) && h.up { b.stale = true }
@@ -79,10 +73,9 @@ fn Bars.hush(mut b: Bars) {
 fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
     b.hush()
     let .Some(on) = b.pane_at(at) else {
-        let open = !(b.open is .Nothing)
+        let open = b.here.front is .Some(_)
         b.shut()
-        if b.typing.take() is .Some(_) { b.stale = true }
-        if b.row.len() > 0 { b.row = "" }
+        b.keys_to(.Canvas)
         if open && button == 0 {
             b.ours.push(id)
             return true
@@ -91,7 +84,7 @@ fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d
         return false
     }
     b.ours.push(id)
-    if b.held is .Some(_) || button != 0 { return true }
+    if b.here.held is .Some(_) || button != 0 { return true }
     let grab: Grab = .Nothing
     let tap = b.tap_at(at)
     if !(b.panes[on].name is .Pop | .Sub) && !(tap is .Some(t) && t.does is .Show { .. }) { b.shut() }
@@ -101,9 +94,9 @@ fn Bars.down(mut b: Bars, id: u32, touch: bool, button: u32, at: pixel.Pt, mut d
     }
     b.over = .Some(b.panes[on].name)
     b.hover = if tap is .Some(t) { .Some(t.does.clone()) } else { .None }
-    b.held = .Some(Held { id, from: at, at, moved: false, touch, grab: grab.clone() })
+    b.here.held = .Some(Held { id, from: at, at, moved: false, touch, grab: grab.clone() })
     if grab is .Slide { field, box: k } { b.slide(field, k, at.x, false, mut d) }
-    b.focus = .None
+    b.in_front() { mut f => f.on = .None }
     b.stale = true
     true
 }
@@ -112,7 +105,7 @@ priv const SHAKE: f32 = 6.0
 
 fn Bars.motion(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool needs { std.sys.Clock } {
     if b.outside.contains(id) { return false }
-    if b.held is .Some(h) && h.id == id {
+    if b.here.held is .Some(h) && h.id == id {
         b.drag(at, mut d)
         return true
     }
@@ -137,24 +130,27 @@ priv fn Bars.point(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) -> bool needs { 
         b.stale = true
         let shown = b.tip is .Some(h) && h.up
         b.tip = if hinted && b.hover is .Some(h) { .Some(Hint { does: h.clone(), since: b.now, up: shown }) } else { .None }
-        if b.open is .List { .. } && line {
-            b.focus = .None
-            b.soon = if sub != b.sub { if sub is .Some(m) { .Some((m, b.now)) } else { .None } } else { .None }
-            if sub is .None && b.sub is .Some(_) { b.sub = .None }
+        if line && b.is_list() {
+            let now = b.now
+            b.in_front() { mut f =>
+                f.on = .None
+                f.soon = if sub is .Some(m) && f.sub != sub { .Some((m, now)) } else { .None }
+                if sub is .None { f.sub = .None }
+            }
         }
     }
-    b.over is .Some(_) || !(b.open is .Nothing)
+    b.over is .Some(_) || b.here.front is .Some(_)
 }
 
 fn Bars.leave(mut b: Bars) {
     b.over = .None
     if b.hover.take() is .Some(_) { b.stale = true }
-    b.soon = .None
+    b.in_front() { mut f => f.soon = .None }
     b.hush()
 }
 
 priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
-    let .Some(was) = b.held.take() else { return }
+    let .Some(was) = b.here.held.take() else { return }
     let h = move was
     let step = at.y - h.at.y
     h.at = at
@@ -179,7 +175,7 @@ priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
         .Thing { .. } => b.stale = true
         .Nothing => {}
     }
-    b.held = .Some(move h)
+    b.here.held = .Some(move h)
 }
 
 fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
@@ -189,9 +185,9 @@ fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
     }
     if !b.ours.contains(id) { return false }
     b.ours.retain { x => x != id }
-    if b.held is .Some(h) && h.id != id || b.held is .None { return true }
+    if b.here.held is .Some(h) && h.id != id || b.here.held is .None { return true }
     b.drag(at, mut d)
-    let .Some(h) = b.held.take() else { return true }
+    let .Some(h) = b.here.held.take() else { return true }
     b.stale = true
     match h.grab {
         .Tap { does } => if b.tap_at(at) is .Some(t) && t.does == does { b.press(does, mut d) }
@@ -207,7 +203,7 @@ fn Bars.up(mut b: Bars, id: u32, at: pixel.Pt, mut d: desk.Desk) -> bool {
 }
 
 fn Bars.let_go(mut b: Bars, mut d: desk.Desk) {
-    if b.held.take() is .Some(h) && h.grab is .Slide { .. } { d.drop_restyle() }
+    if b.here.held.take() is .Some(h) && h.grab is .Slide { .. } { d.drop_restyle() }
     b.hover = .None
     b.stale = true
 }
@@ -226,7 +222,7 @@ fn Bars.scroll(mut b: Bars, pane: Name, by: f32) {
 
 fn Bars.wheel(mut b: Bars, at: pixel.Pt, dy: f32, mods: desk.Mods) -> bool {
     let .Some(i) = b.pane_at(at) else {
-        if b.open is .List { .. } { b.shut() }
+        if b.is_list() { b.shut() }
         return false
     }
     if !mods.cmd {
@@ -236,56 +232,12 @@ fn Bars.wheel(mut b: Bars, at: pixel.Pt, dy: f32, mods: desk.Mods) -> bool {
     true
 }
 
-fn Bars.shut(mut b: Bars) {
-    if b.open is .Nothing { return }
-    b.open = .Nothing
-    b.sub = .None
-    b.soon = .None
-    b.focus = .None
-    b.hover = .None
-    b.row = ""
-    b.going = false
-    if !(b.typing is .Some(.Find)) { b.typing = .None }
-    b.stale = true
-}
-
-fn Bars.show(mut b: Bars, open: Open, d: desk.Desk) {
-    b.shut()
-    b.hush()
-    b.open = open
-    b.at = .None
-    b.words = ""
-    b.rolls[2] = 0.0
-    b.stale = true
-    match open {
-        .Canvases => {
-            b.wishes.push(.List)
-            b.typing = if b.facts.touch { .None } else { .Some(.Canvas) }
-        }
-        .Link => {
-            b.wishes.push(.List)
-            b.typing = .Some(.Link)
-            if d.only_picked() is .Some(i) && !i.link.starts_with("canvas:") { b.words = i.link.clone() }
-        }
-        .Keys => b.typing = if b.facts.touch { .None } else { .Some(.Keys) }
-        .Export => {
-            b.some = d.picked.len() > 0
-            b.night = b.facts.dark
-        }
-        .List { .. } | .Nothing => {}
-    }
-}
-
 fn Bars.open_beside(mut b: Bars, m: Menu) {
-    b.sub = .Some(m)
-    b.soon = .None
-    b.rolls[3] = 0.0
-    b.stale = true
-}
-
-priv fn Bars.go_in(mut b: Bars, m: Menu, d: desk.Desk) {
-    b.open_beside(m)
-    b.focus = b.first_in(d, m)
+    b.rolls[roll_of(.Sub)] = 0.0
+    b.in_front() { mut f =>
+        f.sub = .Some(m)
+        f.soon = .None
+    }
 }
 
 fn Bars.show_shelf(mut b: Bars, on: bool) {
@@ -300,13 +252,13 @@ fn Bars.show_shelf(mut b: Bars, on: bool) {
 
 fn Bars.search(mut b: Bars, mut d: desk.Desk) {
     b.shut()
-    if b.hunt is .None { b.hunt = .Some(Hunt { text: "", hits: [], at: 0, view: d.view, picked: d.picked.items() }) }
-    b.typing = .Some(.Find)
+    if b.here.hunt is .None { b.here.hunt = .Some(Hunt { text: "", hits: [], at: 0, view: d.view, picked: d.picked.items() }) }
+    b.keys_to(.Search)
     b.stale = true
 }
 
-priv fn Bars.go(mut b: Bars, back: bool, mut d: desk.Desk) {
-    let .Some(was) = b.hunt.take() else { return }
+fn Bars.go(mut b: Bars, back: bool, mut d: desk.Desk) {
+    let .Some(was) = b.here.hunt.take() else { return }
     let h = move was
     h.hits = d.find(h.text)
     let n = h.hits.len()
@@ -314,39 +266,42 @@ priv fn Bars.go(mut b: Bars, back: bool, mut d: desk.Desk) {
         h.at = if back { (h.at + n - 1) % n } else { (h.at + 1) % n }
         d.go_to(h.hits[h.at])
     }
-    b.hunt = .Some(move h)
+    b.here.hunt = .Some(move h)
     b.stale = true
 }
 
 priv fn Bars.look_for(mut b: Bars, text: str, mut d: desk.Desk) {
-    let .Some(was) = b.hunt.take() else { return }
+    let .Some(was) = b.here.hunt.take() else { return }
     let h = move was
     h.text = text.clone()
     h.hits = d.find(text)
     h.at = 0
     if h.hits.len() > 0 { d.go_to(h.hits[0]) }
-    b.hunt = .Some(move h)
+    b.here.hunt = .Some(move h)
 }
 
-priv fn Bars.end_hunt(mut b: Bars, back: bool, mut d: desk.Desk) {
-    let .Some(h) = b.hunt.take() else { return }
+fn Bars.end_hunt(mut b: Bars, back: bool, mut d: desk.Desk) {
+    let .Some(h) = b.here.hunt.take() else { return }
     if back {
         d.glide_to(h.view)
         d.pick([id.clone() for id in h.picked if d.shown.find(id) is .Some(_)])
     }
-    if b.typing is .Some(.Find) { b.typing = .None }
+    b.keys_to(.Canvas)
     b.stale = true
 }
 
-fn Bars.typed(mut b: Bars, text: str, mut d: desk.Desk) {
-    b.stale = true
-    if b.typing is .Some(.Find) {
+fn Bars.typed(mut b: Bars, text: str, mut d: desk.Desk) -> bool {
+    if b.typing() is .Some(.Find) {
         b.look_for(text, mut d)
-        return
+        b.stale = true
+        return true
     }
-    b.words = text.clone()
-    b.focus = .None
-    b.rolls[2] = 0.0
+    b.in_front() { mut f => if f.field is .Some(_) {
+        f.words = text.clone()
+        f.on = .None
+    } }
+    b.rolls[roll_of(.Pop)] = 0.0
+    b.here.front is .Some(_)
 }
 
 fn is_web(text: str) -> bool {
@@ -359,17 +314,14 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
     b.hush()
     match does {
         .Act { act } => {
-            if b.open is .List { .. } | .Keys { b.shut() }
+            if b.is_list() || b.is_open(.Keys) { b.shut() }
             d.act(act)
         }
         .Show { open } => {
-            let was = b.open == open
-            if was { b.shut() } else { b.show(open, d) }
+            if b.is_open(open) { b.shut() } else { b.show(open, mut d) }
         }
-        .Beside { menu } => {
-            b.open_beside(menu)
-        }
-        .Back => b.sub = .None
+        .Beside { menu } => b.open_beside(menu)
+        .Back => b.in_front() { mut f => f.sub = .None }
         .Close => b.shut()
         .Light => {
             b.shut()
@@ -379,12 +331,15 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             b.shut()
             b.wishes.push(if does is .Upload { .Upload } else { .Snapshot })
         }
-        .Type { blank } => {
-            if blank is .Rename {
-                b.words = d.shown.title.clone()
-                b.row = ""
+        .Type { blank } => if blank is .Find { b.keys_to(.Search) } else {
+            let title = d.shown.title.clone()
+            b.in_front() { mut f =>
+                f.field = .Some(blank)
+                if blank is .Rename {
+                    f.words = title.clone()
+                    f.row = ""
+                }
             }
-            b.typing = .Some(blank)
         }
         .Style { field, at } => b.restyle(field, at, mut d)
         .Slide { .. } | .Stand => {}
@@ -409,26 +364,24 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             b.shut()
             if name != b.facts.name { b.wishes.push(.Open { name: name.clone() }) }
         }
-        .Row { name } => {
-            b.row = if b.row == name { "" } else { name.clone() }
-            b.going = false
+        .Row { name } => b.in_front() { mut f =>
+            f.row = if f.row == name { "" } else { name.clone() }
+            f.going = false
         }
         .Double { name } => {
             b.shut()
             b.wishes.push(.Double { name: name.clone() })
         }
-        .Doubt { name } => {
-            b.row = name.clone()
-            b.going = true
+        .Doubt { name } => b.in_front() { mut f =>
+            f.row = name.clone()
+            f.going = true
         }
-        .Trash { name } => {
-            b.row = ""
-            b.going = false
-            b.wishes.push(.Trash { name: name.clone() })
-        }
-        .KeepIt => {
-            b.row = ""
-            b.going = false
+        .Trash | .KeepIt => {
+            if does is .Trash { name } { b.wishes.push(.Trash { name: name.clone() }) }
+            b.in_front() { mut f =>
+                f.row = ""
+                f.going = false
+            }
         }
         .LinkTo { to, title } => {
             b.shut()
@@ -458,195 +411,9 @@ fn Bars.press(mut b: Bars, does: Do, mut d: desk.Desk) {
             b.wishes.push(.Save { as: file, picked, dark: b.facts.dark })
         }
         .CopyPicture => {
-            let sheet = b.open is .Export
+            let sheet = b.is_open(.Export)
             b.wishes.push(if sheet { .CopyPicture { picked: b.some, dark: b.night } } else { .CopyPicture { picked: d.picked.len() > 0, dark: b.facts.dark } })
             b.shut()
         }
     }
-}
-
-fn Bars.key(mut b: Bars, key: str, mods: desk.Mods, mut d: desk.Desk) -> bool {
-    b.hush()
-    if key == "Escape" { return b.escape(mut d) }
-    if b.typing is .Some(.Find) && b.open is .Nothing {
-        if mods.cmd || mods.alt { return mods.cmd && (key == "f" || key == "F") }
-        if key == "Enter" || key == "ArrowDown" || key == "ArrowUp" {
-            b.go(key == "ArrowUp" || key == "Enter" && mods.shift, mut d)
-            return true
-        }
-        return false
-    }
-    if b.open is .Nothing { return false }
-    if mods.cmd || mods.alt {
-        if b.open is .List { .. } && key.len() == 1 { b.shut() }
-        return false
-    }
-    if key == "Tab" {
-        b.tab(mods.shift)
-        return true
-    }
-    let way = match key.clone() { "ArrowDown" => pixel.pt(0.0, 1.0), "ArrowUp" => pixel.pt(0.0, -1.0), "ArrowRight" => pixel.pt(1.0, 0.0), "ArrowLeft" => pixel.pt(-1.0, 0.0), _ => pixel.pt(0.0, 0.0) }
-    if way.y != 0.0 || way.x != 0.0 && b.typing is .None {
-        b.arrow(way, d)
-        return true
-    }
-    if key == "Enter" || key == " " && b.typing is .None {
-        b.enter(mut d)
-        return true
-    }
-    if b.open is .List { .. } && b.typing is .None && key.len() == 1 { b.shut() }
-    false
-}
-
-priv fn Bars.escape(mut b: Bars, mut d: desk.Desk) -> bool {
-    b.stale = true
-    if b.held is .Some(_) {
-        b.let_go(mut d)
-        return true
-    }
-    if b.going {
-        b.going = false
-        return true
-    }
-    if b.typing is .Some(.Rename) {
-        b.typing = if b.facts.touch { .None } else { .Some(.Canvas) }
-        b.words = ""
-        return true
-    }
-    if b.sub.take() is .Some(m) {
-        b.focus = .Some(.Beside { menu: m })
-        return true
-    }
-    if !(b.open is .Nothing) {
-        b.shut()
-        return true
-    }
-    if b.hunt is .Some(_) {
-        b.end_hunt(b.typing is .Some(.Find), mut d)
-        return true
-    }
-    if b.low {
-        b.low = false
-        return true
-    }
-    if b.shelf && !d.can(.Leave) && !(d.doing is .Type { .. }) {
-        b.show_shelf(false)
-        return true
-    }
-    false
-}
-
-priv fn Bars.front(b: Bars) -> Option<u64> { if b.panes.find_index({ p => p.name is .Sub }) is .Some(i) { .Some(i) } else { b.panes.find_index({ p => p.name is .Pop }) } }
-
-priv fn Bars.focused(b: Bars, pane: u64) -> Option<u64> {
-    if b.focus is .Some(f) && b.panes[pane].taps.find_index({ t => t.does == f }) is .Some(i) { return .Some(i) }
-    if b.typing is .Some(k) { return b.panes[pane].taps.find_index({ t => t.does is .Type { blank } && blank == k }) }
-    .None
-}
-
-priv fn Bars.tab(mut b: Bars, back: bool) {
-    let .Some(i) = b.front() else { return }
-    let at = [k for k in 0..b.panes[i].taps.len() if !b.panes[i].taps[k].off]
-    if at.len() == 0 { return }
-    let now: Option<u64> = if b.focused(i) is .Some(k) { at.find_index({ x => x == k }) } else { .None }
-    let to = at[if now is .Some(k) { (k + (if back { at.len() - 1 } else { 1 })) % at.len() } else if back { at.len() - 1 } else { 0 }]
-    let does = b.panes[i].taps[to].does.clone()
-    if does is .Type { blank } {
-        b.typing = .Some(blank)
-        b.focus = .None
-    } else {
-        b.typing = .None
-        b.focus = .Some(does.clone())
-    }
-    b.reveal(i, to)
-}
-
-priv fn Bars.reveal(mut b: Bars, pane: u64, tap: u64) {
-    b.stale = true
-    let .Some(r) = b.panes[pane].roll else { return }
-    let t = b.panes[pane].taps[tap].box
-    if !b.panes[pane].taps[tap].rolls { return }
-    let by = if t.y < r.box.y { t.y - r.box.y } else if t.y + t.h > r.box.y + r.box.h { t.y + t.h - r.box.y - r.box.h } else { 0.0 }
-    b.scroll(b.panes[pane].name, by)
-}
-
-priv fn Bars.arrow(mut b: Bars, way: pixel.Pt, d: desk.Desk) {
-    let .Some(i) = b.front() else { return }
-    let now = b.focused(i)
-    if now is .Some(k) {
-        let does = b.panes[i].taps[k].does.clone()
-        if way.x > 0.0 && does is .Beside { menu } {
-            b.go_in(menu, d)
-            return
-        }
-    }
-    if b.focus is .None && way.y > 0.0 && b.first(i) is .Some(does) && !(b.open is .Export) {
-        b.focus = .Some(does)
-        b.stale = true
-        return
-    }
-    let to = b.panes[i].beyond(now, way)
-    if to is .None && way.x < 0.0 && b.sub.take() is .Some(m) {
-        b.focus = .Some(.Beside { menu: m })
-        b.stale = true
-        return
-    }
-    if to is .None && now is .Some(k) && way.x == 0.0 { to = b.panes[i].beyond(.None, way) }
-    let .Some(k) = to else { return }
-    b.focus = .Some(b.panes[i].taps[k].does.clone())
-    if b.panes[i].name is .Pop { b.sub = .None }
-    b.reveal(i, k)
-}
-
-priv fn Pane.beyond(p: Pane, from: Option<u64>, way: pixel.Pt) -> Option<u64> {
-    let best: Option<u64> = .None
-    let least: f32 = std.f32.MAX
-    for k in 0..p.taps.len() {
-        let t = p.taps[k]
-        if t.off || t.does is .Type { .. } { continue }
-        let far = if from is .Some(f) {
-            if k == f { continue }
-            let (a, c) = (p.taps[f].box, t.box)
-            let (ahead, aside) = if way.y != 0.0 { ((board.center(c).y - board.center(a).y) * way.y, (a.x - c.x - c.w).max(c.x - a.x - a.w).max(0.0) + (board.center(c).x - board.center(a).x).abs() * 0.01) } else { ((board.center(c).x - board.center(a).x) * way.x, (a.y - c.y - c.h).max(c.y - a.y - a.h).max(0.0)) }
-            if ahead < 4.0 || way.x != 0.0 && aside > 0.0 { continue }
-            ahead + aside * 2.0
-        } else {
-            let c = t.box
-            if way.y < 0.0 { 1.0e5 - c.y } else { c.y * 10.0 + c.x * 0.01 }
-        }
-        if far < least {
-            least = far
-            best = .Some(k)
-        }
-    }
-    best
-}
-
-priv fn Bars.enter(mut b: Bars, mut d: desk.Desk) {
-    if b.typing is .Some(.Rename) {
-        let title = b.words.trim()
-        if !title.is_empty() && title != d.shown.title { d.rename(title) }
-        b.shut()
-        return
-    }
-    let .Some(i) = b.front() else { return }
-    let at = b.focus.clone()
-    if at is .None { at = b.first(i) }
-    if at is .Some(does) {
-        if does is .Beside { menu } { b.go_in(menu, d) } else { b.press(does, mut d) }
-    }
-}
-
-priv fn Bars.first(b: Bars, pane: u64) -> Option<Do> {
-    for t in b.panes[pane].taps {
-        if t.off { continue }
-        match b.open {
-            .Canvases => if !b.words.trim().is_empty() && t.does is .Visit { .. } | .New { .. } && !(t.does is .New { .. } && b.panes[pane].taps.any({ o => o.does is .Visit { .. } })) { return .Some(t.does.clone()) }
-            .Link => if t.does is .LinkTo { .. } | .LinkNew { .. } { return .Some(t.does.clone()) }
-            .Keys => if !b.words.trim().is_empty() && t.does is .Act { .. } { return .Some(t.does.clone()) }
-            .Export => return .Some(.Save)
-            .List { .. } | .Nothing => return .None
-        }
-    }
-    .None
 }

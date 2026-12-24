@@ -143,18 +143,6 @@ priv fn Bars.entries(b: Bars, d: desk.Desk, m: Menu) -> Vec<Entry> {
     move out
 }
 
-fn Bars.first_in(b: Bars, d: desk.Desk, m: Menu) -> Option<Do> {
-    for e in b.entries(d, m) {
-        match e {
-            .Quick { all } | .Small { all } => for c in all { if !c.off { return .Some(c.does.clone()) } }
-            .One { it } => if !it.off { return .Some(it.does.clone()) }
-            .More { menu, .. } => return .Some(.Beside { menu })
-            .Rule => {}
-        }
-    }
-    .None
-}
-
 priv const WIDE: f32 = 236.0
 priv const SKIN: f32 = 6.0
 
@@ -165,7 +153,8 @@ priv fn Bars.high(b: Bars, e: Entry) -> f32 { match e { .Quick { .. } => b.quick
 priv fn Bars.menu(b: Bars, d: desk.Desk, name: Name, m: Menu, place: |f32, f32| -> pixel.Pt) -> Pane {
     let p = Pane.new(name)
     let all = b.entries(d, m)
-    let inside = name is .Pop && b.sub is .Some(_) && !b.has_side()
+    let sub = b.sub()
+    let inside = name is .Pop && sub is .Some(_) && !b.has_side()
     let full = SKIN * 2.0
     for e in all { full += b.high(e) }
     if inside { full += b.line() + 9.0 }
@@ -209,7 +198,7 @@ priv fn Bars.menu(b: Bars, d: desk.Desk, name: Name, m: Menu, place: |f32, f32| 
             .More { menu, name: n, icon } => {
                 let t = box(x, y, w, b.line())
                 let mid = y + t.h * 0.5
-                if b.sub is .Some(o) && o == menu { p.fill(t, 8.0, b.tone(0.07)) }
+                if sub is .Some(o) && o == menu { p.fill(t, 8.0, b.tone(0.07)) }
                 let ink = b.tap(mut p, Tap { does: .Beside { menu }, label: n.clone(), box: t }, .Line)
                 p.icon(icon, pixel.pt(x + 17.0, mid), b.icon_size(), ink)
                 b.say(mut p, n, x + 36.0, mid, 13.5, 0, ink)
@@ -231,9 +220,11 @@ fn Bars.has_side(b: Bars) -> bool { b.page.x >= WIDE * 2.0 + EDGE * 2.0 }
 
 priv fn Bars.near(b: Bars, x: f32, y: f32, w: f32, h: f32) -> pixel.Pt { pixel.pt(x.min(b.page.x - EDGE - w).max(EDGE).round(), y.min(b.page.y - EDGE - h).max(EDGE).round()) }
 
-fn Bars.list(b: Bars, d: desk.Desk, m: Menu) -> Pane {
-    let shown = if b.sub is .Some(s) && !b.has_side() { s } else { m }
-    if b.at is .Some(at) { return b.menu(d, .Pop, shown) { (w: f32, h: f32) -> pixel.Pt => b.near(at.x + 2.0, at.y + 2.0, w, h) } }
+fn Bars.sub(b: Bars) -> Option<Menu> { if b.here.front is .Some(f) { f.sub } else { .None } }
+
+fn Bars.list(b: Bars, d: desk.Desk, m: Menu, f: Front) -> Pane {
+    let shown = if f.sub is .Some(s) && !b.has_side() { s } else { m }
+    if f.at is .Some(at) { return b.menu(d, .Pop, shown) { (w: f32, h: f32) -> pixel.Pt => b.near(at.x + 2.0, at.y + 2.0, w, h) } }
     let from = b.anchor(.Show { open: .List(m) })
     let up = from.y > b.page.y * 0.5
     b.menu(d, .Pop, shown) { (w: f32, h: f32) -> pixel.Pt => b.near(from.x + from.w * 0.5 - w * 0.5, if up { from.y - PAD - GAP - h } else { from.y + from.h + PAD + GAP }, w, h) }
@@ -245,7 +236,7 @@ fn Bars.anchor(b: Bars, does: Do) -> pixel.Box {
 }
 
 fn Bars.beside(b: Bars, d: desk.Desk) -> Option<Pane> {
-    let m = b.sub?
+    let m = b.sub()?
     if !b.has_side() { return .None }
     let first = b.panes[b.panes.len() - 1].box
     let from = b.anchor(.Beside { menu: m })

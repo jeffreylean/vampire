@@ -94,6 +94,28 @@ fn Seat.item(s: Seat, id: str) -> board.Item { s.d.shown.copy_of(id) ?? board.It
 
 fn Seat.undos(s: Seat) -> u64 { s.d.sync.undos.len() }
 
+const SHEETS: [(Open, Option<Menu>); 14] = [
+    (.Canvases, .None), (.Export, .None), (.Keys, .None), (.Link, .None), (.List(.Thing), .None), (.List(.Thing), .Some(.Arrange)), (.List(.Thing), .Some(.Flip)), (.List(.Thing), .Some(.Style))
+    (.List(.Thing), .Some(.Link)), (.List(.Thing), .Some(.Export)), (.List(.Thing), .Some(.View)), (.List(.More), .None), (.List(.Tools), .None), (.List(.Picture), .None)
+]
+
+fn Seat.open(mut s: Seat, what: (Open, Option<Menu>)) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    s.b.show(what.0, mut s.d)
+    let _ = s.frame(16)
+    if what.1 is .Some(m) {
+        s.b.open_beside(m)
+        let _ = s.frame(16)
+    }
+}
+
+/// Another canvas in place of this one, as when a person goes Back.
+fn Seat.go(mut s: Seat, name: str, items: str) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
+    s.d = (sit(items, s.b.page.x, s.b.page.y)?).d
+    s.b.facts.name = name.clone()
+}
+
+fn Seat.front(s: Seat) -> Option<Open> { if s.b.here.front is .Some(f) { .Some(f.what) } else { .None } }
+
 fn Seat.field(s: Seat) -> str { if s.b.field() is .Some(f) { f.key.clone() } else { "" } }
 
 fn overlap(a: pixel.Box, b: pixel.Box) -> bool {

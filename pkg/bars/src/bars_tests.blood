@@ -9,7 +9,7 @@ test "every tool has a button that takes it in hand, and is on while it is there
                 let .Use { tool } = r.act else { continue }
                 let s = sit(PAIR, w, 800.0)?
                 if s.button(r.name) is .None { assert s.press("More tools") }
-                assert s.press(r.name) && s.d.tool == tool && s.is_on(r.name) && s.b.open is .Nothing
+                assert s.press(r.name) && s.d.tool == tool && s.is_on(r.name) && s.front() is .None
             }
         }
     }
@@ -103,14 +103,14 @@ test "the menu of a selection, with one beside it" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?
         s.click(s.over("a"), 2)
-        assert s.b.open is .List(.Thing) && s.d.picked.contains("a")
-        assert s.press("Arrange") && s.b.sub is .Some(.Arrange) && s.button("Bring forward") is .Some(_)
+        assert s.front() is .Some(.List(.Thing)) && s.d.picked.contains("a")
+        assert s.press("Arrange") && s.b.sub() is .Some(.Arrange) && s.button("Bring forward") is .Some(_)
         let n = s.d.shown.len()
         let to = [x.clone() for x in s.b.buttons() if x.label == "Duplicate"]
         s.click(board.center(to[to.len() - 1].box), 0)
-        assert s.b.open is .Nothing && s.d.shown.len() == n + 1
+        assert s.front() is .None && s.d.shown.len() == n + 1
         s.click(pixel.pt(640.0, 650.0), 2)
-        assert s.press("Select all") && s.d.picked.len() == n + 1 && s.b.open is .Nothing
+        assert s.press("Select all") && s.d.picked.len() == n + 1 && s.front() is .None
         s.click(pixel.pt(640.0, 650.0), 2)
         assert s.press("Take a picture") && s.wishes.contains(.Snapshot)
     }
@@ -122,14 +122,14 @@ test "a menu opens beside after a moment on its line, with the pointer or with t
         s.d.pick(["a", "b"])
         s.click(s.over("a"), 2)
         let _ = s.point(s.at("Flip"))
-        assert s.b.sub is .None && s.b.is_busy()
+        assert s.b.sub() is .None && s.b.is_busy()
         let _ = s.frame(200)
-        assert s.b.sub is .Some(.Flip) && s.press("Flip across") && s.b.open is .Nothing && s.undos() == 1
+        assert s.b.sub() is .Some(.Flip) && s.press("Flip across") && s.front() is .None && s.undos() == 1
         s.click(s.over("a"), 2)
         for _ in 0..3u64 { let _ = s.key("ArrowUp", NONE) }
-        assert s.b.focus is .Some(f) && f is .Beside { menu: .Link } && s.key("ArrowRight", NONE) && s.b.sub is .Some(.Link)
-        assert s.key("Escape", NONE) && s.b.sub is .None && s.b.open is .List(.Thing)
-        assert s.key("ArrowUp", NONE) && s.key("Enter", NONE) && s.b.sub is .Some(.Style) && s.key("Enter", NONE) && s.b.open is .Nothing && s.d.can(.PasteStyle)
+        assert s.b.lit() is .Some(f) && f.does is .Beside { menu: .Link } && s.key("ArrowRight", NONE) && s.b.sub() is .Some(.Link)
+        assert s.key("Escape", NONE) && s.b.sub() is .None && s.front() is .Some(.List(.Thing))
+        assert s.key("ArrowUp", NONE) && s.key("Enter", NONE) && s.b.sub() is .Some(.Style) && s.key("Enter", NONE) && s.front() is .None && s.d.can(.PasteStyle)
     }
 }
 
@@ -159,10 +159,10 @@ test "a press elsewhere closes a menu and does nothing else, and one on a bar do
         let s = sit(PAIR, 1280.0, 800.0)?
         s.click(s.over("a"), 2)
         s.click(s.over("b"), 0)
-        assert s.b.open is .Nothing && s.d.picked.contains("a") && !s.d.picked.contains("b")
+        assert s.front() is .None && s.d.picked.contains("a") && !s.d.picked.contains("b")
         s.click(s.over("b"), 0)
-        assert s.d.picked.contains("b") && s.press("Canvases") && s.press("Pen") && s.b.open is .Nothing && s.d.tool is .Pen
-        assert s.press("Export") && s.press("Export") && s.b.open is .Nothing
+        assert s.d.picked.contains("b") && s.press("Canvases") && s.press("Pen") && s.front() is .None && s.d.tool is .Pen
+        assert s.press("Export") && s.press("Export") && s.front() is .None
     }
 }
 
@@ -172,8 +172,8 @@ test "Escape goes back one step at a time" {
         s.d.pick(["a"])
         let _ = s.frame(16)
         assert s.press("Shelf") && s.press("Find") && s.type("ball") && s.press("Canvases") && s.press("What to do with Plan for the week") && s.press("Trash")
-        assert s.key("Escape", NONE) && !s.b.going && s.key("Escape", NONE) && s.b.open is .Nothing && s.b.hunt is .Some(_)
-        assert s.key("Escape", NONE) && s.b.hunt is .None && s.b.shelf
+        assert s.key("Escape", NONE) && s.button("Move") is .None && s.key("Escape", NONE) && s.front() is .None && s.b.is_hunting()
+        assert s.key("Escape", NONE) && !s.b.is_hunting() && s.b.shelf
         assert s.d.picked.len() > 0 && !s.key("Escape", NONE) && s.d.picked.len() == 0 && s.b.shelf
         assert s.key("Escape", NONE) && !s.b.shelf && !s.key("Escape", NONE)
     }
@@ -225,8 +225,8 @@ test "whatever a finger can press is as large as a finger" {
             s.b.facts.shelf = .Some(board_with(PAIR)?)
             s.d.pick(["a", "b", "w"])
             s.b.low = true
-            for open in [Open.Nothing, .Canvases, .Link, .Export, .Keys, .List(.Thing), .List(.Arrange)] {
-                s.b.show(open, s.d)
+            for open in [Option<Open>.None, .Some(.Canvases), .Some(.Link), .Some(.Export), .Some(.Keys), .Some(.List(.Thing)), .Some(.List(.Arrange))] {
+                if open is .Some(what) { s.b.show(what, mut s.d) }
                 let _ = s.frame(16)
                 for p in s.b.panes { for t in p.taps { assert t.does is .Stand || t.box.w > 43.9 && t.box.h > 43.9 } }
             }

@@ -5,7 +5,7 @@ test "the list of canvases: open, make, find, copy, and trash after a question" 
         let s = sit(PAIR, 1280.0, 800.0)?
         assert s.press("Canvases") && s.wishes.contains(.List) && s.field() == "canvas" && s.button("Bats") is .Some(b) && b.on
         assert s.button("Shelf") is .Some(_) && s.button("What to do with Shelf") is .None && s.button("What to do with Untitled") is .Some(_)
-        assert s.press("Plan for the week") && s.wishes.contains(.Open { name: "week" }) && s.b.open is .Nothing
+        assert s.press("Plan for the week") && s.wishes.contains(.Open { name: "week" }) && s.front() is .None
         assert s.press("Canvases") && s.press("New canvas") && s.wishes.contains(.Make { title: "", link: false })
         s.wishes = []
         assert s.press("Canvases") && s.type("WEEK") && s.button("Bats") is .None && s.key("Enter", NONE) && s.wishes.contains(.Open { name: "week" })
@@ -22,8 +22,8 @@ test "renaming the open canvas" {
         let s = sit(PAIR, 1280.0, 800.0)?
         assert s.press("Canvases") && s.press("What to do with Bats") && s.press("Rename")
         assert s.b.field() is .Some(f) && f.key == "rename" && f.text == "Bats" && s.type("Owls") && s.d.shown.title == "Bats"
-        assert s.key("Escape", NONE) && s.d.shown.title == "Bats" && s.b.open is .Canvases && s.field() == "canvas"
-        assert s.press("What to do with Bats") && s.press("Rename") && s.type(" Owls ") && s.key("Enter", NONE) && s.d.shown.title == "Owls" && s.b.open is .Nothing
+        assert s.key("Escape", NONE) && s.d.shown.title == "Bats" && s.front() is .Some(.Canvases) && s.field() == "canvas"
+        assert s.press("What to do with Bats") && s.press("Rename") && s.type(" Owls ") && s.key("Enter", NONE) && s.d.shown.title == "Owls" && s.front() is .None
     }
 }
 
@@ -39,7 +39,7 @@ test "finding goes to each in turn, and Escape back to where it was" {
         assert s.key("Enter", desk.Mods { shift: true, alt: false, cmd: false }) && s.d.picked.items() != first && s.press("The next") && s.d.picked.items() == first
         let _ = s.frame(1000)
         assert s.type("nobody") && s.button("The next") is .Some(n) && n.off
-        assert s.key("Escape", NONE) && s.b.hunt is .None
+        assert s.key("Escape", NONE) && !s.b.is_hunting()
         let _ = s.frame(1000)
         assert s.d.view.k == was.k && s.d.view.cam == was.cam && s.d.picked.len() == 0 && s.b.field() is .None
         assert s.press("Find") && s.type("ball") && s.press("Stop looking") && s.d.picked.contains("b")
@@ -51,7 +51,7 @@ test "linking to an address, to a canvas, to a new one, and to nothing" {
         let s = sit(PAIR, 1280.0, 1000.0)?
         s.d.pick(["a"])
         let _ = s.frame(16)
-        assert s.press("Add a link…") && s.field() == "link" && s.type("example.com/bats") && s.key("Enter", NONE) && s.item("a").link == "https://example.com/bats" && s.b.open is .Nothing
+        assert s.press("Add a link…") && s.field() == "link" && s.type("example.com/bats") && s.key("Enter", NONE) && s.item("a").link == "https://example.com/bats" && s.front() is .None
         assert s.press("Change the link…") && s.b.field() is .Some(f) && f.text == "https://example.com/bats" && s.type("week") && s.press("Plan for the week") && s.item("a").link == "canvas:week"
         assert s.press("Change the link…") && s.b.field() is .Some(g) && g.text.is_empty() && s.press("Remove the link") && s.item("a").link.is_empty()
         assert s.press("Add a link…") && s.type("Caves") && s.press("New canvas “Caves”") && s.wishes.contains(.Make { title: "Caves", link: true })
@@ -118,7 +118,7 @@ test "saving a file and copying a picture" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?
         assert s.press("Export") && s.button("Selection") is .Some(x) && x.off && s.press("SVG") && s.press("Night colours") && s.press("Save SVG")
-        assert s.wishes.contains(.Save { as: .Svg, picked: false, dark: true }) && s.b.open is .Nothing
+        assert s.wishes.contains(.Save { as: .Svg, picked: false, dark: true }) && s.front() is .None
         s.d.pick(["a"])
         let _ = s.frame(16)
         assert s.press("Export") && s.is_on("Selection") && s.is_on("Day colours") && s.press("Copy as a picture") && s.wishes.contains(.CopyPicture { picked: true, dark: false })
@@ -132,10 +132,10 @@ test "saving a file and copying a picture" {
 test "the keys are found by name and by key, and do what they say" {
     provide { std.sys.Clock.Test } {
         let s = sit(PAIR, 1280.0, 800.0)?
-        assert !s.key("?", desk.Mods { shift: true, alt: false, cmd: false }) && s.b.open is .Keys && s.field() == "keys" && s.button("Nudge left") is .Some(_)
-        assert s.type("high") && s.button("Nudge left") is .None && s.key("Enter", NONE) && s.d.tool is .Highlighter && s.b.open is .Nothing
+        assert !s.key("?", desk.Mods { shift: true, alt: false, cmd: false }) && s.front() is .Some(.Keys) && s.field() == "keys" && s.button("Nudge left") is .Some(_)
+        assert s.type("high") && s.button("Nudge left") is .None && s.key("Enter", NONE) && s.d.tool is .Highlighter && s.front() is .None
         assert s.press("Keys") && s.type("⌘a") && s.press("Select all") && s.d.picked.len() == 3
-        assert s.press("Keys") && s.press("Close") && s.b.open is .Nothing
+        assert s.press("Keys") && s.press("Close") && s.front() is .None
     }
 }
 
@@ -144,8 +144,8 @@ test "Tab goes around in a sheet, and Enter presses" {
         let s = sit(PAIR, 1280.0, 800.0)?
         assert s.press("Export")
         let n = s.b.panes[s.b.panes.len() - 1].taps.len()
-        for _ in 0..n - 1 { assert s.key("Tab", NONE) && s.b.focus is .Some(_) }
-        assert s.b.focus is .Some(f) && f is .Save
+        for _ in 0..n - 1 { assert s.key("Tab", NONE) && s.b.lit() is .Some(_) }
+        assert s.b.lit() is .Some(f) && f.does is .Save
         assert s.key("Tab", desk.Mods { shift: true, alt: false, cmd: false }) && s.key("Enter", NONE) && s.wishes[s.wishes.len() - 1] is .CopyPicture { .. }
         assert s.press("Canvases") && s.field() == "canvas" && s.key("Tab", NONE) && s.field().is_empty() && s.key("Tab", desk.Mods { shift: true, alt: false, cmd: false }) && s.field() == "canvas"
     }

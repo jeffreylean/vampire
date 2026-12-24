@@ -88,28 +88,18 @@ pub struct Bars {
     panes: Vec<Pane>
     seen: Seen
     stale: bool
-    open: Open
-    at: Option<pixel.Pt>
-    sub: Option<Menu>
-    soon: Option<(Menu, f64)>
-    hunt: Option<Hunt>
+    here: Here
     shelf: bool
     low: bool
-    typing: Option<Blank>
-    words: str
-    row: str
-    going: bool
     file: File
     some: bool
     night: bool
     note: Option<Note>
     late: Option<f64>
-    held: Option<Held>
     ours: Vec<u32>
     outside: Vec<u32>
     over: Option<Name>
     hover: Option<Do>
-    focus: Option<Do>
     tip: Option<Hint>
     rolls: [f32; 4]
     panel_high: f32
@@ -125,14 +115,6 @@ struct Seen {
     link: Link, dark: bool, touch: bool, name: str, minute: u64
 }
 
-@derive(Copy, Eq, Show)
-enum Open { Nothing, Canvases, Export, Keys, Link, List { menu: Menu } }
-
-@derive(Copy, Eq, Show)
-enum Blank { Find, Canvas, Rename, Link, Keys }
-
-struct Hunt { text: str, hits: Vec<str>, at: u64, view: pixel.View, picked: Vec<str> }
-
 struct Note { text: str, until: f64 }
 
 struct Hint { does: Do, since: f64, up: bool }
@@ -147,8 +129,8 @@ pub fn Bars.new() -> Bars {
         facts: Facts {}, wishes: [], page: pixel.pt(1280.0, 800.0), now: 0.0, minute: 0, palette: look.Palette.of(false), measure: pixel.Measure.even()
         panes: [], stale: true
         seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, grid: false, snap: false, grid_snap: false, link: .Live, dark: false, touch: false, name: "", minute: 0 }
-        open: .Nothing, at: .None, sub: .None, soon: .None, hunt: .None, shelf: false, low: false, typing: .None, words: "", row: "", going: false
-        file: .Png, some: false, night: false, note: .None, late: .None, held: .None, ours: [], outside: [], over: .None, hover: .None, focus: .None, tip: .None
+        here: Here.new(""), shelf: false, low: false
+        file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], over: .None, hover: .None, tip: .None
         rolls: [0.0; 4], panel_high: 0.0, samples: Samples.none(), things: Things.none(), listed: []
     }
 }
@@ -157,6 +139,7 @@ pub fn Bars.new() -> Bars {
 /// for both. While there is a `Bars.field`, keys not taken here are the browser's, not the desk's.
 pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { std.sys.Clock } {
     b.now = desk.now_ms()
+    b.arrive()
     match e {
         .Down { id, by, button, at, .. } => b.down(id, by is .Touch, button, at, mut d)
         .Move { id, at, .. } => b.motion(id, at, mut d)
@@ -168,7 +151,7 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
             }
             if !b.ours.contains(id) { return false }
             b.ours.retain { x => x != id }
-            if b.held is .Some(h) && h.id == id { b.let_go(mut d) }
+            if b.here.held is .Some(h) && h.id == id { b.let_go(mut d) }
             true
         }
         .Leave => {
@@ -176,12 +159,8 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
             false
         }
         .Wheel { at, dy, mods, .. } => b.wheel(at, dy, mods)
-        .Key { key, mods, .. } => b.key(key, mods, mut d)
-        .Words { text } => {
-            if b.typing is .None { return false }
-            b.typed(text, mut d)
-            true
-        }
+        .Key { key, code, mods } => b.key(key, code, mods, mut d)
+        .Words { text } => b.typed(text, mut d)
         .Blur => {
             b.hush()
             false
@@ -199,22 +178,23 @@ pub fn Bars.feed(mut b: Bars, e: desk.Event, mut d: desk.Desk) -> bool needs { s
 /// can do comes out as a wish.
 pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Clock } {
     b.now = desk.now_ms()
+    b.arrive()
     b.stale = true
     match a {
         .Do { act } => match act {
             .Cut => b.wishes.push(.Cut)
             .Copy => b.wishes.push(.Copy)
             .Paste => b.wishes.push(.Paste)
-            .Link => b.show(.Link, d)
-            .Help => b.show(.Keys, d)
+            .Link => b.show(.Link, mut d)
+            .Help => b.show(.Keys, mut d)
             .Search => b.search(mut d)
             .Shelf => b.show_shelf(!b.shelf)
             _ => {}
         }
         .Open { link } => b.wishes.push(.Follow { link: link.clone() })
         .Menu { at } => {
-            b.show(.List(.Thing), d)
-            b.at = .Some(at)
+            b.show(.List(.Thing), mut d)
+            b.in_front() { mut f => f.at = .Some(at) }
         }
         .Refused { why } => b.note = .Some(Note { text: "That change couldn’t be kept, and was undone: $why", until: b.now + 9000.0 })
     }
@@ -223,6 +203,7 @@ pub fn Bars.ask(mut b: Bars, a: desk.Ask, mut d: desk.Desk) needs { std.sys.Cloc
 /// Lay out again if anything shown here has changed. Answers the part of the page to draw again.
 pub fn Bars.tick(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys.Clock } {
     b.now = desk.now_ms()
+    b.arrive()
     b.wait()
     if b.lists() { b.minute = (std.sys.Clock.wall().ns / MINUTE).to_u64() }
     if !b.stale && b.is_same(d) { return .None }
@@ -239,7 +220,7 @@ pub fn Bars.tick(mut b: Bars, d: desk.Desk) -> Option<pixel.Box> needs { std.sys
 
 /// Whether anything here moves by itself, so that `tick` is needed at the next frame too.
 pub fn Bars.is_busy(b: Bars) -> bool {
-    b.stale || b.soon is .Some(_) || b.note is .Some(_) || b.tip is .Some(h) && !h.up || b.late is .Some(since) && b.now - since < LATE + 50.0
+    b.stale || b.here.front is .Some(f) && f.soon is .Some(_) || b.note is .Some(_) || b.tip is .Some(h) && !h.up || b.late is .Some(since) && b.now - since < LATE + 50.0
 }
 
 /// Draw everything, inside the surface's clip, at `dpr` pixels to a CSS pixel. `tick` doesn't know when a picture arrives:
@@ -258,7 +239,7 @@ pub fn Bars.sides(b: Bars) -> (f32, f32, f32, f32) {
 
 /// The pointer to show while it is over the bars; none while it isn't.
 pub fn Bars.cursor(b: Bars) -> Option<desk.Cursor> {
-    if b.held is .Some(h) { return .Some(if h.grab is .Thing { .. } && h.moved { .Grabbing } else if h.grab is .Nothing | .Roll { .. } { .Plain } else { .Press }) }
+    if b.here.held is .Some(h) { return .Some(if h.grab is .Thing { .. } && h.moved { .Grabbing } else if h.grab is .Nothing | .Roll { .. } { .Plain } else { .Press }) }
     if b.over is .None { return .None }
     .Some(match b.hover {
         .Some(does) => match does { .Type { .. } => .Text, .Take { .. } => .Grab, _ => .Press }
@@ -267,7 +248,7 @@ pub fn Bars.cursor(b: Bars) -> Option<desk.Cursor> {
 }
 
 pub fn Bars.field(b: Bars) -> Option<Field> {
-    let on = b.typing?
+    let on = b.typing()?
     for p in b.panes {
         for t in p.taps {
             if !(t.does is .Type { blank } && blank == on) { continue }
@@ -309,9 +290,7 @@ priv fn Bars.wait(mut b: Bars) {
         b.tip = .Some(h.clone())
         b.stale = true
     }
-    if b.soon is .Some(s) && b.now - s.1 > 140.0 {
-        b.open_beside(s.0)
-    }
+    if b.here.front is .Some(f) && f.soon is .Some(s) && b.now - s.1 > 140.0 { b.open_beside(s.0) }
 }
 
 fn Bars.is_late(b: Bars) -> bool { b.late is .Some(since) && b.now - since >= LATE }
@@ -322,7 +301,7 @@ priv fn percent(d: desk.Desk) -> u32 { (d.view.k * 100.0).round().to_u32() }
 
 priv const MINUTE: i64 = 60_000_000_000
 
-priv fn Bars.lists(b: Bars) -> bool { b.open is .Canvases | .Link }
+priv fn Bars.lists(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Canvases | .Link }
 
 priv fn Bars.is_same(b: Bars, d: desk.Desk) -> bool {
     let s = b.seen

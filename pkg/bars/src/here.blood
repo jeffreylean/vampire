@@ -1,0 +1,91 @@
+/// What the bars remember of the canvas that is open, and what is in front of it.
+namespace bars
+
+struct Here { canvas: str, front: Option<Front>, keys: Keys, hunt: Option<Hunt>, held: Option<Held> }
+
+struct Front {
+    what: Open
+    at: Option<pixel.Pt>
+    sub: Option<Menu>
+    soon: Option<(Menu, f64)>
+    field: Option<Blank>
+    on: Option<Spot>
+    words: str
+    row: str
+    going: bool
+}
+
+@derive(Copy, Eq, Show)
+enum Open { Canvases, Export, Keys, Link, List { menu: Menu } }
+
+@derive(Copy, Eq, Show)
+enum Blank { Find, Canvas, Rename, Link, Keys }
+
+/// Where the keys go while nothing is in front.
+@derive(Copy, Eq)
+enum Keys { Canvas, Search }
+
+@derive(Eq, Show)
+struct Spot { pane: Name, does: Do }
+
+struct Hunt { text: str, hits: Vec<str>, at: u64, view: pixel.View, picked: Vec<str> }
+
+fn Here.new(canvas: str) -> Here { Here { canvas: canvas.clone(), front: .None, keys: .Canvas, hunt: .None, held: .None } }
+
+fn Bars.arrive(mut b: Bars) {
+    if b.here.canvas == b.facts.name { return }
+    b.here = Here.new(b.facts.name)
+    b.stale = true
+}
+
+fn Bars.keys_to(mut b: Bars, to: Keys) {
+    if b.here.keys == to { return }
+    b.here.keys = to
+    b.stale = true
+}
+
+fn Bars.is_open(b: Bars, what: Open) -> bool { b.here.front is .Some(f) && f.what == what }
+
+fn Bars.is_list(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .List { .. } }
+
+fn Bars.is_hunting(b: Bars) -> bool { b.here.hunt is .Some(_) }
+
+fn Bars.in_front(mut b: Bars, change: |mut Front| -> ()) {
+    let .Some(was) = b.here.front.take() else { return }
+    let f = move was
+    change(mut f)
+    b.here.front = .Some(move f)
+    b.stale = true
+}
+
+fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
+    b.shut()
+    b.hush()
+    if !d.is_dragging() { d.finish() }
+    let f = Front { what, at: .None, sub: .None, soon: .None, field: .None, on: .None, words: "", row: "", going: false }
+    let field: Option<Blank> = if b.facts.touch && !(what is .Link) { .None } else { what.field() }
+    b.rolls[roll_of(.Pop)] = 0.0
+    b.stale = true
+    match what {
+        .Canvases => b.wishes.push(.List)
+        .Link => {
+            b.wishes.push(.List)
+            if d.only_picked() is .Some(i) && !i.link.starts_with("canvas:") { f.words = i.link.clone() }
+        }
+        .Export => {
+            b.some = d.picked.len() > 0
+            b.night = b.facts.dark
+        }
+        .Keys | .List { .. } => {}
+    }
+    f.field = field
+    b.here.front = .Some(move f)
+}
+
+priv fn Open.field(o: Open) -> Option<Blank> { match o { .Canvases => .Some(.Canvas), .Link => .Some(.Link), .Keys => .Some(.Keys), .Export | .List { .. } => .None } }
+
+fn Bars.shut(mut b: Bars) {
+    if b.here.front.take() is .None { return }
+    b.hover = .None
+    b.stale = true
+}

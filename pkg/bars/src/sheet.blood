@@ -1,14 +1,14 @@
 namespace bars
 
 fn Bars.popup(b: Bars, d: desk.Desk) -> Option<Pane> {
-    match b.open {
-        .Nothing => .None
-        .Canvases => .Some(b.canvases(d))
-        .Export => .Some(b.exporting(d))
-        .Keys => .Some(b.keys(d))
-        .Link => .Some(b.linking(d))
-        .List { menu } => .Some(b.list(d, menu))
-    }
+    let f = b.here.front?
+    .Some(match f.what {
+        .Canvases => b.canvases(d, f)
+        .Export => b.exporting(d)
+        .Keys => b.keys(d, f)
+        .Link => b.linking(d, f)
+        .List { menu } => b.list(d, menu, f)
+    })
 }
 
 fn Blank.names(k: Blank) -> (str, str) {
@@ -22,8 +22,8 @@ fn Blank.names(k: Blank) -> (str, str) {
 }
 
 fn Bars.typed_so_far(b: Bars, k: Blank) -> str {
-    if k is .Find { return if b.hunt is .Some(h) { h.text.clone() } else { "" } }
-    if (b.typing is .Some(.Rename)) == (k is .Rename) { b.words.clone() } else { "" }
+    if k is .Find { return if b.here.hunt is .Some(h) { h.text.clone() } else { "" } }
+    if b.here.front is .Some(f) && (f.field is .Some(.Rename)) == (k is .Rename) { f.words.clone() } else { "" }
 }
 
 fn field_box(at: pixel.Box, k: Blank) -> pixel.Box {
@@ -32,11 +32,11 @@ fn field_box(at: pixel.Box, k: Blank) -> pixel.Box {
 }
 
 priv fn Bars.blank(b: Bars, mut p: Pane, k: Blank, at: pixel.Box) {
-    let on = b.typing is .Some(o) && o == k
+    let on = b.typing() is .Some(o) && o == k
     let c = b.palette
     let _ = b.tap(mut p, Tap { does: .Type { blank: k }, label: k.names().1.clone(), box: at }, .Bare)
     p.fill(at, 8.0, b.tone(if c.dark { 0.08 } else { 0.05 }))
-    if on { p.ring(at, 8.0, 1.5, if b.focus is .None { c.accent } else { b.tone(0.2) }) }
+    if on { p.ring(at, 8.0, 1.5, if b.here.front is .Some(f) && f.on is .Some(_) { b.tone(0.2) } else { c.accent }) }
     if !(k is .Rename) { p.icon(.Find, pixel.pt(at.x + 17.0, at.y + at.h * 0.5), 16.0, c.muted) }
     if on { return }
     let words = b.typed_so_far(k)
@@ -74,7 +74,7 @@ priv fn Bars.new_name(b: Bars, w: f32) -> (str, str) {
     (b.cut("New canvas “$words”", 13.5, 0, w), words.clone())
 }
 
-priv fn Bars.canvases(b: Bars, d: desk.Desk) -> Pane {
+priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let p = Pane.new(.Pop)
     let c = b.palette
     let w = (b.page.x - EDGE * 2.0).min(if b.narrow() { 420.0 } else { 344.0 })
@@ -87,7 +87,7 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk) -> Pane {
     let line = b.line() + 4.0
     let t = box(x + pad, y, inner, line)
     let all = b.matching()
-    let first = if b.typed_so_far(.Canvas).trim().is_empty() || b.focus is .Some(_) { all.len() + 1 } else { 0 }
+    let first = if b.typed_so_far(.Canvas).trim().is_empty() || f.on is .Some(_) { all.len() + 1 } else { 0 }
     if first == all.len() { p.fill(t, 8.0, b.tone(0.07)) }
     let ink = b.tap(mut p, Tap { does: .New { title }, label: new.clone(), box: t }, .Line)
     p.icon(.Plus, pixel.pt(t.x + 17.0, y + line * 0.5), b.icon_size(), ink)
@@ -97,7 +97,7 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk) -> Pane {
     y += 1.0
     let (row, more) = (if b.facts.touch { 56.0f32 } else { 48.0 }, b.line() + 8.0)
     let full: f32 = pad * 2.0 - 4.0 + if all.len() == 0 { 52.0 } else { 0.0 }
-    for a in all { full += row + if a.name == b.row { more } else { 0.0 } }
+    for a in all { full += row + if a.name == f.row { more } else { 0.0 } }
     let h = full.min(b.page.y - EDGE - y)
     let by = rolled(b.rolls[2], full, h)
     p.rolls(true)
@@ -110,7 +110,7 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk) -> Pane {
         let dots = b.line()
         let t = box(x + pad, y, inner - dots - 2.0, row)
         let name = if open && !d.shown.title.trim().is_empty() { d.shown.title.clone() } else { title_of(a) }
-        if open && b.typing is .Some(.Rename) {
+        if open && f.field is .Some(.Rename) {
             b.blank(mut p, .Rename, box(t.x + 28.0, y + (row - b.field_high()) * 0.5, inner - 28.0, b.field_high()))
             p.fill(box(t.x + 13.0, y + row * 0.5 - 4.0, 8.0, 8.0), 4.0, c.accent)
             y += row
@@ -122,12 +122,12 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk) -> Pane {
         b.say(mut p, b.cut(name, 13.5, if open { 1 } else { 0 }, t.w - 44.0), t.x + 36.0, y + row * 0.5 - 8.0, 13.5, if open { 1 } else { 0 }, ink)
         let when = ago(b.minute * 60_000, a.changed)
         b.say(mut p, "${if open { "Open" } else { "Changed $when" }}  ·  ${things(if open { d.shown.len() } else { a.items })}", t.x + 36.0, y + row * 0.5 + 9.0, 11.5, 0, c.muted)
-        let on = b.row == a.name
+        let on = f.row == a.name
         b.icon_tap(mut p, .More, Tap { does: .Row { name: a.name.clone() }, label: "What to do with $name", box: box(t.x + t.w + 2.0, y + (row - dots) * 0.5, dots, dots), on }, .Choice)
         y += row
         if !on { continue }
         let (bx, bh) = (t.x + 34.0, b.line())
-        if b.going {
+        if f.going {
             b.say(mut p, "Move it to the trash?", bx + 2.0, y + bh * 0.5, 13.0, 0, c.text)
             let cw = b.worded(mut p, .Trash { name: a.name.clone() }, "Move", x + pad + inner, y, bh, .Main, true)
             let _ = b.worded(mut p, .KeepIt, "Keep", x + pad + inner - cw - 6.0, y, bh, .Quiet, true)
@@ -155,7 +155,7 @@ priv fn Bars.worded(b: Bars, mut p: Pane, does: Do, word: str, x: f32, y: f32, h
 
 priv fn Bars.middle(b: Bars, w: f32) -> pixel.Pt { pixel.pt(((b.page.x - w) * 0.5).round(), (EDGE + b.side() + PAD * 2.0 + GAP).max((b.page.y * 0.12).round())) }
 
-priv fn Bars.linking(b: Bars, d: desk.Desk) -> Pane {
+priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let p = Pane.new(.Pop)
     let c = b.palette
     let w = (b.page.x - EDGE * 2.0).min(420.0)
@@ -167,7 +167,7 @@ priv fn Bars.linking(b: Bars, d: desk.Desk) -> Pane {
     b.blank(mut p, .Link, box(at.x + pad, at.y + 40.0, inner, b.field_high()))
     let y = at.y + 40.0 + b.field_high() + 6.0
     let from = y
-    let words: str = b.words.trim()
+    let words: str = f.words.trim()
     let web = is_web(words)
     let list: Vec<(Do, Icon, str, str)> = []
     if web { list.push((.LinkTo { to: words.clone(), title: words.clone() }, .Open, b.cut(words, 13.5, 0, inner - 130.0), "Web address")) } else {
@@ -192,7 +192,7 @@ priv fn Bars.linking(b: Bars, d: desk.Desk) -> Pane {
     for i in 0..list.len() {
         let (does, icon, name, more) = list[i].clone()
         let t = box(at.x + pad, y, inner, line)
-        if first == i && b.focus is .None { p.fill(t, 8.0, b.tone(0.07)) }
+        if first == i && f.on is .None { p.fill(t, 8.0, b.tone(0.07)) }
         let ink = b.tap(mut p, Tap { does: move does, label: name.clone(), box: t }, .Line)
         p.icon(icon, pixel.pt(t.x + 17.0, y + line * 0.5), b.icon_size(), if icon is .Tick { c.accent } else { ink })
         b.say(mut p, name, t.x + 36.0, y + line * 0.5, 13.5, 0, ink)
@@ -250,14 +250,14 @@ priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     move p
 }
 
-priv fn Bars.keys(b: Bars, d: desk.Desk) -> Pane {
+priv fn Bars.keys(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let p = Pane.new(.Pop)
     let c = b.palette
     let columns: u64 = if b.page.x >= 960.0 { 3 } else if b.page.x >= 640.0 { 2 } else { 1 }
     let w = (b.page.x - EDGE * 2.0).min(306.0 * columns.to_f32() + (if columns == 1 { 114.0 } else { 24.0 }))
     let at = b.middle(w)
     let pad = 12.0
-    let what = desk.folded(b.words.trim())
+    let what = desk.folded(f.words.trim())
     let line = if b.facts.touch { 44.0f32 } else { 28.0 }
     b.say(mut p, "Keys", at.x + pad + 4.0, at.y + 27.0, 15.0, 1, c.text)
     let side = b.side()
@@ -308,7 +308,7 @@ priv fn Bars.keys(b: Bars, d: desk.Desk) -> Pane {
 }
 
 fn Bars.finder(b: Bars, left: f32, right: f32, under: f32, aside: f32) -> Option<Pane> {
-    let h = b.hunt?
+    let h = b.here.hunt?
     let p = Pane.new(.Find)
     let side = b.side()
     let between = right - left >= 330.0

@@ -295,7 +295,7 @@ priv fn Bars.slider(b: Bars, mut f: Flow, name: str, field: board.Field, l: desk
     }
     if !mixed {
         let x = from + (to - from) * along(field, v)
-        let held = b.held is .Some(h) && h.grab is .Slide { field: g, .. } && g == field
+        let held = b.here.held is .Some(h) && h.grab is .Slide { field: g, .. } && g == field
         let r = if held { THUMB + 1.0 } else { THUMB }
         let knob = box(x - r, mid - r, r * 2.0, r * 2.0)
         f.p.mark(.Shade { box: round(box(knob.x, knob.y + 1.5, knob.w, knob.h), r), hid: round(knob, r), blur: 5.0, color: c.shadow, alpha: 0.3 })
