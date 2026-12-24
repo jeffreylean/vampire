@@ -133,7 +133,7 @@ pub fn Desk.paste(mut d: Desk, text: str) {
     let words = text.trim().replace("\r\n", "\n")
     i.text = cut_at(words, board.TEXT_MAX.to_u64())
     if i.text.len() < words.len() { d.asks.push(cut_short("A text", board.TEXT_MAX.to_u64())) }
-    if is_address(words) { i.link = move words }
+    if words.contains("://") && is_word(words) && read_link(words) is .Link { to, .. } { i.link = "$to" }
     if i.fit(d.shown.measure).w > 640.0 { i.w = 640.0 }
     d.put_one(move i)
 }
@@ -145,8 +145,6 @@ pub fn Desk.put_from(mut d: Desk, b: board.Board, ids: Vec<str>, at: pixel.Pt) {
     d.put_new(d.renew(lifted(b, ids, ""), ""), board.from_to(board.center(box), at))
 }
 
-priv fn is_address(s: str) -> bool { (s.starts_with("https://") || s.starts_with("http://")) && s.len() <= 2000 && !s.contains(" ") && !s.contains("\n") }
-
 /// Put a picture the page has uploaded on the canvas, no larger than half of what is seen.
 pub fn Desk.place_image(mut d: Desk, src: str, w: f32, h: f32) {
     let i = d.styled(.Image)
@@ -157,13 +155,18 @@ pub fn Desk.place_image(mut d: Desk, src: str, w: f32, h: f32) {
     d.put_one(move i)
 }
 
-/// Link the selection to an address or to `canvas:<name>`, or take its link away with "". With
+/// Link the selection to what `read_link` makes of this, or take its link away with "". With
 /// nothing selected, a card called `title` is put down for it.
 pub fn Desk.set_link(mut d: Desk, link: str, title: str) {
-    let to = link.trim()
-    if !(to.is_empty() || to.starts_with("canvas:") || to.starts_with("http://") || to.starts_with("https://")) { to = "https://$to" }
+    let none = link.trim().is_empty()
+    let to = match read_link(link) {
+        .Link { to, .. } => "$to"
+        .Words if none => ""
+        .Words => return d.asks.push(.Refused { why: "\"${link.trim()}\" isn't an address" })
+        .Refused { why } => return d.asks.push(.Refused { why: why.clone() })
+    }
     if d.picked.len() == 0 {
-        if to.is_empty() { return }
+        if none { return }
         let i = d.styled(.Card)
         i.text = title.clone()
         i.link = move to
