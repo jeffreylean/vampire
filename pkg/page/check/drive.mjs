@@ -181,7 +181,7 @@ const parts = {
   },
 
   async words(s, b) {
-    const { t, name } = await canvas(s, b, [{ id: "a", x: 100, y: 100 }, { id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: "Title here\nA body that is long enough to go on to a second line" }, { id: "n", kind: "note", x: 760, y: 100, w: 180, h: 160, text: "A note, turned a little", turn: 0.3 }, { id: "p", kind: "text", x: 100, y: 360, w: undefined, h: undefined, text: "Plain words, 漢字 and 🙂 too" }])
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 100, y: 100 }, { id: "c", kind: "card", x: 420, y: 100, w: 240, h: undefined, text: "Title here\nA body that is long enough to go on to a second line" }, { id: "n", kind: "note", x: 760, y: 100, w: 180, h: 160, text: "A note, turned a little", turn: 0.3 }, { id: "p", kind: "text", x: 100, y: 360, w: undefined, h: undefined, text: "Plain words, 漢字 and 🙂 too" }, { id: "w", kind: "text", x: 760, y: 360, w: 186, h: undefined, text: "All  gaps  here  are  two  spaces  wide,  also  where  a  line  folds" }])
     const text = (id, want) => has(s, name, all => all.find(i => i.id === id).text === want, `${id} to say ${want}`)
     // How far a picture has to be moved to be most like another, in the pixels of the screen.
     const shift = (...two) => t.eval(async two => {
@@ -221,6 +221,7 @@ const parts = {
     await stay("c", 520, 150, [430, 108, 220, 70])
     await stay("p", 150, 370, [90, 350, 240, 40])
     await stay("n", 850, 180, [780, 120, 140, 120])
+    await stay("w", 800, 375, [750, 350, 200, 140])
 
     await t.double(200, 160)
     await t.type("One")
