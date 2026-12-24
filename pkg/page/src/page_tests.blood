@@ -203,7 +203,7 @@ fn World.start(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, s
     w.at_hand.clear()
     w.p = Page.new()
     let _ = w.p.tell(.Size { w: 1200.0, h: 800.0, wide: 120, high: 80, dpr: 0.1 })
-    let _ = w.p.tell(.Open { name: name.clone(), dark: false })
+    let _ = w.p.tell(.Open { name: name.clone(), dark: false, keeps: true })
     w.listen()
 }
 

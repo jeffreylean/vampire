@@ -489,6 +489,20 @@ const parts = {
     return u
   },
 
+  // A browser that is set to keep nothing for any site.
+  async blocked(s) {
+    const profile = folder()
+    mkdirSync(join(profile, "Default"))
+    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ profile: { default_content_setting_values: { cookies: 2 } } }))
+    const t = await tab(await browse(`--user-data-dir=${profile}`), s.url)
+    assert(await t.eval(() => { try { return !localStorage } catch { return true } }))
+    await until("the page to say so", () => t.eval(() => /lets the page keep nothing/.test(document.getElementById("say").textContent)))
+    await t.key("r")
+    await t.drag(100, 100, 200, 200)
+    await one(s, await t.name(), i => i.kind === "rect")
+    return t
+  },
+
   // A canvas that isn't at hand can't be read without the server, and says so.
   async away(s, b) {
     const { t, name } = await canvas(s, b, [{ id: "a", fill: "solid" }]), other = await s.post("/api/canvases", { title: "Other" })

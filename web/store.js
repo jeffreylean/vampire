@@ -10,15 +10,20 @@ const done = asked => new Promise((yes, no) => {
   asked.onerror = () => no(asked.error)
 })
 
+/** Answers whether this browser keeps anything: it may be set not to. */
 export async function open() {
-  const asked = indexedDB.open('vampire', 1)
-  asked.onupgradeneeded = () => asked.result.createObjectStore(LINES)
-  db = await done(asked)
+  try {
+    const asked = indexedDB.open('vampire', 1)
+    asked.onupgradeneeded = () => asked.result.createObjectStore(LINES)
+    db = await done(asked)
+  } catch {}
+  return !!db
 }
 
 // What is asked for in one go is kept in one go.
 let changes = []
 export function change(c) {
+  if (!db) return
   if (!changes.length) queueMicrotask(keep)
   changes.push(c)
 }
@@ -60,6 +65,7 @@ const for_life = () => new Promise(() => {})
 const known = new Set()
 
 export async function hold(page) {
+  if (!db) return
   known.add(page)
   const pages = new BroadcastChannel('pages')
   pages.onmessage = e => inherit(e.data)

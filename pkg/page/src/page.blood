@@ -58,8 +58,9 @@ struct Seat {
 /// What the browser tells the page.
 @derive(std.Json)
 pub enum News {
-    /// The fonts are in. `name` is the canvas in the address, and `dark` the system's light.
-    Open { name: str, dark: bool }
+    /// The fonts are in. `name` is the canvas in the address, `dark` the system's light, and `keeps`
+    /// whether the browser lets the page keep anything.
+    Open { name: str, dark: bool, keeps: bool }
     Went { name: str }
     Seen { on: bool }
     /// The page may be about to close.
@@ -162,7 +163,10 @@ priv fn Page.wait(p: Page) needs { Browser, std.sys.Clock } { Browser.wake(if p.
 priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Clock, std.sys.Random } {
     if p.covered && news is .Point { .. } | .Wheel { .. } | .Key { .. } | .Words { .. } | .Press { .. } | .Reach { .. } | .Slide { .. } | .Clip { .. } | .Paste { .. } { return false }
     match news {
-        .Open { name, dark } => p.begin(name, dark)
+        .Open { name, dark, keeps } => {
+            p.begin(name, dark)
+            if !keeps { Browser.say("This browser lets the page keep nothing. What the server doesn't have yet is lost when the page closes.", false) }
+        }
         .Went { name } => if !name.is_empty() { p.go(name, false) }
         .Seen { on } => {
             p.seen = on
