@@ -347,10 +347,14 @@ fn Page.seat(p: Page, name: Name) -> Option<u64> { p.seats.find_index({ s => s.n
 
 fn Page.fetch(mut p: Page, name: Name) needs { std.sys.Clock, std.sys.Random } { if p.seat(name) is .None { p.seats.push(p.new_seat(name)) } }
 
+fn Page.new_tray(mut p: Page) -> str {
+    p.trays += 1
+    "${p.tab}.${p.trays}"
+}
+
 /// A new tray for each time a canvas is fetched: an older one may still be waiting for it.
 fn Page.new_seat(mut p: Page, name: Name) -> Seat needs { std.sys.Clock, std.sys.Random } {
-    p.trays += 1
-    let s = Seat.new(name, "${p.tab}.${p.trays}")
+    let s = Seat.new(name, p.new_tray())
     let _ = s.desk.feed(p.size())
     move s
 }

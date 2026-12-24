@@ -10,8 +10,8 @@ pub struct Kept { name: str, text: str }
 @derive(Eq, Show, std.Json)
 pub struct Change { canvas: str, tray: str, whole: bool, add: Vec<Kept>, drop: Vec<str> }
 
-/// A tray no desk goes on with yet: of a page that is gone, or of a canvas that is.
-struct Left { name: Name, tray: str, lines: Vec<Kept> }
+/// A tray no desk goes on with yet, for a canvas that isn't here or has something of its own to send.
+struct Left { name: Name, tray: Tray, lines: Vec<Kept> }
 
 struct Tray {
     name: str
@@ -57,6 +57,12 @@ priv fn Seat.mark(s: Seat) -> Mark {
     Mark { waiting: all.len(), first: all[0].entry().key.clone(), last: all[all.len() - 1].entry().key.clone(), asked: s.desk.sync.asked.clone(), pictures, stows: s.stows.len(), typed }
 }
 
+priv fn Tray.holding(name: str, lines: Vec<Kept>) -> Tray {
+    let has: Set<str> = Set.new()
+    for x in lines { has.insert(x.name.clone()) }
+    Tray { has: .Some(move has), ..Tray.new(name) }
+}
+
 priv fn Seat.lines(s: Seat, known: Set<str>) -> Vec<desk.UnsentLine> {
     let out = s.desk.unsent_lines(known)
     if out.len() > 0 {
@@ -68,6 +74,8 @@ priv fn Seat.lines(s: Seat, known: Set<str>) -> Vec<desk.UnsentLine> {
     for (name, text) in more { out.push(desk.UnsentLine { name: name.clone(), text: if known.contains(name) { .None } else { .Some(text.clone()) } }) }
     move out
 }
+
+priv fn Seat.all_lines(s: Seat) -> Vec<Kept> { [Kept { name: l.name.clone(), text: l.text.clone() ?? "" } for l in s.lines(Set.new())] }
 
 /// Bring a canvas's tray in line with what waits for the server. Words that are being typed can wait a
 /// little, unless it is to be `now`.
@@ -96,6 +104,7 @@ fn Page.keep(mut p: Page, i: u64, now: bool) needs { Browser, std.sys.Clock } {
 
 /// The browser couldn't keep a change. The tray is as it was before, and all of it is tried again.
 fn Page.unkept(mut p: Page, canvas: str, tray: str) needs { Browser } {
+    for l in mut p.lefts { if l.name.text == canvas && l.tray.name == tray { l.tray.has = .None } }
     let .Some(i) = p.seats.find_index({ s => s.name.text == canvas && s.tray.name == tray }) else { return }
     p.seats[i].tray.has = .None
     if p.seats[i].tray.told { return }
@@ -107,7 +116,7 @@ fn Page.unkept(mut p: Page, canvas: str, tray: str) needs { Browser } {
 fn Page.inherit(mut p: Page, canvas: str, tray: str, lines: Vec<Kept>) needs { std.sys.Clock, std.sys.Random } {
     let .Some(name) = Name.of(canvas) else { return }
     p.fetch(name)
-    p.lefts.push(Left { name: move name, tray: tray.clone(), lines: lines.clone() })
+    p.lefts.push(Left { name: move name, tray: Tray.holding(tray, lines), lines: lines.clone() })
 }
 
 /// Go on with what was left, a tray at a time: each stays where it is, so that there is no moment
@@ -121,11 +130,8 @@ fn Page.take_up(mut p: Page) needs { Browser } {
 priv fn Seat.go_on(mut s: Seat, l: Left) needs { Browser }
     requires s.desk.sync.pending.len() == 0
 {
-    let (texts, has): (Map<str, str>, Set<str>) = (Map.new(), Set.new())
-    for x in l.lines {
-        texts.insert(x.name.clone(), x.text.clone())
-        has.insert(x.name.clone())
-    }
+    let texts: Map<str, str> = Map.new()
+    for x in l.lines { texts.insert(x.name.clone(), x.text.clone()) }
     let first = texts.get(FIRST) ?? ""
     let cut = first.find("\n") ?? first.len()
     let lines: Vec<str> = [first[pixel.least(cut + 1, first.len())..].clone()]
@@ -133,7 +139,7 @@ priv fn Seat.go_on(mut s: Seat, l: Left) needs { Browser }
     for name in order.split(" ") { if name != FIRST { lines.push(texts.get(name) ?? "") } }
     s.resume(std.text.join(lines, "\n"))
     for x in l.lines { if x.name.starts_with(PICTURE_LINE) { s.owe(x.name[PICTURE_LINE.len()..].clone()) } else if x.name.starts_with(STOW_LINE) { s.stows.push(x.text.clone()) } }
-    s.tray = Tray { has: .Some(move has), ..Tray.new(l.tray) }
+    s.tray = l.tray.clone()
 }
 
 /// Take a canvas off the page. What waits for the server stays kept, for when the canvas is there again.
@@ -141,5 +147,23 @@ fn Page.let_go(mut p: Page, i: u64) needs { Browser, std.sys.Clock } {
     p.keep(i, true)
     let .Some(s) = p.seats.try_remove(i) else { return }
     if s.is_even() { return }
-    p.lefts.push(Left { name: s.name.clone(), tray: s.tray.name.clone(), lines: [Kept { name: l.name.clone(), text: l.text.clone() ?? "" } for l in s.lines(Set.new())] })
+    p.lefts.push(Left { name: s.name.clone(), tray: s.tray.clone(), lines: s.all_lines() })
+}
+
+/// What waits for a canvas, tray by tray.
+fn Page.waiting(p: Page, name: Name) -> Vec<Vec<Kept>> {
+    let out: Vec<Vec<Kept>> = if p.seat(name) is .Some(i) { [p.seats[i].all_lines()] } else { [] }
+    for l in p.lefts { if l.name == name { out.push(l.lines.clone()) } }
+    move out
+}
+
+/// Have a new canvas get what waited for the one it is a copy of. It may have some of it, which does
+/// no harm.
+fn Page.give(mut p: Page, name: Name, trays: Vec<Vec<Kept>>) needs { Browser } {
+    for lines in trays {
+        if lines.len() == 0 { continue }
+        let tray = p.new_tray()
+        Browser.store(Change { canvas: name.text.clone(), tray: tray.clone(), whole: true, add: lines.clone(), drop: [] })
+        p.lefts.push(Left { name: name.clone(), tray: Tray.holding(tray, lines), lines: lines.clone() })
+    }
 }

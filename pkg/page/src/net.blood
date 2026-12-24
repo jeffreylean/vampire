@@ -18,9 +18,9 @@ struct Sent { id: u32, seat: Name, what: What }
 @derive(Eq)
 enum What { Read, Log { from: Taken }, Ops { key: str }, Picture { src: str }, List, Make { first: First }, Trash }
 
-/// What a new canvas is for, besides being opened: items to link to it.
+/// What is to happen to a new canvas first: items link to it, or it gets what its original still waits for.
 @derive(Eq)
-enum First { Open, Link { on: Name, ids: Vec<str> } }
+enum First { Open, Link { on: Name, ids: Vec<str> }, Fill { trays: Vec<Vec<Kept>> } }
 
 @derive(Copy, Eq)
 enum Live { Opening, Open, Shut { again: f64 } }
@@ -285,6 +285,7 @@ priv fn Page.listed(mut p: Page, all: Vec<Row>) needs { Browser, std.sys.Clock, 
 
 priv fn Page.made(mut p: Page, name: str, title: str, first: First) needs { Browser, std.sys.Clock, std.sys.Random } {
     if first is .Link { on, ids } && p.seat(on) is .Some(i) { link_items(mut p.seats[i].desk, ids, "canvas:$name", title) }
+    if first is .Fill { trays } && Name.of(name) is .Some(copy) { p.give(copy, trays) }
     p.go(name, !p.seats[0].name.is_none())
     p.ask(Name.none(), .List, "", .None)
 }

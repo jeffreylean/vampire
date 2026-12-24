@@ -12,7 +12,7 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
     match w {
         .Open { name } => p.go(name, true)
         .Make { title, link } => p.ask(Name.none(), .Make { first: if link { .Link { on: p.seats[0].name.clone(), ids: p.seats[0].desk.picked.items() } } else { .Open } }, "", .Some(std.json.encode(Title { title: title.clone() })))
-        .Double { name } => if Name.of(name) is .Some(of) { p.ask(of, .Make { first: .Open }, "/copy", .Some("{}")) }
+        .Double { name } => if Name.of(name) is .Some(of) { p.ask(of, .Make { first: .Fill { trays: p.waiting(of) } }, "/copy", .Some("{}")) }
         .Trash { name } => if Name.of(name) is .Some(of) { p.ask(of, .Trash, "/trash", .Some("{}")) }
         .List => p.ask(Name.none(), .List, "", .None)
         .Shelf => {

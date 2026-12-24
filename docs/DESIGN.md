@@ -377,6 +377,7 @@ A page holds a Web Lock with its name for as long as it lives. When a page is go
 lock, whether it was open or is opened later, and goes on with the trays where they are. Nothing is moved, so
 there is no moment when the only copy is in a page. A desk goes on with one tray at a time, once
 it has nothing of its own to send. A tray whose canvas isn't there stays, for when it is there again.
+What waits for a canvas that is copied goes into a tray of the copy too.
 
 **Pictures** are put down at once, with the server there or not. The page names a picture as the server
 does, by a hash of its bytes, so its item needs no answer. Whatever puts a picture on a canvas (a file, a

@@ -185,3 +185,30 @@ test "what is kept on a shelf that isn't read yet outlives the page, and goes be
         }
     }
 }
+
+test "a copy of a canvas has what was on its way to the canvas" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for copied_first in [true, false] {
+            let w = World.new(["a"])
+            w.open("a")
+            w.rest()
+            w.draw(pixel.pt(500.0, 300.0))
+            w.drop_red("a")
+            w.write_text("typed")
+            w.p.grant(.Double { name: "a" })
+            w.listen()
+            let asks = std.mem.take(mut w.asks)
+            assert asks.any({ s => s.contains("/copy") })
+            for copies in [copied_first, !copied_first] {
+                for line in asks {
+                    if line.contains("/copy") != copies { continue }
+                    let (status, text) = w.reply_to(line)
+                    w.p.answer((std.num.parse_u64(line.split(" ")[0]) ?? 0).to_u32(), status, text)
+                }
+            }
+            w.rest()
+            assert w.p.seats[0].name.text == "new-1" && w.board("a").len() == 3 && w.store.trays.len() == 0
+            assert shown(w.board("new-1")) == shown(w.board("a")) && w.red_on("new-1").len() == 1
+        }
+    }
+}
