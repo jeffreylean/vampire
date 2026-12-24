@@ -1,6 +1,5 @@
 namespace bars
 
-/// What there is to see of what a press did.
 fn Seat.outcome(s: Seat) -> str {
     let b = s.b
     let lit = if b.here.front is .Some(f) { "${f.what} ${f.sub} ${f.row} ${f.going}" } else { "nothing" }
@@ -12,6 +11,7 @@ fn Seat.tap(mut s: Seat, by: desk.Pointer, at: pixel.Pt) needs { std.sys.Clock, 
     let _ = s.tell(.Up { id: 1, at, mods: NONE })
 }
 
+@derive(Copy)
 struct View { w: f32, h: f32, touch: bool, what: Option<(Open, Option<Menu>)> }
 
 fn View.seat(v: View) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
@@ -23,7 +23,6 @@ fn View.seat(v: View) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl }
     move s
 }
 
-/// Every button there is anywhere, once for a mouse and once for a finger.
 fn everywhere() -> Vec<(View, u64)> needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
     let views: Vec<View> = []
     for touch in [false, true] {
@@ -34,7 +33,7 @@ fn everywhere() -> Vec<(View, u64)> needs { std.sys.Clock, std.sys.Clock.TestCon
     let out: Vec<(View, u64)> = []
     for v in views {
         let all = (v.seat()?).b.buttons()
-        for k in 0..all.len() { if seen.insert("${v.touch} ${v.w} ${all[k].label}") { out.push((v.clone(), k)) } }
+        for k in 0..all.len() { if seen.insert("${v.touch} ${v.w} ${all[k].label}") { out.push((v, k)) } }
     }
     move out
 }

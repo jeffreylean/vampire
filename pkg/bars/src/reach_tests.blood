@@ -19,7 +19,6 @@ fn Seat.push(mut s: Seat, label: str) needs { std.sys.Clock, std.sys.Clock.TestC
     let _ = s.key("Enter", NONE)
 }
 
-/// All of a button is on the page and nothing is over it.
 fn Seat.is_seen(s: Seat, x: Button) -> bool {
     let .Some((i, k)) = s.b.find(x.spot) else { return false }
     s.on_page(x.box) && x.box.h > s.b.panes[i].taps[k].box.h - 1.0 && s.b.pane_at(board.center(x.box)) == .Some(i)

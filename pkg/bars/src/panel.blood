@@ -116,7 +116,6 @@ fn styled(f: board.Field, v: f32) -> board.Patch {
 
 fn value(i: board.Item, f: board.Field) -> f32 { if f is .Alpha { i.alpha } else { i.width } }
 
-/// All that a slider can be set to.
 fn steps(f: board.Field) -> Vec<f32> {
     let out: Vec<f32> = []
     for k in 1..=100u64 {

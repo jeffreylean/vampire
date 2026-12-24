@@ -1,6 +1,5 @@
 namespace bars
 
-/// The new name of the canvas, typed and not yet settled.
 fn renaming(words: str) -> Seat needs { std.sys.Clock, std.sys.Clock.TestControl } fails { board.Bad } {
     let s = sit(PAIR, 1280.0, 1000.0)?
     assert s.press("Canvases") && s.press("What to do with Bats") && s.press("Rename") && s.field() == "rename" && s.type(words)

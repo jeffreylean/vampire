@@ -113,7 +113,6 @@ test "a selection is kept on the shelf from the menu and from the shelf itself" 
     }
 }
 
-/// What the page does with the wishes about the shelf.
 fn Seat.shelve(mut s: Seat) needs { std.sys.Clock, std.sys.Clock.TestControl } {
     for w in std.mem.take(mut s.wishes) {
         if w is .Shelve { ops } && s.b.facts.shelf is .Some(b) {

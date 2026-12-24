@@ -182,11 +182,8 @@ priv fn Bars.drag(mut b: Bars, at: pixel.Pt, mut d: desk.Desk) {
     b.here.held = .Some(move h)
 }
 
-/// What was under a finger as it went down has its tap, though something may have moved since.
 priv fn Bars.is_still_on(b: Bars, does: Do, box: pixel.Box, at: pixel.Pt) -> bool { board.holds(box, at) || b.tap_at(at) is .Some(t) && t.does == does }
 
-/// Answers whether the finger was the bars'. They change size for fingers or for a mouse only when
-/// nothing is down, so that nothing moves away under it.
 fn Bars.lift(mut b: Bars, id: u32) -> bool {
     let mine = b.ours.contains(id)
     b.ours.retain { x => x != id }

@@ -21,7 +21,6 @@ enum Open { Canvases, Export, Keys, Link, List { menu: Menu } }
 @derive(Copy, Eq, Show)
 enum Blank { Find, Canvas, Rename, Link, Keys }
 
-/// Where the keys go while nothing is in front, and again once that is closed.
 @derive(Eq, Show)
 enum Keys { Canvas, Button { at: Spot }, Search }
 
@@ -30,7 +29,7 @@ struct Spot { pane: Name, does: Do }
 
 struct Hunt { text: str, hits: Vec<str>, at: u64, view: pixel.View, picked: Vec<str>, from: Keys }
 
-/// A slider that a key is moving. It is one change, made when the key is let go.
+@derive(Copy)
 struct Turn { field: board.Field, to: f32 }
 
 fn Here.new(canvas: str) -> Here { Here { canvas: canvas.clone(), front: .None, keys: .Canvas, hunt: .None, held: .None, turn: .None } }
@@ -109,7 +108,6 @@ priv fn Bars.settle(b: Bars, mut d: desk.Desk) {
     }
 }
 
-/// Take the caret to another field of what is in front, or out of all of them.
 fn Bars.type_in(mut b: Bars, to: Option<Blank>, mut d: desk.Desk) {
     let from = b.typing()
     if from == to { return }

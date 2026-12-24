@@ -6,7 +6,6 @@ fn Bars.typing(b: Bars) -> Option<Blank> {
     if b.here.keys is .Search { .Some(.Find) } else { .None }
 }
 
-/// The button that has the keys.
 fn Bars.lit(b: Bars) -> Option<Spot> { if b.here.front is .Some(f) { f.on.clone() } else if b.here.keys is .Button { at } && !b.seen.typing { .Some(at.clone()) } else { .None } }
 
 fn Bars.is_lit(b: Bars, pane: Name, does: Do) -> bool { b.lit() is .Some(s) && s.pane == pane && s.does == does }
@@ -116,7 +115,6 @@ fn Bars.find(b: Bars, s: Spot) -> Option<(u64, u64)> {
     .Some((i, b.panes[i].taps.find_index({ t => t.does == s.does })?))
 }
 
-/// No button has the keys that isn't there any more.
 fn Bars.put_out(mut b: Bars) {
     if b.here.keys is .Button { at } && b.find(at) is .None { b.here.keys = .Canvas }
     if b.here.front is .Some(f) && f.on is .Some(s) && b.find(s) is .None { b.in_front() { mut f => f.on = .None } }
@@ -126,7 +124,6 @@ fn Bars.hand_back(mut b: Bars, from: Name, move to: Spot) { if b.is_at(from) { b
 
 priv fn Bars.is_at(b: Bars, pane: Name) -> bool { b.here.keys is .Button { at } && at.pane == pane }
 
-/// Whether the canvas would act on a key, so that the browser isn't to have it either.
 priv fn is_for_canvas(key: str, code: str, mods: desk.Mods, typing: bool) -> bool {
     let .Some(act) = desk.act_for(key, code, mods) else { return false }
     !typing || mods.cmd && !(act is .Cut | .Copy | .Paste | .SelectAll | .Undo | .Redo | .Align { .. })
@@ -219,7 +216,6 @@ priv fn Bars.close_beside(mut b: Bars) {
 
 priv fn Bars.light(mut b: Bars, pane: Name, does: Do) { b.in_front() { mut f => f.on = .Some(Spot { pane, does: does.clone() }) } }
 
-/// Give the keys to what has just opened, unless a field in it has them.
 priv fn Bars.light_first(mut b: Bars, mut d: desk.Desk) {
     if b.typing() is .Some(_) { return }
     let .Some(p) = (if b.has_side() && b.sub() is .Some(_) { b.beside(d) } else { b.popup(d) }) else { return }
@@ -318,7 +314,6 @@ priv fn Bars.enter(mut b: Bars, mut d: desk.Desk) {
     if b.lit() is .Some(s) { b.push(s, mut d) } else if b.typing() is .Some(.Rename) { b.shut(mut d) } else if b.first(b.panes[i]) is .Some(does) { b.press(does, mut d) }
 }
 
-/// What Enter does while nothing is lit: it is shown as such.
 priv fn Bars.first(b: Bars, p: Pane) -> Option<Do> {
     let f = b.here.front?
     if f.what is .Export { return .Some(.Save) }
