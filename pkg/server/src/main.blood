@@ -1,0 +1,78 @@
+namespace vampire
+
+@derive(cli.Command)
+priv struct Options {
+    @cli.Command(last_wins: true, default: "1897", value_name: "PORT", help: "port to serve on, on this machine only; 0 picks a free one") port: u16
+    @cli.Command(last_wins: true, value_name: "DIR", help: "folder to keep canvases in (default: what VAMPIRE_DATA says, or Vampire in Application Support)") data: Option<str>
+    @cli.Command(last_wins: true, value_name: "DIR", help: "folder of the page's files (default: web, beside the program or here)") web: Option<str>
+}
+
+priv struct Stop { why: str }
+
+priv const WAITING_MAX: u64 = 1_000_000
+
+priv const BODY_MAX: u64 = 1 << 30
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks } {
+        let o: Options = try { cli.try_parse_env_as<Options>("vampire", "")? } catch { u => return cli.report(u) }
+        try {
+            run(o)?
+            0
+        } catch {
+            Stop { why } => {
+                std.sys.Stdio.eprintln("vampire: $why")
+                1
+            }
+        }
+    }
+}
+
+priv fn data_dir(o: Options) -> str needs { std.sys.Env } fails { Stop } {
+    if o.data is .Some(d) { return d.clone() }
+    if std.sys.Env.var("VAMPIRE_DATA") is .Some(d) && !d.is_empty() { return move d }
+    if std.sys.Env.var("HOME") is .Some(h) && !h.is_empty() { return "$h/Library/Application Support/Vampire" }
+    fail Stop { why: "there is no home folder; say where to keep canvases with --data" }
+}
+
+priv fn web_dir(o: Options) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    if o.web is .Some(d) {
+        if !(std.sys.Fs.exists("$d/index.html") ?? false) { fail Stop { why: "there is no index.html in $d" } }
+        return d.clone()
+    }
+    let beside = try { "${std.path.parent(std.sys.Process.self_path()?)?}/web" } catch { _ => "web" }
+    for d in [beside, "web"] { if std.sys.Fs.exists("$d/index.html") ?? false { return d.clone() } }
+    ""
+}
+
+priv fn run(o: Options) needs { std.sys.Host, std.tasks.Tasks } fails { Stop } {
+    let (data, web) = (data_dir(o)?, web_dir(o)?)
+    try {
+        std.sys.Fs.make_dir_all(data)?
+        std.sys.Fs.with_lock("$data/lock", .ExclusiveNonBlocking) { => serve(o.port, data, web)? }?
+    } catch {
+        Stop { why } => fail Stop { why }
+        std.sys.IoError { kind, path } => fail Stop { why: if kind is .WouldBlock { "another vampire is using $data already" } else { "$path: $kind" } }
+    }
+}
+
+priv fn serve(port: u16, data: str, web: str) needs { std.sys.Host, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
+    let room = std.sync.Shared.new_mutex(Room { store: Store.new(data)?, lives: [] })
+    defer std.sync.Shared.release_mutex(move room)
+    provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: WAITING_MAX }) } {
+        let config = http.ServerConfig { port, config: http.Config { max_body: BODY_MAX } }
+        let (srv, handle) = http.BoundServer.bind(move config) catch {
+            std.sys.IoError { kind, .. } => fail Stop { why: if kind == std.sys.io_of(std.os.EADDRINUSE, "").kind { "port $port is taken; choose another with --port" } else { "can't use port $port: $kind" } }
+        }
+        defer handle.release()
+        let at = srv.port()
+        let _ = try std.sys.Stdio.write_out("Vampire is at http://localhost:$at\nCanvases are kept in $data\n")
+        if web.is_empty() { std.sys.Stdio.eprintln("The page's files weren't found, so only the API is here. Say where they are with --web.") }
+        provide { Site(room, at, web), http.Ticker.None, http.PipeLane.None, http.WorkerLane.None } {
+            srv.run() catch {
+                std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+                _ => fail Stop { why: "two routes are the same" }
+            }
+        }
+    }
+}

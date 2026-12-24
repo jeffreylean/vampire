@@ -1,0 +1,13 @@
+/// The `vampire` program: keeps canvases on this machine's disk, and serves the page and its API.
+Package {
+    name: "vampire"
+    version: "0.1.0"
+    src: "src"
+    entry: "vampire.main"
+    deps: [
+        Dep { name: "board", source: .Path { path: "../board" }, caps: [] }
+        Dep { name: "pixel", source: .Path { path: "../pixel" }, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

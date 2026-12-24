@@ -176,23 +176,31 @@ The server listens on loopback only, port 1897. It refuses a request whose `Host
 | `GET /` and page files | the page |
 | `GET /api/canvases` | `[{"name", "title", "changed", "items"}]`, newest first |
 | `POST /api/canvases` `{"title"?}` | makes one: `{"name", "title"}` |
-| `POST /api/canvases/:name/trash` | moves its folder to `trash/` |
+| `POST /api/canvases/:name/trash` | moves its folder to `trash/`: `{}` |
 | `POST /api/canvases/:name/copy` | makes a copy: `{"name", "title"}` |
-| `GET /api/canvases/:name` | `{"name", "title", "n", "items": [...]}` |
+| `GET /api/canvases/:name` | `{"name", "title", "n", "t", "items": [...]}`, with the `n` and `t` of the last entry |
 | `GET /api/canvases/:name/log?after=n` | the entries after `n`, a JSON array |
 | `POST /api/canvases/:name/ops` `{"by", "turn", "key", "ops"}` | `{"n", "t"}`, or 400 `{"error"}` naming the op and field |
-| `GET /api/canvases/:name/live` | server-sent events: each `entry` event is one entry |
+| `GET /api/canvases/:name/live` | server-sent events: `at` first, `{"n", "t"}`, the last entry the canvas has; then an `entry` event for each entry; `gone` when it goes to the trash |
 | `POST /api/canvases/:name/assets` (bytes) | `{"src", "w", "h"}`; PNG, JPEG or WebP |
 | `GET /api/canvases/:name/assets/:src` | the file |
 | `GET /api/canvases/:name/export?as=png\|svg\|pdf&ids=a,b&scale=2&dark=0` | the picture |
 | `POST /api/glyphs?c=&face=&size=&w=&h=&dx=&dy=` (RGBA bytes) | keeps a glyph Inter lacks, drawn by a page's browser, for the server's own pictures |
 
 A page opens `live` first, then reads the canvas, then applies events with a higher `n`. When an event's
-`n` isn't the next one, it asks for `log?after=`.
+`n` isn't the next one, or `at` is ahead of the page, it asks for `log?after=`.
+
+A browser holds at most six connections to one server over all its tabs, so it gets four live streams
+and a 503 for the next. A page closes its stream while its tab is hidden, and one that is refused asks
+for `log?after=` every couple of seconds instead.
+
+An error is `{"error"}` with the status to match. Ops have at most 8 MB, pictures 30 MB. A canvas's name
+comes from its title when it is made and never changes; the title does, by a `title` op.
 
 **On disk:** `~/Library/Application Support/Vampire/canvases/<name>/` holds `log.jsonl` and `assets/`.
 `$VAMPIRE_DATA` or `--data` puts it elsewhere. An entry is on disk before it is answered or sent on. A
-torn last line, from a crash in the middle of a write, is dropped on opening.
+torn last line, from a crash in the middle of a write, is dropped on opening. From a line that is wrong
+in any other way on, the log is cut, and the whole of it is kept beside as `log.bad.jsonl`.
 
 ## The page's copy
 
