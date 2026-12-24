@@ -17,21 +17,18 @@ priv fn name_of(bytes: [u8]) -> Option<str> {
     .Some("${std.enc.hex_str(std.hash.blake3(bytes))[..32]}.$ends")
 }
 
-/// Put down a picture on a canvas, the `nth` of several, `at` a point of the page or where there is room.
+/// Put down a picture on a canvas, the `nth` of several, `at` a point of the page or where `Bars.landing` says.
 pub fn Page.place(mut p: Page, canvas: str, w: f32, h: f32, at: Option<pixel.Pt>, nth: u32, bytes: [u8]) needs { Browser, std.sys.Clock, std.sys.Random } {
     if name_of(bytes) is .Some(src) && p.has_canvas() && Name.of(canvas) is .Some(name) {
         p.fetch(name)
         Browser.own(src, bytes)
-        let seen: Option<pixel.Pt> = if at is .Some(k) && p.bars.covers(k) { .None } else { at }
-        if p.seat(name) is .Some(i) { p.seats[i].put_down(src, w, h, seen, nth) }
+        if p.seat(name) is .Some(i) {
+            let on = p.bars.landing(p.seats[i].desk, at)
+            let by = nth.to_f32() * 24.0
+            p.seats[i].desk.place_image(src, w, h, pixel.pt(on.x + by, on.y + by))
+        }
     }
     p.rouse()
-}
-
-priv fn Seat.put_down(mut s: Seat, src: str, w: f32, h: f32, at: Option<pixel.Pt>, nth: u32) {
-    let on = at ?? s.desk.landing()
-    let by = nth.to_f32() * 24.0
-    s.desk.place_image(src, w, h, pixel.pt(on.x + by, on.y + by))
 }
 
 fn Seat.owe(mut s: Seat, src: str) { if !s.pics.contains(src) && !s.owed.any({ o => o.src == src }) { s.owed.push(Owed { src: src.clone(), tried: false, again: 0.0 }) } }

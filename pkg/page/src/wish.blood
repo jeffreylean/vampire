@@ -32,7 +32,7 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
         .Snapshot => Browser.snap()
         .Cut => p.clip(true)
         .Copy => p.clip(false)
-        .Paste => Browser.paste()
+        .Paste { at } => Browser.paste(at)
         .Save { as, picked, dark } => {
             let _ = p.job(.File { as }, picked, dark)
         }
@@ -68,7 +68,7 @@ fn Page.order(mut p: Page, what: str) -> bool needs { Browser, std.sys.Clock, st
         "snapshot" => p.grant(.Snapshot)
         "copy" => p.grant(.Copy)
         "cut" => p.grant(.Cut)
-        "paste" => p.grant(.Paste)
+        "paste" => p.grant(.Paste { at: p.bars.landing(p.seats[0].desk, .None) })
         "dark" | "day" => p.grant(.Light { dark: what == "dark" })
         "link" => p.seats[0].desk.set_link(rest, rest)
         "title" => p.seats[0].desk.rename(rest)

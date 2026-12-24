@@ -127,7 +127,7 @@ test "what is pasted while a canvas is being read is on it afterwards, and kept 
             w.p.seats[0].desk.view = pixel.View { cam: pixel.pt(900.0, 700.0), k: 1.0 }
             let _ = w.p.tell(.Leave)
             w.open("")
-            let _ = w.p.tell(.Paste { words: "early", items: "" })
+            let _ = w.p.tell(.Paste { words: "early", items: "", at: .None })
             let at = w.p.seats[0].desk.shown.slots[0].item.clone()
             assert at.x > 900.0 && at.x < 2100.0 && at.y > 700.0 && at.y < 1500.0
             w.listen()
@@ -147,7 +147,7 @@ test "what is pasted while a canvas is being read is measured with the page's ow
         for (name, read) in [("a", true), ("b", false)] {
             let _ = w.p.tell(.Went { name: name.clone() })
             if read { w.rest() }
-            let _ = w.p.tell(.Paste { words: "illi".repeat(20), items: "" })
+            let _ = w.p.tell(.Paste { words: "illi".repeat(20), items: "", at: .None })
         }
         w.rest()
         assert w.board("a").slots[0].item.w == w.board("b").slots[0].item.w

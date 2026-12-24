@@ -85,8 +85,9 @@ pub enum News {
     Reach { nth: Option<u64> }
     Slide { nth: u64, to: u64 }
     Clip { cut: bool }
-    /// `items` is what `Browser.copy` was given as `page`, when the clipboard has it.
-    Paste { words: str, items: str }
+    /// `items` is what `Browser.copy` was given as `page`, when the clipboard has it. `at` is a point of the
+    /// page: where it was dropped, or what `Browser.paste` was given.
+    Paste { words: str, items: str, at: Option<Place> }
     /// A picture couldn't be loaded: there is `none`, or not now.
     Lost { canvas: str, src: str, none: bool }
     Trouble { why: str }
@@ -98,6 +99,9 @@ pub enum News {
     /// Something asked for in words, by a script: see `Page.order`.
     Do { what: str }
 }
+
+@derive(Copy, std.Json)
+pub struct Place { x: f32, y: f32 }
 
 @derive(Copy, std.Json)
 pub enum Phase { Down, Move, Up, Cancel, Leave }
@@ -203,7 +207,10 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Reach { nth } => p.bars.reach(if nth is .Some(n) && p.buttons.get_view(n) is .Some(b) { .Some(b.spot.clone()) } else { .None }, mut p.seats[0].desk)
         .Slide { nth, to } => if p.buttons.get_view(nth) is .Some(b) { p.bars.slide_to(b.spot, to, mut p.seats[0].desk) }
         .Clip { cut } => p.clip(cut)
-        .Paste { words, items } => if p.has_canvas() { p.seats[0].desk.paste(if items.is_empty() { words } else { items }) }
+        .Paste { words, items, at } => if p.has_canvas() {
+            let to = p.bars.landing(p.seats[0].desk, if at is .Some(k) { .Some(pixel.pt(k.x, k.y)) } else { .None })
+            p.seats[0].desk.paste(if items.is_empty() { words } else { items }, to)
+        }
         .Lost { src, none, .. } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
         .Trouble { why } => Browser.say(why, false)
         .Stream { event, text } => p.streamed(event, text)

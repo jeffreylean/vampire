@@ -45,10 +45,10 @@ export function copy(text, page, pictured) {
 
 const page_in = html => html.includes('data-vampire') ? new DOMParser().parseFromString(html, 'text/html').querySelector('[data-vampire]')?.dataset.vampire ?? '' : ''
 
-function take(files, html, text, at) {
+function take(files, html, text, at = null) {
   const items = page_in(html)
   if (!items && files.length) return place(files, at)
-  tell({ Paste: { words: text.normalize('NFC'), items } })
+  tell({ Paste: { words: text.normalize('NFC'), items, at: at && { x: at[0], y: at[1] } } })
 }
 
 document.addEventListener('paste', e => {
@@ -69,12 +69,12 @@ async function read() {
   return got
 }
 
-export async function paste() {
+export async function paste(...at) {
   try {
     if (writing) await writing
     // The picture of what was copied may come in the middle, and what was read of the rest is void then.
     const got = await read().catch(e => { if (e.name === 'NotAllowedError') throw e; return read() })
-    take(got.files, got['text/html'], got['text/plain'])
+    take(got.files, got['text/html'], got['text/plain'], at)
   } catch { trouble('This browser didn’t let the page read the clipboard. Press ⌘V instead.') }
 }
 
@@ -89,7 +89,6 @@ addEventListener('drop', e => {
   if (for_words(e)) return
   e.preventDefault()
   const d = e.dataTransfer
-  tell({ Point: { what: 'Move', id: 1, by: 'Mouse', button: 0, x: e.clientX, y: e.clientY, press: 0, mods: 0, trail: [] } })
   take([...d.files], d.getData('text/html'), d.getData('text/uri-list').split('\n').find(l => l && l[0] !== '#')?.trim() || d.getData('text/plain'), [e.clientX, e.clientY])
 })
 

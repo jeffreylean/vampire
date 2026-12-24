@@ -98,7 +98,7 @@ test "a picture that no canvas has any more is given up and the person told, and
         let log = w.server.logs.get("a") ?? []
         w.open("b")
         w.rest()
-        let _ = w.p.tell(.Paste { words: "", items })
+        let _ = w.p.tell(.Paste { words: "", items, at: .None })
         w.trash("a")
         w.rest()
         assert w.heard("say That picture couldn't be kept: it isn't on any canvas any more")
@@ -126,7 +126,7 @@ test "what is put on a page that has no canvas is refused, and the person told" 
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
         w.open("")
-        let _ = w.p.tell(.Paste { words: "early", items: "" })
+        let _ = w.p.tell(.Paste { words: "early", items: "", at: .None })
         w.drop_red("")
         w.listen()
         assert [s.clone() for s in w.said if s.starts_with("say ")].len() == 2

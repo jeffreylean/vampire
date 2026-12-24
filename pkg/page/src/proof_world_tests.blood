@@ -340,9 +340,9 @@ fn Moment.go(mut m: Moment, p: Plan, who: u64, what: Act) needs { Browser, std.s
         }
         .Do => {
             match p.deeds[m.keys.len()] {
-                .Words { text } => { let _ = m.tabs[who].p.tell(.Paste { words: text.clone(), items: "" }) }
+                .Words { text } => { let _ = m.tabs[who].p.tell(.Paste { words: text.clone(), items: "", at: .None }) }
                 .Picture => m.tabs[who].p.place("a", 100.0, 50.0, .None, 0, red())
-                .Copy => { let _ = m.tabs[who].p.tell(.Paste { words: "", items: "{\"items\":[{\"id\":\"p\",\"kind\":\"image\",\"src\":\"${red_name()}\",\"w\":100,\"h\":50}]}" }) }
+                .Copy => { let _ = m.tabs[who].p.tell(.Paste { words: "", items: "{\"items\":[{\"id\":\"p\",\"kind\":\"image\",\"src\":\"${red_name()}\",\"w\":100,\"h\":50}]}", at: .None }) }
                 .Shelve => {
                     m.tabs[who].p.seats[0].desk.pick(["start"])
                     let _ = m.tabs[who].p.tell(.Do { what: "stow" })

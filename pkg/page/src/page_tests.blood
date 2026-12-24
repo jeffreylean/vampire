@@ -412,7 +412,7 @@ test "words that are too long say that their end was left out, and not that they
         w.open("a")
         w.rest()
         let why = "A text can have at most 100000 bytes, so the end was left out"
-        let _ = w.p.tell(.Paste { words: "a".repeat(100_001), items: "" })
+        let _ = w.p.tell(.Paste { words: "a".repeat(100_001), items: "", at: .None })
         assert w.p.bars.note is .Some(n) && n.text == why
         w.rest()
         assert w.said.contains("say $why") && w.board("a").slots[0].item.text.len() == 100_000
@@ -449,9 +449,9 @@ test "plain text is pasted as text, also when it is what the last copied item sa
         let _ = w.p.tell(.Clip { cut: false })
         w.listen()
         let items = starting(w.said, "copy hello ")[0]["copy hello ".len()..].clone()
-        let _ = w.p.tell(.Paste { words: "hello", items: "" })
+        let _ = w.p.tell(.Paste { words: "hello", items: "", at: .None })
         w.rest()
-        let _ = w.p.tell(.Paste { words: "hello", items })
+        let _ = w.p.tell(.Paste { words: "hello", items, at: .None })
         w.rest()
         assert w.board("a").slots.filter({ s => s.item.kind is .Text }).len() == 1 && w.board("a").slots.filter({ s => s.item.kind is .Rect }).len() == 2
     }
@@ -513,7 +513,7 @@ test "a canvas whose log is another one than the page knew is read anew, and get
                 w.server.logs.insert(name.clone(), [])
                 w.server.since = 100
                 for k in 0..many { w.agent(name, "new$k", [put("new$k", "")?]) }
-                w.p.seats[i].desk.paste("mine")
+                w.p.seats[i].desk.paste("mine", w.p.seats[i].desk.free_spot())
                 if name == "a" {
                     w.live = "a"
                     w.greet()
@@ -567,7 +567,7 @@ test "a canvas in place of the one there was is noticed, whatever the page sent 
             let _ = w.p.tell(.Seen { on: false })
             w.listen()
             if !first { w.replace("a", entries)? }
-            let _ = w.p.tell(.Paste { words: "one", items: "" })
+            let _ = w.p.tell(.Paste { words: "one", items: "", at: .None })
             w.listen()
             assert w.asks.len() == 1
             let line = std.mem.take(mut w.asks)[0].clone()
@@ -611,7 +611,7 @@ test "a canvas that can't be read is covered until the server is back, and takes
         w.draw_alone(1)
         assert starting(w.take_said(), "cover ") == ["cover This canvas can't be shown until the server is back."]
         w.draw(pixel.pt(500.0, 300.0))
-        let _ = w.p.tell(.Paste { words: "blind", items: "" })
+        let _ = w.p.tell(.Paste { words: "blind", items: "", at: .None })
         assert w.open_board().len() == 0 && !w.store.has("b")
         let _ = w.p.tell(.Went { name: "a" })
         assert starting(w.take_said(), "cover ") == ["cover "] && w.p.seats[0].ready

@@ -35,7 +35,7 @@ pub shareable service Browser {
     /// Put words on the clipboard, with the same as the canvas's own items. When `pictured`, a picture
     /// follows from `art` with no name.
     fn copy(words: str, items: str, pictured: bool);
-    fn paste();
+    fn paste(at: pixel.Pt);
     fn visit(link: str);
     /// Choose pictures from files, or take one. Each comes to `Page.place`.
     fn choose();
@@ -109,7 +109,7 @@ shareable extern service Js {
     fn field(json: [u8]) = "host_field";
     fn buttons(json: [u8]) = "host_buttons";
     fn copy(words: [u8], items: [u8], pictured: u32) = "host_copy";
-    fn paste() = "host_paste";
+    fn paste(x: f32, y: f32) = "host_paste";
     fn visit(link: [u8]) = "host_visit";
     fn choose() = "host_choose";
     fn snap() = "host_snap";
@@ -145,7 +145,7 @@ pub layer Browser.Live: Browser needs { Js } {
     fn field(f: Option<Field>) { Js.field(std.json.encode(f)) }
     fn buttons(all: Vec<bars.Button>) { Js.buttons(std.json.encode([hidden(b) for b in all])) }
     fn copy(words: str, items: str, pictured: bool) { Js.copy(words, items, bit(pictured)) }
-    fn paste() { Js.paste() }
+    fn paste(at: pixel.Pt) { Js.paste(at.x, at.y) }
     fn visit(link: str) { Js.visit(link) }
     fn choose() { Js.choose() }
     fn snap() { Js.snap() }
@@ -207,7 +207,7 @@ pub layer Browser.Memory: Browser, Asked {
     fn field(f: Option<Field>) { note(m, "field ${std.json.encode(f)}") }
     fn buttons(all: Vec<bars.Button>) { note(m, "buttons ${all.len()}") }
     fn copy(words: str, items: str, _pictured: bool) { note(m, "copy $words $items") }
-    fn paste() { note(m, "paste") }
+    fn paste(at: pixel.Pt) { note(m, "paste ${at.x} ${at.y}") }
     fn visit(link: str) { note(m, "visit $link") }
     fn choose() { note(m, "choose") }
     fn snap() { note(m, "snap") }

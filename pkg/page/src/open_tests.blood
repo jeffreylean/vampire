@@ -101,7 +101,7 @@ test "what is done before a canvas is here goes beside what was left for it" {
             w.rest()
             w.draw_alone(1)
             w.open("a")
-            let _ = w.p.tell(.Paste { words: "early", items: "" })
+            let _ = w.p.tell(.Paste { words: "early", items: "", at: .None })
             w.listen()
             assert w.store.trays.len() == 2 && w.p.seats[0].desk.shown.len() == 1
             if dies { w.open("a") }

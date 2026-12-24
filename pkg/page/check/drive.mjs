@@ -64,6 +64,8 @@ async function copied(s, b, full) {
   await t.drop(300, 200, await red(t, 200, 100))
   await until("the picture", async () => await t.pixel(300, 200) === "e03050")
   const html = await t.eval(() => {
+    // The real clipboard is for the part `clipboard`, which runs meanwhile.
+    navigator.clipboard.write = async () => {}
     const clipboardData = new DataTransfer()
     document.dispatchEvent(new ClipboardEvent("copy", { clipboardData }))
     return clipboardData.getData("text/html")
@@ -499,6 +501,51 @@ const parts = {
       await t.still()
     }
     await shots(t, "dropped")
+    return t
+  },
+
+  // What is pasted goes where the pointer is, and what "Paste" in a menu puts down where that was opened.
+  async pasted(s, b) {
+    const { t, name } = await canvas(s, b, [], { w: 500, h: 800, at: [0, 0] })
+    // The real clipboard is for the part `clipboard`, which runs meanwhile. This one is slow.
+    await t.eval(() => { navigator.clipboard.read = () => new Promise(yes => setTimeout(yes, 200, [new ClipboardItem({ "text/plain": new Blob(["Word"], { type: "text/plain" }) })])) })
+    const lands = async (put, x, y) => {
+      const was = (await s.items(name)).map(i => i.id)
+      await put()
+      const i = (await has(s, name, all => all.length === was.length + 1, "one more text")).find(i => !was.includes(i.id))
+      near(i.x + (i.w || 40) / 2, x, 24)
+      near(i.y + (i.h || 24) / 2, y, 24)
+      await t.key("Escape")
+      await t.still()
+    }
+    const keys = () => t.eval(() => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text/plain", "Word")
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+    })
+    const menu = async (x, y) => {
+      await t.click(x, y, 0, "right")
+      await t.click(...await t.button("Paste"))
+      await t.move(x + 90, y + 60)
+    }
+    const middle = [250, 371]
+    await t.move(120, 500)
+    await lands(keys, 120, 500)
+    // The bar at the top is painted over the whole page here.
+    await t.move(230, 27)
+    await lands(keys, ...middle)
+    await t.resize(1280, 800)
+    await lands(() => menu(500, 300), 500, 300)
+    await lands(keys, 590, 360)
+    // The menu that was open is closed, and the pointer hasn't moved since.
+    await t.click(700, 200, 0, "right")
+    await t.move(960, 560)
+    await t.key("Escape")
+    await lands(keys, 960, 560)
+    await lands(async () => {
+      for (const type of ["dragEnter", "dragOver", "drop"]) await t.send("Input.dispatchDragEvent", { type, x: 800, y: 640, data: { items: [{ mimeType: "text/plain", data: "Word" }], dragOperationsMask: 1 } })
+    }, 800, 640)
+    await shots(t, "pasted")
     return t
   },
 
