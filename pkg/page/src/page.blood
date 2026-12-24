@@ -252,7 +252,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
     p.tend()
     p.show_shelf()
     p.bars.facts.name = p.seats[0].name.text.clone()
-    p.bars.facts.link = if p.full { .Away } else if p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Sending } else { .Live }
+    p.bars.facts.saving = if p.full { .Failed } else if p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Going } else { .Done }
     if p.bars.tick(mut p.seats[0].desk) is .Some(b) { p.glass.soil_page(b) }
     p.show_field()
     p.show_cursor()

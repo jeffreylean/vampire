@@ -266,12 +266,12 @@ test "a browser without room is told of once, everything goes on, and all of it 
             w.serve()
         }
         w.rest()
-        assert starting(w.said, "say This browser has no room left").len() == 1 && w.p.bars.facts.link is .Away && w.open_board().len() == 3 && w.board("a").len() == 0
+        assert starting(w.said, "say This browser has no room left").len() == 1 && w.p.bars.facts.saving is .Failed && w.open_board().len() == 3 && w.board("a").len() == 0
         w.full = false
         pass(6000)
         w.p.frame()
         w.rest()
-        assert w.is_even() && w.board("a").len() == 3 && w.p.bars.facts.link is .Live
+        assert w.is_even() && w.board("a").len() == 3 && w.p.bars.facts.saving is .Done
         w.full = true
         w.draw(pixel.pt(400.0, 500.0))
         w.serve()
@@ -313,7 +313,7 @@ test "a browser that keeps nothing has a canvas to work on all the same, and the
         w.rest()
         w.draw(pixel.pt(500.0, 300.0))
         w.rest()
-        assert w.name() == "a" && w.open_board().len() == 1 && w.p.bars.facts.link is .Away
+        assert w.name() == "a" && w.open_board().len() == 1 && w.p.bars.facts.saving is .Failed
         assert starting(w.said, "say ") == ["say This browser lets the page keep nothing. What you do here is lost when the page closes."]
     }
 }

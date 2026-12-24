@@ -63,7 +63,7 @@ test "drawing only what changed gives the page that drawing all of it does: bars
         e.does(.Wheel { at, dx: 0.0, dy: 60.0, mods: NONE })
         e.s.b.facts.dark = true
         e.wait(16)
-        e.s.b.facts.link = .Away
+        e.s.b.facts.saving = .Failed
         e.wait(16)
         e.s.b.ask(.Refused { why: "it is too large" }, mut e.s.d)
         e.wait(16)

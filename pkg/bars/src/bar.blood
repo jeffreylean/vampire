@@ -51,10 +51,10 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
     let p = Pane.new(.Title)
     let side = TAP
     let mid: f32 = if b.narrow() { 32.0 } else { 37.0 }
-    let (word, wide): (str, f32) = match b.standing() {
-        .Live => ("", 0.0)
-        .Sending => ("Saving…", 0.0)
-        .Away => ("Offline", 24.0)
+    let (word, wide): (str, f32) = match b.saving() {
+        .Done => ("", 0.0)
+        .Going => ("Saving…", 0.0)
+        .Failed => ("Not saved", 24.0)
     }
     let state = if word.is_empty() { 0.0 } else { wide + b.wide(word, 12.5, 0) + 14.0 }
     let short = right - EDGE - state < 210.0
@@ -80,11 +80,11 @@ priv fn Bars.title(b: Bars, d: desk.Desk, right: f32) -> Pane {
     if !word.is_empty() {
         let c = b.palette.muted
         let icon = pixel.pt(end + 6.0 + 9.0, mid)
-        if b.standing() is .Away {
-            p.icon(.Cloud, icon, 18.0, b.palette.dye(.Orange).word)
+        if b.saving() is .Failed {
+            p.icon(.Warning, icon, 18.0, b.palette.dye(.Orange).word)
         } else if short { p.icon(.More, icon, 16.0, c) }
         if !short { b.say(mut p, word, end + 6.0 + wide, mid, 12.5, 0, c) }
-        p.taps.push(Tap { does: .Stand, label: if b.standing() is .Away { "The server can’t be reached. Your work is kept here and sent later" } else { "Saving" }, box: box(end, press.y, state, side), tip: b.standing() is .Away })
+        p.taps.push(Tap { does: .Stand, label: if b.saving() is .Failed { "This browser has no room left for what you do here" } else { "Saving" }, box: box(end, press.y, state, side), tip: b.saving() is .Failed })
         end += state
     }
     p.box = if b.narrow() { back } else { box(x, press.y, end - x, press.h) }

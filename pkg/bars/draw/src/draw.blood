@@ -1,6 +1,6 @@
 namespace draw
 
-const USAGE: str = "draw FONTS BOARD.json SHELF.json OUT.png [size=1280x800] [dpr=2] [dark=1] [touch=1] [link=away|sending] [STEP...]\nsteps: press=LABEL hold=LABEL hover=LABEL drag=X,Y click=X,Y menu=X,Y pick=ID,ID type=WORDS key=NAME wheel=X,Y,BY arrow=X,Y refuse=WHY"
+const USAGE: str = "draw FONTS BOARD.json SHELF.json OUT.png [size=1280x800] [dpr=2] [dark=1] [touch=1] [saving=failed|going] [STEP...]\nsteps: press=LABEL hold=LABEL hover=LABEL drag=X,Y click=X,Y menu=X,Y pick=ID,ID type=WORDS key=NAME wheel=X,Y,BY arrow=X,Y refuse=WHY"
 
 struct Seat { b: bars.Bars, d: desk.Desk, at: pixel.Pt, touch: bool }
 
@@ -127,7 +127,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.os.Errno, board.
                     "dpr" => dpr = number(to)
                     "dark" => s.b.facts.dark = to == "1"
                     "touch" => s.touch = to == "1"
-                    "link" => s.b.facts.link = if to == "away" { .Away } else { .Sending }
+                    "saving" => s.b.facts.saving = if to == "failed" { .Failed } else { .Going }
                     _ => steps.push((move what, move to))
                 }
             }
