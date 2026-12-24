@@ -390,7 +390,8 @@ now is asked for again; one that no canvas has isn't. A file the server wouldn't
 items is one thing to put on a canvas. What is taken off it can be put back from the same place, as it was,
 for as long as the shelf is open; `Wish.Shelve` has the ops for either. Agents can fill it as they fill any
 canvas. It isn't in the list. The page reads it when it is first wanted, asks for what is new while it is
-open on the page, and puts each thing kept there to the right of the others.
+open on the page, and puts each thing kept there to the right of the others. What is kept there before it
+is read waits in its tray.
 
 **Who can't see it**, who has no pointer, and scripts, get the canvas's buttons from `Bars.buttons` as hidden
 ones of the page's own, with real sliders among them. The browser's focus is on the one that is `lit`. The

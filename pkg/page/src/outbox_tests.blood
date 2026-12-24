@@ -156,3 +156,32 @@ test "words that are being typed are kept at once when the page is hidden or its
         }
     }
 }
+
+/// Open the shelf, and read what the button of each thing on it says.
+fn World.things_on_shelf(mut w: World) -> Vec<str> needs { Browser, Asked, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } {
+    let _ = w.p.tell(.Key { down: true, key: "L", code: "KeyL", mods: 1 })
+    w.rest()
+    [b.label.clone() for b in w.p.buttons if b.label.ends_with(" off the shelf")]
+}
+
+test "what is kept on a shelf that isn't read yet outlives the page, and goes beside what is there" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for dies in [false, true] {
+            let w = World.new(["a", SHELF])
+            w.agent(SHELF, "s", [put("old", ",\"kind\":\"frame\",\"x\":0,\"y\":0,\"w\":900,\"h\":900")?])
+            w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0")?, put("y", ",\"x\":600,\"y\":0")?])
+            w.open("a")
+            w.serve_all(2)
+            for id in ["x", "y"] {
+                w.p.seats[0].desk.pick([id.clone()])
+                let _ = w.p.tell(.Do { what: "stow" })
+            }
+            w.draw_alone(1)
+            assert w.store.has(SHELF)
+            if dies { w.open("a") }
+            w.rest()
+            assert w.board(SHELF).len() == 3 && w.store.trays.len() == 0
+            assert w.things_on_shelf().len() == 3
+        }
+    }
+}
