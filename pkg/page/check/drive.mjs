@@ -397,6 +397,45 @@ const parts = {
     return t
   },
 
+  async sheets(s, b) {
+    const { t, name } = await canvas(s, b, [{ id: "a", x: 90, y: 200, text: "Bat" }, { id: "b", x: 2000, y: 900, w: 120, h: 80, fill: "solid", hue: "green", text: "Ball" }], { w: 390, h: 844, dpr: 2, touch: true, at: [0, 0] })
+    await post(s, "shelf", ...Array.from({ length: 12 }, (_, i) => put({ id: `t${i}`, x: i * 200, y: 0, w: 120, h: 80, fill: "solid", hue: "violet" })))
+    const tap = async (x, y) => { await t.touch("touchStart", [[x, y]]); await t.touch("touchEnd", []); await t.still() }
+    const press = async label => tap(...await t.button(label))
+    // How wide and high what is seen of a colour is, above a sheet.
+    const above = async (label, paint) => {
+      const [, foot] = await t.button(label)
+      return t.eval((foot, paint) => {
+        const c = document.getElementById("canvas"), k = c.width / innerWidth, h = Math.floor((foot - 30) * k), copy = new OffscreenCanvas(c.width, h).getContext("2d")
+        copy.drawImage(c, 0, 0)
+        const { data } = copy.getImageData(0, 0, c.width, h), [xs, ys] = [new Set(), new Set()]
+        for (let i = 0; i < data.length; i += 4) if ((data[i] << 16 | data[i + 1] << 8 | data[i + 2]) === parseInt(paint, 16)) { xs.add(i / 4 % c.width); ys.add(Math.floor(i / 4 / c.width)) }
+        return [xs.size / k, ys.size / k]
+      }, foot, paint)
+    }
+    await press("Shelf")
+    const [x, y] = await t.button("Close the shelf")
+    const violet = await t.pixel(x - 240, y + 70)
+    await press((await t.eval(() => [...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel).find(l => /on the canvas$/.test(l)))))
+    await shots(t, "taken")
+    const all = async (label, paint) => { const [w, h] = await above(label, paint); near(w, 120, 2); near(h, 80, 2) }
+    await all("Close the shelf", violet)
+    await press("Close the shelf")
+    // What is found comes above the style, and typing goes into it.
+    await press("Style")
+    await press("Find")
+    await t.insert("ball")
+    await wait(600)
+    await shots(t, "found")
+    await press("Close the style")
+    await press("Selection")
+    await press("Edit text")
+    await t.insert("Moth")
+    await press("Select")
+    await has(s, name, all => all.some(i => i.id === "b" && i.text === "BallMoth"))
+    return t
+  },
+
   async pages(s, b) {
     const { t, name } = await canvas(s, b)
     const u = await tab(b, `${s.url}/#${name}`)
