@@ -343,7 +343,7 @@ fn Page.open(mut p: Page, name: Name, push: bool) needs { Browser, std.sys.Clock
     p.keep_unsent(0)
     let had: Option<Seat> = if p.seat(name) is .Some(i) { p.seats.try_remove(i) } else { .None }
     p.sit(had.unwrap_or(Seat.new(name)))
-    let spare = [i for i in 1..p.seats.len() if !p.seats[i].name.is_shelf() && p.seats[i].desk.sync.pending.len() == 0]
+    let spare = [i for i in 1..p.seats.len() if !p.seats[i].name.is_shelf() && p.seats[i].desk.sync.pending.len() == 0 && !p.net.needs(p.seats[i].name)]
     if p.seats.len() > SEATS && spare.len() > 0 { let _ = p.seats.try_remove(spare[spare.len() - 1]) }
     p.opened = desk.now_ms()
     let _ = p.seats[0].desk.feed(p.size())

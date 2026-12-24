@@ -15,7 +15,11 @@ struct Sent { id: u32, seat: Name, what: What }
 
 /// What a request was for. `from` is the entry the page had when it asked for the whole canvas.
 @derive(Eq)
-enum What { Read { from: u64 }, Log, Ops { key: str }, List, Make { link: bool }, Trash }
+enum What { Read { from: u64 }, Log, Ops { key: str }, List, Make { first: First }, Trash }
+
+/// What a new canvas is for, besides being opened: items to link to it.
+@derive(Eq)
+enum First { Open, Link { on: Name, ids: Vec<str> } }
 
 @derive(Copy, Eq)
 enum Live { Opening, Open, Shut { again: f64 } }
@@ -50,6 +54,9 @@ fn Page.ask(mut p: Page, seat: Name, move what: What, path: str, body: Option<st
     Browser.ask(p.net.made, if seat.is_none() { "/api/canvases" } else { "/api/canvases/${seat.text}$path" }, body)
     p.net.sent.push(Sent { id: p.net.made, seat: seat.clone(), what: move what })
 }
+
+/// Whether an answer is still to come that has something for a canvas.
+fn Net.needs(n: Net, seat: Name) -> bool { n.sent.any({ s => s.seat == seat || s.what is .Make { first: .Link { on, .. } } && on == seat }) }
 
 fn Page.tend(mut p: Page) needs { Browser, std.sys.Clock } {
     let t = desk.now_ms()
@@ -151,7 +158,7 @@ fn Page.answered(mut p: Page, id: u32, status: u32, text: str) needs { Browser, 
     let why = if ok { "" } else { (std.json.decode<Fault>(text) ?? Fault {}).error }
     match what {
         .List => if ok { p.listed(std.json.decode<Vec<Row>>(text) ?? []) }
-        .Make { link } => if told<Named>(text) is .Some(n) { p.made(n.name, n.title, link) } else { Browser.say("That canvas couldn't be made: $why", false) }
+        .Make { first } => if told<Named>(text) is .Some(n) { p.made(n.name, n.title, first) } else { Browser.say("That canvas couldn't be made: $why", false) }
         .Trash => if ok { p.trashed(seat) } else { Browser.say("That canvas couldn't be thrown away: $why", false) }
         .Read { from } => if status == 404 { p.gone(seat) } else if p.seat(seat) is .Some(i) { p.read(i, text, from) }
         .Log => if status == 404 { p.gone(seat) } else if p.seat(seat) is .Some(i) {
@@ -239,13 +246,29 @@ priv fn Page.elsewhere(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Rand
 priv fn Page.listed(mut p: Page, all: Vec<Row>) needs { Browser, std.sys.Clock, std.sys.Random } {
     p.bars.facts.canvases = [bars.Canvas { name: r.name.clone(), title: r.title.clone(), changed: r.changed, items: r.items } for r in all]
     if !p.seats[0].name.is_none() || p.net.sent.any({ s => s.what is .Make { .. } }) { return }
-    if p.bars.facts.canvases.get_view(0) is .Some(c) { p.go(c.name.clone(), false) } else { p.ask(Name.none(), .Make { link: false }, "", .Some("{\"title\":\"\"}")) }
+    if p.bars.facts.canvases.get_view(0) is .Some(c) { p.go(c.name.clone(), false) } else { p.ask(Name.none(), .Make { first: .Open }, "", .Some("{\"title\":\"\"}")) }
 }
 
-priv fn Page.made(mut p: Page, name: str, title: str, link: bool) needs { Browser, std.sys.Clock, std.sys.Random } {
-    if link { p.seats[0].desk.set_link("canvas:$name", title) }
+priv fn Page.made(mut p: Page, name: str, title: str, first: First) needs { Browser, std.sys.Clock, std.sys.Random } {
+    if first is .Link { on, ids } && p.seat(on) is .Some(i) { link_items(mut p.seats[i].desk, ids, "canvas:$name", title) }
     p.go(name, !p.seats[0].name.is_none())
     p.ask(Name.none(), .List, "", .None)
+}
+
+/// Link items whatever is selected now; without any, a card is put down for the link.
+priv fn link_items(mut d: desk.Desk, ids: Vec<str>, link: str, title: str) {
+    if ids.len() == 0 {
+        d.clear_picked()
+        d.set_link(link, title)
+        return
+    }
+    let ops: Vec<board.Op> = []
+    for id in ids {
+        let .Some(i) = d.shown.copy_of(id) else { continue }
+        i.link = link.clone()
+        ops.push(.Set { to: board.Patch.of(move i, [.Link]) })
+    }
+    d.commit(move ops)
 }
 
 priv fn Page.trashed(mut p: Page, name: Name) needs { Browser, std.sys.Clock, std.sys.Random } {

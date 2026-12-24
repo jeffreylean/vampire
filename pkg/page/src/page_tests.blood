@@ -453,3 +453,24 @@ test "plain text is pasted as text, also when it is what the last copied item sa
         assert w.board("a").slots.filter({ s => s.item.kind is .Text }).len() == 1 && w.board("a").slots.filter({ s => s.item.kind is .Rect }).len() == 2
     }
 }
+
+test "a new canvas is linked to what was selected when it was asked for" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for step_away in [false, true] {
+            let w = World.new(["a", "b"])
+            w.agent("a", "k", [put("x", ",\"x\":0,\"y\":0")?, put("y", ",\"x\":600,\"y\":0")?])
+            w.open("a")
+            w.rest()
+            w.p.seats[0].desk.pick(["x"])
+            w.p.grant(.Make { title: "New", link: true })
+            w.p.seats[0].desk.pick(["y"])
+            if step_away { let _ = w.p.tell(.Do { what: "open b" }) }
+            let picked = w.p.seats[0].desk.picked.items()
+            w.serve(mut Dice { left: 0 }, true)
+            assert w.p.seats[0].name.text == "new-2" && w.p.seats[1].desk.picked.items() == picked
+            w.rest()
+            let links = [(s.item.id.clone(), s.item.link.clone()) for s in w.board("a").slots]
+            assert links.contains(("x", "canvas:new-2")) && links.contains(("y", "")) && w.board("b").len() == 0
+        }
+    }
+}
