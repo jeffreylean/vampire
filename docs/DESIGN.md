@@ -290,7 +290,9 @@ waited leaves what others did while the page was closed.
 So the text has more than the entries: the last entry heard, the turns to undo and redo that the waiting ones
 are part of, which entry each waiting undo undoes, which one the server was last asked for and may have, and
 what an entry did that can be undone but waits no more. An entry that can't be done any more is told to the
-person and costs none of the others.
+person and costs none of the others. Words that are being typed are in it as if typing had ended, so they can
+be kept before they are done. Each line has a name (`Desk.unsent_lines`), so that whoever keeps the text
+writes only the lines that are new, however many wait.
 
 If the log doesn't go as far as that entry, `?at=` is refused: the canvas was thrown away and another made
 under its name, or its log was cut. The page then asks for the canvas as it is, and gives its desk the text all

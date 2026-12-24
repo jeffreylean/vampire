@@ -56,13 +56,18 @@ fn Sync.fresh(mut s: Sync) -> str {
 /// Do something and queue it for the server, leaving out ops that change nothing. Answers the ids
 /// `base` may be different by.
 fn Sync.commit(mut s: Sync, move ops: Vec<board.Op>) -> Vec<str> fails { board.Bad } {
-    let some: Vec<board.Op> = []
-    for o in board.stamp(move ops, s.by) { if s.what_changes(o) is .Some(c) { some.push(c.clone()) } }
+    let some = s.what_they_change(move ops)
     if some.len() == 0 { return [] }
     let turn = s.fresh()
     let ids: Vec<str> = []
     s.remember(s.send(some, turn, mut ids)?)
     move ids
+}
+
+fn Sync.what_they_change(s: Sync, move ops: Vec<board.Op>) -> Vec<board.Op> {
+    let some: Vec<board.Op> = []
+    for o in board.stamp(move ops, s.by) { if s.what_changes(o) is .Some(c) { some.push(c.clone()) } }
+    move some
 }
 
 priv fn Sync.what_changes(s: Sync, o: board.Op) -> Option<board.Op> {

@@ -385,7 +385,7 @@ priv fn Desk.ops_for(mut d: Desk, doing: Doing) -> Vec<board.Op> {
 priv fn notched(a: f32) -> f32 { (a / (std.f32.PI / 12.0)).round() * (std.f32.PI / 12.0) }
 
 fn Desk.finish(mut d: Desk) {
-    let ops = d.over.clone()
+    let ops = if d.doing is .Type { .. } { d.typed_ops() } else { d.over.clone() }
     let moved = d.hand.moved
     let doing = std.mem.replace(mut d.doing, .Nothing)
     match move doing {
@@ -413,7 +413,10 @@ fn Desk.finish(mut d: Desk) {
             d.rest()
             d.commit(d.sync.base.drop(ids.items()))
         }
-        .Type { item, made, text, .. } => d.typed(item, made, text, move ops)
+        .Type { item, .. } => {
+            d.settle(move ops)
+            if d.shown.find(item.id) is .Some(_) { d.pick([item.id.clone()]) }
+        }
     }
 }
 

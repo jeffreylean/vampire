@@ -67,15 +67,11 @@ fn keep_side(was: board.Item, mut i: board.Item, m: pixel.Measure) {
     pin(mut i, x, 0.0, Frame { box: was.fit(m), turn: was.turn }.point(x, 0.0), m)
 }
 
-fn Desk.typed(mut d: Desk, item: board.Item, made: bool, text: str, move ops: Vec<board.Op>) {
-    let id = item.id.clone()
-    if item.kind is .Text && text.trim().is_empty() {
-        d.rest()
-        if !made { d.commit(d.sync.base.drop([id])) }
-        return
-    }
-    d.settle(move ops)
-    if d.shown.find(id) is .Some(_) { d.pick([id]) }
+/// What typing does to the canvas if it ends now.
+fn Desk.typed_ops(d: Desk) -> Vec<board.Op> {
+    let .Type { item, made, text, .. } = d.doing else { return [] }
+    if !(item.kind is .Text && text.trim().is_empty()) { return d.over.clone() }
+    if made { [] } else { d.sync.base.drop([item.id.clone()]) }
 }
 
 pub fn Desk.editing(d: Desk) -> Option<Editing> {
