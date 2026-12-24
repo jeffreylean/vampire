@@ -81,13 +81,13 @@ test "a button does the same by Enter, by Space, by a screen reader and by the m
             let by = [q.0.seat()?, q.0.seat()?, q.0.seat()?]
             let x = by[0].b.buttons()[q.1].clone()
             let does = x.spot.does
-            if x.box.h < 1.0 || x.depth is .Behind || does is .Type { .. } | .Beside { .. } | .Slide { .. } | .Doubt { .. } { continue }
+            if x.box.h < 1.0 || does is .Type { .. } | .Beside { .. } | .Slide { .. } | .Doubt { .. } { continue }
             by[0].tap(.Mouse, board.center(x.box))
             for k in 1..3u64 { by[k].b.reach(.Some(x.spot.clone()), mut by[k].d) }
             let _ = by[1].key(if q.1 % 2 == 0 { "Enter" } else { " " }, NONE)
             by[2].b.push(x.spot, mut by[2].d)
             let _ = by[2].frame(16)
-            assert by[1].outcome() == by[0].outcome() && by[2].outcome() == by[0].outcome()
+            assert by[2].outcome() == by[0].outcome() && (x.depth is .Behind || by[1].outcome() == by[0].outcome())
         }
     }
 }

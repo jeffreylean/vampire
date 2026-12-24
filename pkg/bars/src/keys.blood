@@ -35,6 +35,7 @@ fn Bars.key(mut b: Bars, key: str, code: str, mods: desk.Mods, mut d: desk.Desk)
 pub fn Bars.push(mut b: Bars, at: Spot, mut d: desk.Desk) {
     let .Some((i, k)) = b.find(at) else { return }
     if b.panes[i].taps[k].off { return }
+    if !(at.pane is .Pop | .Sub || at.does is .Show { .. }) { b.shut(mut d) }
     if at.does is .Beside { menu } {
         b.open_beside(menu)
         b.light_first(mut d)
