@@ -16,6 +16,10 @@ fn Bars.letter(b: Bars) -> u32 { if b.facts.dark { CREAM } else { INK } }
 
 fn dial(mid: pixel.Pt, r: f32) -> pixel.Box { box(mid.x - r, mid.y - r, r * 2.0, r * 2.0) }
 
+fn around(mid: pixel.Pt, start: pixel.Pt, i: u64, n: u64) -> pixel.Pt {
+    board.spin(start, mid, std.f32.TAU * i.to_f32() / n.to_f32())
+}
+
 priv fn disjoint(a: pixel.Box, b: pixel.Box)
     requires a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y {}
 
@@ -113,7 +117,7 @@ priv fn moon_face(mid: pixel.Pt, shift: pixel.Pt, k: f32) -> Vec<pixel.Seg> {
     let path: Vec<pixel.Seg> = []
     // From halfway between the two centres, stop at whichever circle comes first.
     for i in 0..96u64 {
-        let u = board.spin(tip, origin, std.f32.TAU * i.to_f32() / 96.0)
+        let u = around(origin, tip, i, 96)
         let b = board.dot(half, u)
         let distance = std.f32.sqrt(height2 + b * b) - b.abs()
         let p = board.plus(center, u, distance * k)
@@ -152,7 +156,7 @@ fn Bars.moon(b: Bars, mut p: Pane, at: pixel.Box) {
     p.taps.push(move t)
     p.fill(dial(mid, r), r, INK)
     p.ring(dial(mid, r), r, if over { 2.5 } else { 1.0 }, if over { RIM } else { b.engraving() })
-    p.mark(.Stroke { path: pixel.rounded(round(dial(mid, 31.0 * k), 31.0 * k)), width: 1.0, dash: .Dotted, color: GOLD, alpha: 1.0 })
+    p.dotted_ring(mid, 31.0 * k)
     p.rolls(false)
     let shift = pixel.pt(13.0 * phase, 8.0 * phase)
     p.mark(.Fill { path: moon_face(mid, shift, k), color: 0xb41c40, alpha: 1.0 })
