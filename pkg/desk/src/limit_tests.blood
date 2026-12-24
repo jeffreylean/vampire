@@ -1,19 +1,18 @@
 namespace desk
 
-fn Hands.answers(mut h: Hands) -> Vec<str> needs { std.sys.Clock } {
-    let out: Vec<str> = []
-    while h.d.next() is .Some(c) {
-        let e = c.entry()
+/// Put all that is given out in a log, as JSON, and hear it back. Answers how many entries it was.
+fn Hands.lands(mut h: Hands) -> u64 fails { board.Bad } {
+    let log: Vec<board.Entry> = []
+    for c in h.d.next() {
         let text = std.bytes.Bytes.new()
-        e.write(mut text)
-        let why = try {
-            let _ = board.Entry.read(text)?.check(h.d.sync.truth)?
-            if text.len() > board.ENTRY_BYTES { "too much at once" } else { "" }
-        } catch { board.Bad { why } => move why }
-        if why.is_empty() { h.d.taken(e.key, h.d.sync.n + 1, 1) } else { h.d.refused(e.key, why) }
-        out.push(move why)
+        board.Entry { n: h.d.sync.n + log.len() + 1, ..c.entry().to_owned() }.write(mut text)
+        if text.len() > board.ENTRY_BYTES { fail board.Bad { why: "too much at once" } }
+        log.push(board.Entry.read(text)?)
     }
-    move out
+    let (n, had) = (log.len(), h.d.asks.len())
+    h.d.heard(move log)
+    for a in h.d.asks[had..] { if a is .Refused { why } { fail board.Bad { why: why.clone() } } }
+    n
 }
 
 fn Hands.told(mut h: Hands) -> u64 {
@@ -36,7 +35,7 @@ test "words past the limit are cut while they are typed, and the person is told 
         assert h.told() == 1 && h.d.editing() is .Some(e) && e.text == "${most}a"
         let _ = h.key("Escape", NONE)
         h.drag(350.0, 30.0, 380.0, 90.0, NONE)
-        assert h.answers() == ["", ""] && h.item("a").text == "${most}a" && h.box("b").x == 330.0
+        assert h.lands()? == 2 && h.item("a").text == "${most}a" && h.box("b").x == 330.0
     }
 }
 
@@ -67,7 +66,7 @@ test "a title is cut at its limit, and a link that is too long isn't made" {
         h.d.set_link("a.b/${"x".repeat(2000)}", "")
         assert h.item("a").link == "" && h.told() == 1 && h.sent() == 1
         h.d.set_link("a.b/${"x".repeat(1900)}", "")
-        assert h.item("a").link.len() == 1912 && h.told() == 0 && h.answers() == ["", ""]
+        assert h.item("a").link.len() == 1912 && h.told() == 0 && h.lands()? == 2
     }
 }
 
@@ -75,7 +74,7 @@ test "a text that is pasted is cut at the limit, and the person is told" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
         h.d.paste("2026-12-24 a line of a log\n".repeat(5000), h.d.free_spot())
-        assert h.one().text.len() == 100_000 && h.told() == 1 && h.answers() == [""]
+        assert h.one().text.len() == 100_000 && h.told() == 1 && h.lands()? == 1
     }
 }
 
@@ -87,7 +86,7 @@ test "what is pasted arrives whole, however deep its groups are" {
         let deep = "a"
         for _ in 1..128u64 { deep.push("/a") }
         h.d.paste("{\"items\":[{\"id\":\"p\",\"group\":\"$path\"},{\"id\":\"q\",\"group\":\"$path\"},{\"id\":\"r\",\"group\":\"g0/other\"},{\"id\":\"s\",\"group\":\"$deep\"}]}", h.d.free_spot())
-        assert h.d.picked.len() == 4 && h.answers() == [""]
+        assert h.d.picked.len() == 4 && h.lands()? == 1
         let groups = [h.item(id).group.clone() for id in h.d.picked.items()]
         assert groups[0] == groups[1] && groups[0].split("/").len() == 24 && groups[2].split("/").len() == 2
         assert groups[2].split("/")[0] == groups[0].split("/")[0] && groups[3].split("/")[0] != groups[0].split("/")[0]
@@ -125,50 +124,27 @@ fn long_strokes(n: u64) -> board.Board {
 
 fn sit_on(b: board.Board) -> Hands fails { board.Bad } { Hands { d: open_page(b, 0, "me", 7)? } }
 
-test "what is more than one request holds goes in several, and is undone and redone as one" {
+test "what is more than one entry holds goes in several, and is undone and redone as one" {
     provide { std.sys.Clock.Test } {
         let b = long_strokes(50)
         let h = sit_on(b)?
         h.d.act(.SelectAll)
         let all = h.d.copy_text()
         h.d.act(.Delete)
-        assert h.d.shown.len() == 0 && h.answers() == [""]
+        assert h.d.shown.len() == 0 && h.lands()? == 1
         h.undo()
-        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+        assert h.d.shown == b && h.lands()? == 2 && h.d.sync.truth == b
         let _ = h.key("y", CMD)
-        assert h.d.shown.len() == 0 && h.answers() == ["", ""] && h.d.sync.truth.len() == 0
+        assert h.d.shown.len() == 0 && h.lands()? == 1 && h.d.sync.truth.len() == 0
         h.undo()
         h.d.paste(all, h.d.free_spot())
-        assert h.d.shown.len() == 100 && h.answers() == ["", "", "", ""] && h.d.sync.truth == h.d.shown
+        assert h.d.shown.len() == 100 && h.lands()? == 4 && h.d.sync.truth == h.d.shown
         h.undo()
-        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
+        assert h.d.shown == b && h.lands()? == 1 && h.d.sync.truth == b
     }
 }
 
-test "an undo that waits takes more requests when there is more to bring back" {
-    provide { std.sys.Clock.Test } {
-        let b = long_strokes(50)
-        let h = sit_on(b)?
-        h.d.act(.SelectAll)
-        h.d.act(.Delete)
-        assert h.answers() == [""]
-        let (back, gone): (Vec<board.Op>, Vec<board.Op>) = ([], [])
-        for i in 0..40u64 {
-            back.push(.Put { item: board.Item.new("i$i", .Rect), top: false })
-            gone.push(.Del { id: "i$i" })
-        }
-        h.d.heard(board.Entry { n: 2, t: 2, by: "you", turn: "y", key: "y2", ops: move back })
-        h.undo()
-        h.d.heard(board.Entry { n: 3, t: 3, by: "you", turn: "y", key: "y3", ops: move gone })
-        h.d.heard(other(4, r#"{"op":"title","to":"Strokes"}"#)?)
-        b.title = "Strokes"
-        assert h.d.shown == b && h.answers() == ["", ""] && h.d.sync.truth == b
-        let _ = h.key("y", CMD)
-        assert h.d.shown.len() == 0
-    }
-}
-
-test "a gesture that a part of can't be sent changes nothing, and the person is told" {
+test "a gesture that a part of isn't allowed changes nothing, and the person is told" {
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
         let ops: Vec<board.Op> = [.Put { item: board.Item.new("i$i", .Rect), top: true } for i in 0..board.OPS_MAX]
@@ -178,7 +154,7 @@ test "a gesture that a part of can't be sent changes nothing, and the person is 
     }
 }
 
-test "a gesture that only just isn't more than a request holds goes in two" {
+test "a gesture that only just is more than an entry holds goes in two" {
     provide { std.sys.Clock.Test } {
         let h = sit("", 1.0)?
         let text = std.bytes.Bytes.new()

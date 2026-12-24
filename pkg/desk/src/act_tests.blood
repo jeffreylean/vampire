@@ -136,7 +136,7 @@ test "a style that is dropped leaves nothing behind, in what is typed or in what
             h.d.drop_restyle()
             assert h.d.look().item.alpha == 1.0 && h.d.shown.copy_of(id) is .Some(j) && j.alpha == 1.0 && j.text == "words"
             h.d.finish()
-            assert h.item(id).text == "words" && h.item(id).alpha == 1.0 && h.answers() == [""]
+            assert h.item(id).text == "words" && h.item(id).alpha == 1.0 && h.lands()? == 1
             h.d.type_into(id)
             h.d.restyle(faded, false)
             h.d.restyle(faded, true)
@@ -146,7 +146,7 @@ test "a style that is dropped leaves nothing behind, in what is typed or in what
             assert h.item(id).alpha == 1.0
             h.d.clear_picked()
             h.d.restyle(board.Patch.of(board.Item.new("", .Rect), [.Alpha]), true)
-            let _ = h.answers()
+            let _ = h.lands()?
         }
     }
 }

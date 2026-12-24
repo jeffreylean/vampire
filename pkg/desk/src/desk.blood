@@ -237,66 +237,41 @@ priv fn covers(was: Vec<board.Op>, now: Vec<board.Op>) -> bool {
     true
 }
 
-/// Do ops for good: one entry, which can be undone.
-fn Desk.commit(mut d: Desk, move ops: Vec<board.Op>) {
-    let ids = d.sync.commit(move ops) catch { board.Bad { why } => {
+/// Do ops for good: one turn, which can be undone.
+fn Desk.commit(mut d: Desk, move ops: Vec<board.Op>) { d.commit_in(d.sync.turn(), move ops) }
+
+/// Do the last ops of a turn.
+fn Desk.commit_in(mut d: Desk, move t: Turn, move ops: Vec<board.Op>) {
+    let ids = d.add(mut t, move ops)
+    d.sync.remember(move t)
+    d.follow(move ids)
+}
+
+/// Do more ops in a turn, leaving out those that change nothing. `follow` the ids it answers.
+fn Desk.add(mut d: Desk, mut t: Turn, move ops: Vec<board.Op>) -> Vec<str> {
+    let some = d.sync.what_they_change(move ops)
+    d.sync.add(mut t, some) catch { board.Bad { why } => {
         d.asks.push(.Refused { why })
         []
     } }
-    d.follow(move ids)
 }
 
-/// The next request to send, once. Say what came of it with `taken`, `refused` or `failed`.
-pub fn Desk.next(mut d: Desk) -> Option<board.Checked> needs { std.sys.Clock } { d.sync.next() }
+/// What was done and hasn't been given out yet, for the end of the log. It comes back with `heard`.
+pub fn Desk.next(mut d: Desk) -> Vec<board.Checked> { d.sync.next() }
 
-/// The server took the request with this key, as entry `n` at its time `t`.
-pub fn Desk.taken(mut d: Desk, key: str, n: u64, t: u64) { d.follow(d.sync.taken(key, n, t)) }
-
-/// The server won't have the request, and the change is taken back.
-pub fn Desk.refused(mut d: Desk, key: str, why: str) {
-    d.follow(d.sync.refused(key))
-    d.asks.push(.Refused { why: why.clone() })
-}
-
-/// No answer came. The request comes out of `next` again after a while.
-pub fn Desk.failed(mut d: Desk) needs { std.sys.Clock } { d.sync.failed() }
-
-/// When the request that got no answer comes out of `next` again.
-pub fn Desk.due(d: Desk) -> Option<f64> { if d.sync.post is .Wait { until, .. } && d.wants() is .None { .Some(until) } else { .None } }
-
-/// The server is there again: what waits can go now.
-pub fn Desk.hurry(mut d: Desk) { if d.sync.post is .Wait { .. } { d.sync.post = .Rest } }
-
-/// An entry came in, this desk's own among them. They may come in any order and more than once.
-pub fn Desk.heard(mut d: Desk, e: board.Entry) { d.follow(d.sync.heard([e.clone()])) }
-
-/// The entry to ask the log for the ones after, when some may be missing. Until they have come, `next`
-/// has nothing to send.
-pub fn Desk.wants(d: Desk) -> Option<u64> { d.sync.wants() }
-
-/// All the entries that the log has after the one that `wants` said, also when there are none.
-pub fn Desk.caught_up(mut d: Desk, move log: Vec<board.Entry>) { d.follow(d.sync.caught_up(move log)) }
-
-/// What the server hasn't answered, with what it takes to undo it, to keep in case the page closes and
-/// to give `resume`. Words that are being typed are in it as if typing had ended. It is empty when there
-/// is nothing to keep.
-pub fn Desk.unsent(d: Desk) -> str { std.text.join([l.text.clone() ?? "" for l in d.unsent_lines(Set.new())], "\n") }
-
-/// `unsent` line by line, for whoever keeps each by itself, given the names of the lines that are kept.
-pub fn Desk.unsent_lines(d: Desk, known: Set<str>) -> Vec<UnsentLine> { d.sync.lines(d.typed_ops(), known) }
-
-/// Go on with what another page of the same person left `unsent`, as that page would have. Only for a
-/// desk that waits for no answer itself, on the canvas as it was `left_off_at`, or as it is now if its log
-/// doesn't go as far. On a later one it fails, and the text is still good. The desk `wants` the log next.
-/// What can't be done any more is told with `Ask.Refused`.
-pub fn Desk.resume(mut d: Desk, text: str) fails { board.Bad }
-    requires d.sync.pending.len() == 0
+/// What the log has after the last entry this desk heard of, its own entries among it. Those that aren't
+/// allowed where they landed are passed over, as every desk does.
+pub fn Desk.heard(mut d: Desk, move log: Vec<board.Entry>)
+    requires goes_on(d.sync.n, log)
 {
-    let why_lost: Vec<str> = []
-    let ids = d.sync.resume(text, mut why_lost)?
+    let lost: Vec<str> = []
+    let ids = d.sync.heard(move log, mut lost)
     d.follow(move ids)
-    for why in why_lost { d.asks.push(.Refused { why: why.clone() }) }
+    for why in move lost { d.asks.push(.Refused { why: move why }) }
 }
+
+/// Some of what was given out couldn't be kept: all that wasn't heard comes out of `next` again.
+pub fn Desk.unkept(mut d: Desk) { d.sync.out = 0 }
 
 /// The ids to draw anew since the last time this was asked.
 pub fn Desk.take_changed(mut d: Desk) -> Vec<str> {

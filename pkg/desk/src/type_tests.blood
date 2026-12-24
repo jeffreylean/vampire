@@ -129,7 +129,9 @@ test "a style can be changed in the middle of typing" {
         h.d.restyle(board.Patch.of(i.clone(), [.Size]), true)
         assert h.d.editing() is .Some(e) && e.words[0].size == 40.0 && h.sent() == 2
         let _ = h.key("Escape", NONE)
-        assert h.item("a").size == 40.0 && h.item("a").text == "In a" && h.sent() == 3
+        assert h.item("a").size == 40.0 && h.item("a").text == "In a" && h.sent() == 2
+        h.undo()
+        assert h.item("a").text == "" && h.item("a").size != 40.0
     }
 }
 
@@ -139,9 +141,8 @@ test "new words are sent alone, so that where others put the item meanwhile stay
         h.double(50.0, 30.0)
         h.words("New")
         let _ = h.key("Escape", NONE)
-        let e = h.d.asks_for()
-        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"x":40,"y":50}}"#)?)
-        h.d.taken(e.key, 2, 2)
+        h.d.heard([other(1, r#"{"op":"set","id":"a","to":{"x":40,"y":50}}"#)?])
+        let _ = h.lands()?
         assert h.item("a").text == "New" && h.box("a").x == 40.0 && h.box("a").y == 50.0
     }
 }
@@ -150,16 +151,84 @@ test "words that are opened and left as they were send nothing, whatever others 
     provide { std.sys.Clock.Test } {
         let h = sit(PAIR, 1.0)?
         h.double(50.0, 30.0)
-        h.d.heard(other(1, r#"{"op":"set","id":"a","to":{"text":"Theirs"}}"#)?)
+        h.d.heard([other(1, r#"{"op":"set","id":"a","to":{"text":"Theirs"}}"#)?])
         assert h.d.editing() is .Some(e) && e.text == "Theirs"
         let _ = h.key("Escape", NONE)
         assert h.sent() == 0 && h.item("a").text == "Theirs"
         h.double(50.0, 30.0)
         h.words("Mine")
         h.words("Theirs")
-        h.d.heard(other(2, r#"{"op":"del","id":"a"}"#)?)
+        h.d.heard([other(2, r#"{"op":"del","id":"a"}"#)?])
         let _ = h.key("Escape", NONE)
         assert h.sent() == 0 && h.d.shown.find("a") is .None && h.calm()
+    }
+}
+
+test "words that are kept while they are typed are one step to undo, with the style they got meanwhile" {
+    provide { std.sys.Clock.Test } {
+        for made in [true, false] {
+            let h = sit(PAIR, 1.0)?
+            let before = h.d.shown.clone()
+            if made { h.double(500.0, 300.0) } else { h.double(50.0, 30.0) }
+            h.words("One")
+            h.d.keep_words()
+            assert h.sent() == 1 && h.d.editing() is .Some(e) && e.text == "One" && h.d.shown == h.d.sync.base
+            h.d.keep_words()
+            assert h.sent() == 1
+            h.words("One two")
+            let to = board.Item.new("", .Text)
+            to.size = 60.0
+            h.d.restyle(board.Patch.of(to.clone(), [.Size]), false)
+            h.d.keep_words()
+            assert h.sent() == 2 && h.one().size != 60.0
+            to.size = 40.0
+            h.d.restyle(board.Patch.of(move to, [.Size]), true)
+            h.words("One two three")
+            let _ = h.key("Escape", NONE)
+            let after = h.d.shown.clone()
+            assert h.sent() == 4 && h.one().text == "One two three" && h.one().size == 40.0 && h.calm()
+            for t in h.d.sync.pending { assert t.entry().turn == h.d.sync.pending[0].entry().turn }
+            let _ = h.lands()?
+            h.undo()
+            assert h.d.shown == before && !h.d.can(.Undo)
+            let _ = h.key("y", CMD)
+            assert h.d.shown == after
+        }
+    }
+}
+
+test "a new text that is kept and then ends empty is as if it had never been" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        let before = h.d.shown.clone()
+        h.drag(50.0, 30.0, 60.0, 30.0, NONE)
+        h.undo()
+        h.double(500.0, 300.0)
+        h.words("One")
+        h.d.keep_words()
+        h.words("")
+        h.d.keep_words()
+        assert h.sent() == 3 && h.d.editing() is .Some(e) && e.text == ""
+        let _ = h.key("Escape", NONE)
+        assert h.d.shown == before && !h.d.can(.Undo) && h.d.can(.Redo) && h.lands()? == 4 && h.d.sync.truth == before
+    }
+}
+
+test "words are kept on top of what somebody else does to the item, also when it is gone" {
+    provide { std.sys.Clock.Test } {
+        let h = sit(PAIR, 1.0)?
+        h.double(50.0, 30.0)
+        h.words("One")
+        h.d.keep_words()
+        let _ = h.lands()?
+        h.d.heard([other(2, r#"{"op":"del","id":"a"}"#)?])
+        assert h.d.shown.find("a") is .None
+        h.words("One two")
+        h.d.keep_words()
+        let _ = h.key("Escape", NONE)
+        assert h.item("a").text == "One two" && h.sent() == 1
+        h.undo()
+        assert h.d.shown.find("a") is .None
     }
 }
 

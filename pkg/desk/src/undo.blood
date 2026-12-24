@@ -2,100 +2,73 @@ namespace desk
 
 priv const TURNS: u64 = 500
 
-@derive(std.Json)
-struct Turn { keys: Vec<str> }
-
-@derive(std.Json)
-struct Undoing { turn: Turn, redo: bool }
+/// What one undo takes back: the entries with these keys, which all name this turn in the log.
+struct Turn { name: str, keys: Vec<str> }
 
 /// The ids `base` may be different by, and those of the items that came back.
 struct Undone { ids: Vec<str>, back: Vec<str> }
 
-fn Sync.remember(mut s: Sync, move keys: Vec<str>) {
-    s.undos.push(Turn { keys: move keys })
+fn Sync.turn(mut s: Sync) -> Turn { Turn { name: s.fresh(), keys: [] } }
+
+/// A turn is over, and can be undone if anything came of it.
+fn Sync.remember(mut s: Sync, move t: Turn) {
+    if t.keys.len() != 1 && s.unmake(t).len() == 0 {
+        s.forget([move t])
+        return
+    }
+    s.undos.push(move t)
     let gone = std.mem.take(mut s.redos)
     s.forget(gone)
-    if s.undos.len() > TURNS { if s.undos.try_remove(0) is .Some(t) { s.forget([move t]) } }
+    if s.undos.len() > TURNS { if s.undos.try_remove(0) is .Some(first) { s.forget([move first]) } }
 }
 
 priv fn Sync.forget(mut s: Sync, turns: Vec<Turn>) { for t in turns { for k in t.keys { let _ = s.deeds.remove(k) } } }
 
 priv fn Sync.stack(mut s: Sync, redo: bool, move t: Turn) { if redo { s.redos.push(move t) } else { s.undos.push(move t) } }
 
-fn Sync.cross_off(mut s: Sync, keys: Vec<str>) {
-    for k in keys { let _ = s.deeds.remove(k) }
-    without(mut s.undos, keys)
-    without(mut s.redos, keys)
+fn Sync.cross_off(mut s: Sync, key: str) {
+    let _ = s.deeds.remove(key)
+    without(mut s.undos, key)
+    without(mut s.redos, key)
 }
 
-priv fn without(mut turns: Vec<Turn>, keys: Vec<str>) {
-    for t in mut turns { t.drop(keys) }
+priv fn without(mut turns: Vec<Turn>, key: str) {
+    for t in mut turns { t.drop(key) }
     turns.retain { t => t.keys.len() > 0 }
 }
 
-priv fn Turn.drop(mut t: Turn, keys: Vec<str>) { t.keys.retain { k => !keys.any({ x => x == k }) } }
+priv fn Turn.drop(mut t: Turn, key: str) { t.keys.retain { k => k != key } }
 
-priv fn Sync.unmake(s: Sync, key: str) -> Vec<board.Op> { if s.deeds.index_of_opt(key) is .Some(i) { board.stamp(s.base.inverse(s.deeds.values_view()[i]), s.by) } else { [] } }
+/// The ops that take back a turn, none when nothing is left of it.
+priv fn Sync.unmake(s: Sync, t: Turn) -> Vec<board.Op> {
+    let (now, out): (board.Board, Vec<board.Op>) = (s.base.clone(), [])
+    for i in 0..t.keys.len() {
+        let .Some(d) = s.deeds.index_of_opt(t.keys[t.keys.len() - 1 - i]) else { continue }
+        let ops = board.stamp(now.inverse(s.deeds.values_view()[d]), s.by)
+        let _ = now.apply(ops)
+        out.append_move(move ops)
+    }
+    if now == s.base { [] } else { out }
+}
 
 /// Undo a turn, or redo one. One that nothing is left of, because others have changed it all since,
 /// is passed over for the one before.
 fn Sync.undo(mut s: Sync, redo: bool) -> Undone fails { board.Bad } {
-    let out = Undone { ids: [], back: [] }
     loop {
-        let .Some(t) = (if redo { s.redos.try_pop() } else { s.undos.try_pop() }) else { return out }
-        let (turn, keys): (str, Vec<str>) = (s.fresh(), [])
-        s.undoing.insert(turn.clone(), Undoing { turn: t.clone(), redo })
-        for k in 0..t.keys.len() {
-            let target = t.keys[t.keys.len() - 1 - k]
-            let ops = s.unmake(target)
-            for o in ops { if o is .Put { item, top: _ } { out.back.push(item.id.clone()) } }
-            let new = s.send(ops, turn, mut out.ids) catch { board.Bad { why } => {
-                s.call_off_undo(turn)
-                let _ = s.rebase([])
-                fail board.Bad { why }
-            } }
-            if new.len() == 0 { let _ = s.deeds.remove(target) }
-            for key in new { s.undoes.insert(key.clone(), target.clone()) }
-            keys.append_move(move new)
+        let .Some(t) = (if redo { s.redos.try_pop() } else { s.undos.try_pop() }) else { return Undone { ids: [], back: [] } }
+        let (ops, back) = (s.unmake(t), s.turn())
+        if ops.len() == 0 {
+            s.forget([move t])
+            continue
         }
-        if keys.len() > 0 {
-            s.stack(!redo, Turn { keys: move keys })
-            return out
-        }
-        let _ = s.undoing.remove(turn)
+        let ids = s.add(mut back, ops) catch { board.Bad { why } => {
+            s.stack(redo, move t)
+            fail board.Bad { why }
+        } }
+        s.forget([move t])
+        s.stack(!redo, move back)
+        let put: Vec<str> = []
+        for o in ops { if o is .Put { item, top: _ } && s.base.find(item.id) is .Some(_) { put.push(item.id.clone()) } }
+        return Undone { ids: move ids, back: move put }
     }
-}
-
-fn Sync.undo_anew(mut s: Sync, target: str, were: Vec<board.Checked>, mut ids: Vec<str>) {
-    let parts = split_by_request(s.unmake(target))
-    let last = were[were.len() - 1].entry()
-    for i in 0..pixel.most(parts.len(), were.len()) {
-        let ops: Vec<board.Op> = parts.get(i) ?? []
-        let key = if i < were.len() { were[i].entry().key.clone() } else { s.fresh() }
-        let c = s.entry(last.turn, key, ops) catch { board.Bad { why: _ } => if i < were.len() { were[i].clone() } else { return } }
-        if i >= were.len() {
-            s.undoes.insert(key.clone(), target.clone())
-            for t in mut s.undos { join(mut t, last.key, key) }
-            for t in mut s.redos { join(mut t, last.key, key) }
-        }
-        s.queue(move c, s.deeds.contains(last.key), mut ids)
-    }
-}
-
-priv fn join(mut t: Turn, mate: str, key: str) { if t.keys.find_index({ k => k == mate }) is .Some(i) { t.keys.insert(i + 1, key.clone()) ?? () } }
-
-fn Sync.call_off_undo(mut s: Sync, turn: str) {
-    let gone: Vec<str> = []
-    for c in s.pending { if c.entry().turn == turn { gone.push(c.entry().key.clone()) } }
-    s.pending.retain { c => c.entry().turn != turn }
-    for k in gone { let _ = s.undoes.remove(k) }
-    s.cross_off(gone)
-    if s.undoing.remove(turn) is .Some(u) { s.stack(u.redo, move u.turn) }
-}
-
-fn Sync.forget_what_it_undid(mut s: Sync, c: board.Checked) {
-    let e = c.entry()
-    let .Some(target) = s.undoes.remove(e.key) else { return }
-    if !s.undoes.values_view().any({ x => x == target }) { let _ = s.deeds.remove(target) }
-    if !s.pending.any({ p => p.entry().turn == e.turn }) { let _ = s.undoing.remove(e.turn) }
 }
