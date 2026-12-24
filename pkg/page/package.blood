@@ -12,6 +12,7 @@ Package {
         Dep { name: "bars", source: .Path { path: "../bars" }, caps: [] }
     ]
     caps: []
+    test_deps: [Dep { name: "verify", source: .Blood, caps: [] }]
     test_caps: [.Fs]
     ffi: Ffi { symbols: ["canvas_*", "host_*"] }
 }

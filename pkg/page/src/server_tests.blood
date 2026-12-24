@@ -1,16 +1,16 @@
 namespace page
 
-struct Server { logs: Map<str, Vec<board.Entry>>, pics: Set<(str, str)>, since: u64 }
+struct Server { logs: Map<str, Vec<board.Entry>>, pics: Set<(str, str)>, since: u64, measure: pixel.Measure }
 
-fn Server.new(names: Vec<str>) -> Server {
+fn Server.new(names: Vec<str>, measure: pixel.Measure) -> Server {
     let logs: Map<str, Vec<board.Entry>> = Map.new()
     for n in names { logs.insert(n.clone(), []) }
-    Server { logs: move logs, pics: Set.new(), since: 0 }
+    Server { logs: move logs, pics: Set.new(), since: 0, measure: measure.clone() }
 }
 
 fn Server.len(s: Server, name: str) -> u64 { (s.logs.get(name) ?? []).len() }
 
-fn Server.board(s: Server, name: str) -> board.Board { board.replay(s.logs.get(name) ?? [], std.u64.MAX, pixel.Measure.even()) }
+fn Server.board(s: Server, name: str) -> board.Board { board.replay(s.logs.get(name) ?? [], std.u64.MAX, s.measure.clone()) }
 
 /// Write to a canvas's log, once for each key.
 fn Server.write(mut s: Server, name: str, e: board.Entry) -> str {
@@ -91,8 +91,7 @@ fn Store.new() -> Store { Store { trays: Map.new(), full: false } }
 
 /// Do what `Browser.Memory` was asked to. `failed` are the trays that a change of the same page
 /// couldn't be kept in. Answers what the page is told of it.
-fn Store.keep(mut s: Store, line: str, at_hand: Set<str>, mut failed: Set<(str, str)>) -> Option<News> {
-    let c = told<Change>(line["store ".len()..])?.clone()
+fn Store.keep(mut s: Store, c: Change, mut at_hand: Set<str>, mut failed: Set<(str, str)>) -> Option<News> {
     let at = (c.canvas.clone(), c.tray.clone())
     if c.whole { let _ = failed.remove(at) } else if failed.contains(at) { return .None }
     if s.full && c.add.len() > 0 {
@@ -101,11 +100,16 @@ fn Store.keep(mut s: Store, line: str, at_hand: Set<str>, mut failed: Set<(str, 
     }
     let had = s.trays.remove(at) ?? Map.new()
     if c.whole { had.clear() }
-    for name in c.drop { let _ = had.remove(name) }
+    for name in c.drop {
+        let _ = had.remove(name)
+        if name.starts_with(PICTURE_LINE) { let _ = at_hand.remove(name[PICTURE_LINE.len()..]) }
+    }
     for x in c.add { had.insert(x.name.clone(), if x.name.starts_with(PICTURE_LINE) && at_hand.contains(x.name[PICTURE_LINE.len()..]) { BYTES.clone() } else { x.text.clone() }) }
     if had.len() > 0 { s.trays.insert(at, move had) }
     .None
 }
+
+fn change_of(line: str) -> Option<Change> { if line.starts_with("store ") { told<Change>(line["store ".len()..]) } else { .None } }
 
 const BYTES: str = "bytes"
 

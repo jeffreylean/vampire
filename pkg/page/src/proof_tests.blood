@@ -1,0 +1,130 @@
+namespace page
+
+impl verify.Named<Step> for Plan {
+    fn action_name(p: Plan, a: Step) -> str {
+        let tab = "page ${a.who + 1}"
+        let what = match a.what {
+            .Open => "a page is opened"
+            .Die => "$tab is gone"
+            .Do => "something is done on $tab"
+            .Wake => "$tab has waited long enough"
+            .Arrive { at } => "the server gets request ${at + 1} of $tab"
+            .Answer { at } => "$tab gets the answer to request ${at + 1}"
+            .GiveUp { at } => "$tab gets no answer to request ${at + 1}"
+            .TakeOver { of: _ } => "$tab takes over the trays of a page that is gone"
+            .Stray { at: _ } => "the server gets a request late"
+        }
+        if a.full { "$what, and the browser is full" } else { what }
+    }
+}
+
+fn story(p: Plan, steps: Vec<Step>) -> str {
+    let out = ""
+    for i in 0..steps.len() { out.push("\n${i + 1}. ${verify.Named.action_name(p, steps[i])}") }
+    move out
+}
+
+fn told_of(p: Plan, v: verify.Proof<Step>) -> str {
+    match v {
+        .Proved { stats: _ } => "proved"
+        .Violated { id, detail: _, witness, secondary: _ } => match witness {
+            .Trace { steps, root: _ } => "${id.op}${story(p, steps)}"
+            .Lasso { stem, cycle, root: _ } => "not everything is delivered${story(p, stem)}\nand then for ever${story(p, cycle)}"
+            _ => id.op.clone()
+        }
+        .Bounded { states, edges, depth, .. } => "stopped at $states states, $edges edges, depth $depth"
+        _ => "not decided"
+    }
+}
+
+@derive(Copy)
+enum Goal { AllDelivered }
+
+@derive(Copy, Eq)
+struct Carrier { who: u64, what: u64 }
+
+const CARRIES: u64 = 4
+
+impl verify.Temporal<Moment, Step, Goal, Carrier> for Plan {
+    fn holds(p: Plan, _g: Goal, m: Moment) -> bool {
+        for k in 0..m.done { if !m.given_up.contains(k) && p.deeds[k].traces().any({ t => m.arrived(t) == 0 }) { return false } }
+        m.store.trays.len() == 0
+    }
+
+    fn law(_p: Plan, a: Step) -> Option<Carrier> {
+        let what: u64 = match a.what {
+            .Wake => 0
+            .Arrive { .. } => 1
+            .Answer { .. } => 2
+            .TakeOver { .. } => 3
+            .Open => return .Some(Carrier { who: 2, what: 0 })
+            _ => return .None
+        }
+        .Some(Carrier { who: a.who, what })
+    }
+
+    fn law_bit(_p: Plan, c: Carrier) -> u8 { (c.who * CARRIES + c.what).to_u8() }
+
+    fn properties(p: Plan, mut props: Vec<verify.Property<Goal>>, mut fair: Vec<verify.Fairness<Carrier>>) {
+        props.push(.AlwaysEventually { pred: .AllDelivered })
+        fair.push(.Strong { law: Carrier { who: 2, what: 0 } })
+        for who in 0..p.at_once { for what in 0..CARRIES { fair.push(.Strong { law: Carrier { who, what } }) } }
+    }
+}
+
+fn proof(p: Plan) -> verify.Proof<Step> {
+    let sp = verify.spec<Plan, Moment, Step>(p.clone())
+    let found = sp.try_explore(.{ name: "kept" })
+    if found.verdict is .Proved { .. } { sp.try_liveness(found.space, .{ name: "delivered" }) } else { found.verdict.clone() }
+}
+
+fn verdict(p: Plan) -> str { told_of(p, proof(p)) }
+
+fn words(text: str) -> Deed { .Words { text: text.clone() } }
+
+test "something is done in one of two pages, which may close, and answers may be late or lost: it is kept until the server has it once, and it gets there" { assert verdict(Plan { deeds: [words("one")] }) == "proved" }
+
+test "the browser may be full at any time: what was kept stays kept, and whoever did what isn't kept is told" { assert verdict(Plan { deeds: [words("one")], fills: true, loses: false }) == "proved" }
+
+test "three pages after one another, a browser that may be full, and answers that may be lost: nothing is lost, and all of it gets there" { assert verdict(Plan { deeds: [words("one")], pages: 3, at_once: 1, fills: true }) == "proved" }
+
+test "two things are done in either of two pages, or before and after a page closes: each gets there, and once" {
+    assert verdict(Plan { deeds: [words("one"), words("two")], loses: false }) == "proved"
+    assert verdict(Plan { deeds: [words("one"), words("two")], at_once: 1 }) == "proved"
+}
+
+test "a picture gets there with the item that shows it, though pages close, answers are lost and the browser is full" {
+    assert verdict(Plan { deeds: [Deed.Picture], fills: true, loses: false }) == "proved"
+    assert verdict(Plan { deeds: [Deed.Picture], at_once: 1 }) == "proved"
+}
+
+test "what goes on the shelf before the shelf is read gets there once, though pages close, answers are lost and the browser is full" {
+    assert verdict(Plan { deeds: [Deed.Shelve], fills: true, loses: false }) == "proved"
+    assert verdict(Plan { deeds: [Deed.Shelve], at_once: 1, fills: true }) == "proved"
+}
+
+fn Plan.catches(p: Plan, flaw: Flaw, kind: verify.FailureKind) -> verify.BreakVerdict {
+    let worse = p.clone()
+    worse.flaw = flaw
+    verify.breaks(std.text.show(flaw), proof(worse), kind: .Some(kind.clone()))
+}
+
+fn Law.kind(law: Law) -> verify.FailureKind { .Custom(std.text.show(law)) }
+
+test "these checks catch a store that loses or moves trays, and a page that forgets, keeps too little, keeps quiet, puts things there twice or looks for what is left only once" {
+    let alone = Plan { deeds: [], pages: 1, at_once: 1, fills: true }
+    let two_words = Plan { deeds: [words("one"), words("two")], ..alone.clone() }
+    let picture = Plan { deeds: [.Picture], ..alone.clone() }
+    let shelf = Plan { deeds: [.Shelve], ..alone.clone() }
+    verify.assert_all_break([
+        two_words.catches(.LosesWhenFull, Law.StaysKept.kind())
+        two_words.catches(.SaysNothing, Law.Kept.kind())
+        two_words.catches(.ForgetsWhatCameBefore, Law.StaysKept.kind())
+        Plan { pages: 2, ..two_words.clone() }.catches(.MovesTrays, Law.StaysKept.kind())
+        picture.catches(.KeepsNoPictures, Law.Kept.kind())
+        picture.catches(.TakesSilenceForYes, Law.StaysKept.kind())
+        shelf.catches(.KeepsNoShelf, Law.Kept.kind())
+        Plan { pages: 2, ..shelf.clone() }.catches(.NamesTheShelfAnew, Law.Once.kind())
+        Plan { deeds: [words("one")] }.catches(.LooksOnlyOnce, .Liveness)
+    ])
+}

@@ -90,8 +90,8 @@ test "a day without the server is kept, and a change writes only itself" {
         w.draw_alone(60)
         w.draw(pixel.pt(700.0, 500.0))
         let last = starting(Asked.take(), "store ")
-        assert last.len() == 1 && told<Change>(last[0]["store ".len()..]) is .Some(c) && c.add.len() == 2 && c.drop.len() == 0
-        w.keep(last[0])
+        assert last.len() == 1 && change_of(last[0]) is .Some(c) && c.add.len() == 2 && c.drop.len() == 0
+        if change_of(last[0]) is .Some(c) { w.keep(c) }
         w.open("a")
         w.rest()
         assert w.board("a").len() == 61 && w.store.trays.len() == 0

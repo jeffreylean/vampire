@@ -4,20 +4,22 @@ namespace page
 /// The same each time, but not the same twice, as `Random.Fixed` is: two pages must not share a name.
 layer Draws: std.sys.Random {
     let n: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
-    fn bytes(many: u64) -> Vec<u8> fails { std.os.Errno } {
-        let seed = n.with_mutex(|mut k: u64| -> u64 {
-            k += 1
-            k
-        })
-        std.rand.stream_bytes(seed, many)
-    }
+    fn bytes(many: u64) -> Vec<u8> fails { std.os.Errno } { draw_from(n, many) }
+}
+
+fn draw_from(n: std.sync.Shared<std.sync.Mutex<u64>>, many: u64) -> Vec<u8> {
+    let seed = n.with_mutex(|mut k: u64| -> u64 {
+        k += 1
+        k
+    })
+    std.rand.stream_bytes(seed, many)
 }
 
 struct World { p: Page, server: Server, store: Store, asks: Vec<str>, gone_for: Vec<str>, said: Vec<str>, live: str, drawn_at: Vec<u32>, failed: Set<(str, str)>, at_hand: Set<str> }
 
 fn put(id: str, more: str) -> board.Op fails { board.Bad } { board.Canvas.read("{\"items\":[{\"id\":\"$id\"$more}]}")?.items.map({ i => board.Op.Put { item: i.clone(), top: false } })[0].clone() }
 
-fn World.new(names: Vec<str>) -> World needs { std.sys.Random } { World { p: Page.new(), server: Server.new(names), store: Store.new(), asks: [], gone_for: [], said: [], live: "", drawn_at: [], failed: Set.new(), at_hand: Set.new() } }
+fn World.new(names: Vec<str>) -> World needs { std.sys.Random } { World { p: Page.new(), server: Server.new(names, pixel.Measure.even()), store: Store.new(), asks: [], gone_for: [], said: [], live: "", drawn_at: [], failed: Set.new(), at_hand: Set.new() } }
 
 fn World.board(w: World, name: str) -> board.Board { w.server.board(name) }
 
@@ -63,11 +65,11 @@ fn World.listen(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Ran
         } else if line.starts_with("own ") { w.at_hand.insert(line.split(" ")[1].clone()) } else if line.starts_with("follow ") {
             w.live = if line.len() > 7 { line.split("/")[3].clone() } else { "" }
             if !w.live.is_empty() { w.greet() }
-        } else if line.starts_with("store ") { w.keep(line) } else { w.said.push(line.clone()) }
+        } else if change_of(line) is .Some(c) { w.keep(c) } else { w.said.push(line.clone()) }
     }
 }
 
-fn World.keep(mut w: World, line: str) needs { Browser, std.sys.Clock, std.sys.Random } { if w.store.keep(line, w.at_hand, mut w.failed) is .Some(news) { let _ = w.p.tell(news) } }
+fn World.keep(mut w: World, c: Change) needs { Browser, std.sys.Clock, std.sys.Random } { if w.store.keep(c, mut w.at_hand, mut w.failed) is .Some(news) { let _ = w.p.tell(news) } }
 
 fn World.greet(mut w: World) needs { Browser, std.sys.Clock, std.sys.Random } {
     let log = w.server.logs.get(w.live) ?? []
@@ -118,7 +120,7 @@ fn World.hand_in(mut w: World) needs { Browser, Asked, std.sys.Clock, std.sys.Ra
 
 fn World.start(mut w: World, name: str) needs { Browser, Asked, std.sys.Clock, std.sys.Random } {
     w.live = ""
-    for line in Asked.take() { if line.starts_with("store ") { w.keep(line) } }
+    for line in Asked.take() { if change_of(line) is .Some(c) { w.keep(c) } }
     w.failed.clear()
     w.at_hand.clear()
     w.p = Page.new()

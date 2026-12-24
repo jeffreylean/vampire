@@ -40,7 +40,7 @@ priv const FIRST: str = "first"
 const PICTURE_LINE: str = "picture/"
 
 /// One of `Seat.stows`.
-priv const STOW_LINE: str = "stow/"
+const STOW_LINE: str = "stow/"
 
 fn Tray.new(name: str) -> Tray { Tray { name: name.clone(), has: .Some(Set.new()), mark: EMPTY, at: 0.0, told: false } }
 
@@ -75,7 +75,7 @@ priv fn Seat.lines(s: Seat, known: Set<str>) -> Vec<desk.UnsentLine> {
     move out
 }
 
-priv fn Seat.all_lines(s: Seat) -> Vec<Kept> { [Kept { name: l.name.clone(), text: l.text.clone() ?? "" } for l in s.lines(Set.new())] }
+fn Seat.all_lines(s: Seat) -> Vec<Kept> { [Kept { name: l.name.clone(), text: l.text.clone() ?? "" } for l in s.lines(Set.new())] }
 
 /// Bring a canvas's tray in line with what waits for the server. Words that are being typed can wait a
 /// little, unless it is to be `now`.
