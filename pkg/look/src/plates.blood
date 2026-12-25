@@ -112,7 +112,7 @@ fn keep(move plate: pixel.Plate, m: pixel.Measure) -> Kept {
 fn gap_of(b: board.Board, slot: u64, p: Palette) -> Option<Gap> {
     let s = b.slots[slot]
     if !(s.item.kind is .Image) { return .None }
-    .Some(Gap { src: s.item.src.clone(), sign: keep(pixel.Plate { marks: lost_sign(s.box, p, b.measure), turn: s.item.turn, about: board.center(s.box), alpha: s.item.alpha }, b.measure) })
+    .Some(Gap { src: s.item.src.clone(), sign: keep(pixel.Plate { marks: lost_sign(s.box, s.item.src.is_empty(), p, b.measure), turn: s.item.turn, about: board.center(s.box), alpha: s.item.alpha }, b.measure) })
 }
 
 fn ports_of(b: board.Board, slot: u64, p: Palette) -> Vec<Port> {

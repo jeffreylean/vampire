@@ -295,6 +295,38 @@ test "the place of a picture says that it can't be shown once it is lost, and no
     }
 }
 
+/// What the place of a lost picture says to do, if it says anything. The sign is never larger than the place.
+priv fn advice(m: pixel.Measure, src: str, w: f32, h: f32) -> Option<str> {
+    let b = board.Board.new(m.clone())
+    let _ = b.apply([.Put { item: board.Item { src: src.clone(), x: 50.0, y: 10.0, w, h, ..board.Item.new("a", .Image) }, top: true }])
+    let .Some(gap) = gap_of(b, 0, Palette.of(false)) else { return .None }
+    let (marks, box) = (gap.sign.plate.marks, b.slots[0].box)
+    assert marks.len() > 0 && board.both(gap.sign.reach, box) == box
+    let said: Vec<str> = []
+    for k in marks { if k is .Words { text, .. } { said.push(text.to_str() ?? "") } }
+    if said.len() == 0 { return .None }
+    assert said[0] == "This picture can’t be shown." && said.len() == 2
+    .Some(said[1].clone())
+}
+
+test "the place of a lost picture says what helps: only one with a name gets its picture back" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        assert advice(t.measure, "p.png", 360.0, 180.0) == .Some("Put its file down again.")
+        assert advice(t.measure, "", 360.0, 180.0) == .Some("Put it down again and delete this.")
+    }
+}
+
+test "the sign of a lost picture has no words where they would be too small to read" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        for src in ["", "p.png"] {
+            for (w, h) in [(38.0f32, 300.0f32), (300.0, 38.0), (150.0, 150.0), (4.0, 4.0)] { assert advice(t.measure, src, w, h) == .None }
+            assert advice(t.measure, src, 165.0, 75.0) is .Some(_)
+        }
+    }
+}
+
 test "deleting an item leaves no trace at any zoom or turn" {
     provide { std.sys.Host } {
         let t = inter()?

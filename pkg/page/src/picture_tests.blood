@@ -41,6 +41,30 @@ test "a picture that couldn't be loaded is asked for again, unless there is none
     }
 }
 
+test "a pasted picture that is nowhere isn't given up before what names it is kept, for another page may have it" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        for comes in [false, true] {
+            let w = World.new(["a"])
+            w.open("a")
+            w.rest()
+            let _ = w.p.tell(.Paste { words: "", items: "{\"items\":[{\"id\":\"pic\",\"kind\":\"image\",\"src\":\"$PICTURE\",\"w\":100,\"h\":100}]}", at: .None })
+            w.frames(5)
+            assert starting(w.take_said(), "picture $PICTURE").len() == 1
+            let _ = w.p.tell(.Lost { src: PICTURE, none: true })
+            assert !w.p.glass.pics.has_lost(PICTURE)
+            if comes {
+                let _ = w.p.tell(.Stirred { canvas: "", pictured: true })
+                w.frames(5)
+                assert starting(w.take_said(), "picture $PICTURE").len() == 1
+                continue
+            }
+            w.rest()
+            let _ = w.p.tell(.Lost { src: PICTURE, none: true })
+            assert w.p.glass.pics.has_lost(PICTURE)
+        }
+    }
+}
+
 test "a picture that there was none of is shown once somebody puts it down" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new([])

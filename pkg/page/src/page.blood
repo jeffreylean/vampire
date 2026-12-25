@@ -189,8 +189,9 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             p.seats[0].desk.paste(if items.is_empty() { words } else { items }, to)
         }
         .Lost { src, none } => {
-            p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
-            if none {
+            let nowhere = none && !p.may_come(src)
+            p.pics.insert(src.clone(), if nowhere { .None } else { .Later { at: desk.now_ms() + LATER } })
+            if nowhere {
                 p.glass.pics.lose(src)
                 p.show_again(src)
             }

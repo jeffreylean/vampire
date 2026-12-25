@@ -112,8 +112,8 @@ async function red(t, w, h) {
 /** Wait until the red picture is where it was put. */
 const shows = t => until("the picture", async () => await t.pixel(300, 500) === "e03050")
 
-/** The same place says that the picture can’t be shown. */
-const misses = t => until("the sign", async () => await t.pixel(281, 481) === "6d6a76")
+/** The same place says that the picture can’t be shown. In another place, a line of the sign is at `x`, `y`. */
+const misses = (t, x = 281, y = 481) => until("the sign", async () => await t.pixel(x, y) === "6d6a76")
 
 /** There is room for no picture in this tab, nor on what it loads later, until it is `roomy`. */
 async function tight(t) {
@@ -160,6 +160,8 @@ async function empty(t, n = 1) {
   await until("the trash to be gone", async () => !/^Trash/m.test(await says(t)))
   await t.key("Escape")
 }
+
+const json = file => { try { return JSON.parse(readFileSync(file)) } catch {} }
 
 /** The text of a canvas file as the page saves it: with a sum over all that is before that. */
 const sealed = made => {
@@ -1054,6 +1056,7 @@ const parts = {
     await box(y, 700)
     await stays(y)
     assert.deepEqual([await all(), /room again/.test(await says(y))], [1, false])
+    assert.equal(await y.pixel(281, 481), "e3e2df", "it may still come, so its place is empty and says nothing")
     await busy
     await shows(y)
     // Who goes all the same is asked again by the next page, which got it from the other.
@@ -1562,11 +1565,11 @@ const parts = {
     await shots(t, "save-canvas")
     await t.press("Save Vampire")
     const file = join(to, "Three kinds.vampire")
-    const saved = await until("the canvas", () => { try { return JSON.parse(readFileSync(file)) } catch {} })
+    const whole = await until("the canvas", () => json(file))
     const was = await t.read()
-    assert.deepEqual(saved.pictures, { [was.items.at(-1).src]: readFileSync(picture).toString("base64") })
-    assert(!JSON.stringify(saved).includes(was.name), "nothing says which canvas it was here")
-    const { sum, ...rest } = saved
+    assert.deepEqual(whole.pictures, { [was.items.at(-1).src]: readFileSync(picture).toString("base64") })
+    assert(!JSON.stringify(whole).includes(was.name), "nothing says which canvas it was here")
+    const { sum, ...rest } = whole
     assert.equal(sealed(rest), readFileSync(file, "utf8"))
     await t.send("Storage.clearDataForOrigin", { origin: s.url, storageTypes: "all" })
     await t.reload()
@@ -1602,8 +1605,22 @@ const parts = {
     rmSync(without)
     await t.do("save vampire")
     await until("the page to say so", async () => (await says(t)).includes("A picture on this canvas can’t be found. The file is without it."))
-    await until("the next file", () => { try { return JSON.parse(readFileSync(without)) } catch {} })
+    await until("the next file", () => json(without))
     await opens(without)
+
+    // The place of such a picture says to put it down again and to delete that place. Who does has a whole canvas again.
+    await t.drop(300, 300, saved("Again", { canvas: { title: "Again", items: [{ id: "i", kind: "image", src: "gone.png", w: 300, h: 200 }] } }))
+    await misses(t, 521, 330)
+    await t.drop(200, 330, picture)
+    await until("the picture", async () => await t.pixel(200, 330) === "e03050")
+    await misses(t, 521, 330)
+    await t.click(550, 420)
+    await t.key("Delete")
+    await hush(t)
+    await t.do("save vampire")
+    const again = await until("the whole canvas", () => json(join(to, "Again.vampire")))
+    assert.deepEqual([again.pictures, again.canvas.items.map(i => i.src)], [whole.pictures, Object.keys(whole.pictures)])
+    assert.doesNotMatch(await says(t), /can’t be found/)
   },
 
   async opening(s) {

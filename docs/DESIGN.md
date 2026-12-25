@@ -487,8 +487,11 @@ the file has.
 every canvas that shows it shares the file: copying an item or a canvas copies no picture. The bytes are kept in the
 same transaction as the item, or neither is. `pictures.js` draws other kinds anew as one of the three, and smaller what
 is over 30 MB, 32,768 pixels a side or 67,108,864 in all. One that isn't there is asked for again when anything is
-kept: its bytes may have waited for room in another tab. Until it comes, its place says that it can't be shown
-(`Pictures.lose`). On the shelf, and in a canvas that is saved as PNG, SVG or PDF, there is a plain grey box.
+kept: its bytes may have waited for room in another tab. As long as what names it waits to be kept, other pages are
+asked for it, and its place is empty (`Page.may_come`). After that its place says that it can't be shown, until it comes
+(`Pictures.lose`), and tells the person to put its file down again. An item from a file that was without its picture has
+no `src`, for nothing tells which picture belongs there. So its place tells the person to put the picture down again and
+to delete that item. On the shelf, and in a canvas that is saved as PNG, SVG or PDF, there is a plain grey box.
 
 **The shelf** is a canvas like any other: each of its outermost groups, frames and loose items is one thing to
 put on a canvas. What is taken off it can be put back from the same place, as it was, for as long as the shelf

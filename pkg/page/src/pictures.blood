@@ -52,6 +52,9 @@ fn Page.need(mut p: Page, src: str, long: f32) -> bool needs { Browser, std.sys.
     true
 }
 
+/// Whether a picture that isn't here may still come: other pages are asked for it as long as what names it isn't kept.
+fn Page.may_come(p: Page, src: str) -> bool { p.keeps && p.seats.any({ s => s.desk.sync.pending.any({ c => c.entry().ops.any({ op => op is .Put { item, .. } && item.src == src }) }) }) }
+
 fn Page.seek_pictures(mut p: Page) needs { Browser, std.sys.Clock } {
     let d = p.seats[0].desk
     let (k, seen) = (d.view.k * p.glass.density(), d.seen())
