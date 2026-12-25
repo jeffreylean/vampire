@@ -52,8 +52,25 @@ fn Page.need(mut p: Page, src: str, long: f32) -> bool needs { Browser, std.sys.
     true
 }
 
-/// Whether a picture that isn't here may still come: other pages are asked for it as long as what names it isn't kept.
-fn Page.may_come(p: Page, src: str) -> bool { p.keeps && p.seats.any({ s => s.desk.sync.pending.any({ c => c.entry().ops.any({ op => op is .Put { item, .. } && item.src == src }) }) }) }
+/// The pictures that may still come if they aren't here: other pages are asked for them as long as what names them isn't
+/// kept.
+fn Page.awaited(p: Page) -> Set<str> {
+    let out: Set<str> = Set.new()
+    if p.keeps { for s in p.seats { for c in s.desk.sync.pending { for op in c.entry().ops { if op is .Put { item, .. } && !item.src.is_empty() { out.insert(item.src.clone()) } } } } }
+    move out
+}
+
+/// One that was lost before is awaited like any other once it is put on a canvas again.
+fn Page.hope(mut p: Page) {
+    for src in p.awaited().items() { if p.pics.lookup(src) is .Some(.None) {
+        let _ = p.pics.remove(src)
+        p.glass.pics.hope(src)
+        p.show_again(src)
+    } }
+}
+
+/// Look again for the pictures that are awaited, and with `lost` for those that there were none of: some may have come.
+fn Page.seek_again(mut p: Page, lost: bool) { for src in p.pics.keys() { if p.pics.lookup(src) is .Some(k) && (k is .Later { .. } || lost && k is .None) { let _ = p.pics.remove(src) } } }
 
 fn Page.seek_pictures(mut p: Page) needs { Browser, std.sys.Clock } {
     let d = p.seats[0].desk

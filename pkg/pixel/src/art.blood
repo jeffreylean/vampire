@@ -23,6 +23,9 @@ pub fn Pictures.put(mut p: Pictures, src: str, w: u64, h: u64, rgba: [u8]) -> bo
 /// Say that there is no way to show a picture, until it is put after all.
 pub fn Pictures.lose(mut p: Pictures, src: str) { if !p.has(src) { let _ = p.lost.insert(src.clone()) } }
 
+/// Say that a lost picture may come after all.
+pub fn Pictures.hope(mut p: Pictures, src: str) { let _ = p.lost.remove(src) }
+
 /// An item without a name for its picture had one that was missing in a file.
 pub fn Pictures.has_lost(p: Pictures, src: str) -> bool { src.is_empty() || p.lost.contains(src) }
 

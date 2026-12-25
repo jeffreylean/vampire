@@ -148,6 +148,7 @@ pub fn Page.read(mut p: Page, canvas: str, found: Found) needs { Browser, std.sy
             p.seats.retain { s => s.name.text != canvas }
         }
         p.clear_seats()
+        p.seek_again(false)
         p.have_room(found is .All { .. })
     }
     p.rouse()
@@ -213,11 +214,8 @@ fn Seat.board(s: Seat) -> str {
 fn Page.stirred(mut p: Page, canvas: str, pictured: bool) needs { Browser } {
     if p.bars.lists() { Browser.list() }
     for s in mut p.seats { if s.name.text == canvas { s.stale = true } }
-    if pictured { p.seek_again() }
+    if pictured { p.seek_again(true) }
 }
-
-/// Look again for the pictures that there were none of, now or so far: some may have come.
-fn Page.seek_again(mut p: Page) { for src in p.pics.keys() { if p.pics.lookup(src) is .Some(.None | .Later { .. }) { let _ = p.pics.remove(src) } } }
 
 /// The browser couldn't keep something for a canvas, and takes no more for it until all of it comes again.
 fn Page.unkept(mut p: Page, canvas: str) needs { Browser, std.sys.Clock } {

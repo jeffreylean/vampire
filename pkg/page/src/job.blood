@@ -53,10 +53,13 @@ fn Page.job(mut p: Page, to: To, picked: bool, dark: bool) -> bool needs { Brows
         if scale < FINE && !(to is .BesideItems) { Browser.say("That is too large for a picture at full size, so it was made smaller.", false) }
     }
     // The clipboard has room for one picture: that of what was copied last.
-    if !(to is .File { .. }) { p.jobs.retain { j => j.to is .File { .. } } }
+    if !(to is .File { .. }) { p.leave_clipboard() }
     p.jobs.push(Job { board: d.shown.clone(), to, shot: look.Shot { ids: if picked { ids } else { [] }, dark, scale }, until: desk.now_ms() + 5000.0 })
     true
 }
+
+/// Put nothing more on the clipboard: there may be something newer.
+fn Page.leave_clipboard(mut p: Page) { p.jobs.retain { j => j.to is .File { .. } } }
 
 fn Page.do_jobs(mut p: Page) needs { Browser, std.sys.Clock } {
     let jobs = std.mem.take(mut p.jobs)
@@ -77,7 +80,8 @@ priv fn Page.lacks_for(mut p: Page, j: Job) -> bool needs { Browser, std.sys.Clo
     for s in j.board.slots {
         let i = s.item
         if ids.len() > 0 && !ids.contains(i.id) { continue }
-        if !i.src.is_empty() && p.need(i.src, i.w.max(i.h) * j.shot.scale) { out = true }
+        // For the clipboard, a picture that may still come from another page is none: until then something newer may be there.
+        if !i.src.is_empty() && p.need(i.src, i.w.max(i.h) * j.shot.scale) && (j.to is .File { .. } || p.pics.lookup(i.src) is .Some(.Asked { .. })) { out = true }
         let tall = if j.to is .File { as: .Svg | .Pdf } { SHAPED } else { i.size * j.shot.scale }
         let text: [u8] = i.text
         let at: u64 = 0

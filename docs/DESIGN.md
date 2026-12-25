@@ -472,7 +472,9 @@ letters it lacks. The browser draws letters Inter lacks when `Type.lacking` asks
 **Files and pictures** are made of the board as it was when they were asked for, once its pictures and
 letters are in. A picture has two pixels to a unit, or fewer if a side would be over 32,767 or the whole over
 64 million, and then the person is told; under a quarter of a pixel nobody could read it, so none is made.
-Copied items go on the clipboard at once. A picture of them follows if four million pixels are enough for it. A
+Copied items go on the clipboard at once. A picture of them follows if four million pixels are enough for it. For the
+clipboard nothing waits for a picture that another page may still hand over, nor longer than the page is seen, since
+something newer may be there by then. A file waits for it, but for all it lacks no longer than five seconds. A
 `.vampire` file is always of the whole canvas, and needs neither letters nor a light.
 
 **The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens the
@@ -488,7 +490,7 @@ every canvas that shows it shares the file: copying an item or a canvas copies n
 same transaction as the item, or neither is. `pictures.js` draws other kinds anew as one of the three, and smaller what
 is over 30 MB, 32,768 pixels a side or 67,108,864 in all. One that isn't there is asked for again when anything is
 kept: its bytes may have waited for room in another tab. As long as what names it waits to be kept, other pages are
-asked for it, and its place is empty (`Page.may_come`). After that its place says that it can't be shown, until it comes
+asked for it, and its place is empty (`Page.awaited`). After that its place says that it can't be shown, until it comes
 (`Pictures.lose`), and tells the person to put its file down again. An item from a file that was without its picture has
 no `src`, for nothing tells which picture belongs there. So its place tells the person to put the picture down again and
 to delete that item. On the shelf, and in a canvas that is saved as PNG, SVG or PDF, there is a plain grey box.

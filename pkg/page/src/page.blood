@@ -145,8 +145,9 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             if on {
                 p.glass.whole = true
                 for s in mut p.seats { s.stale = true }
-                p.seek_again()
+                p.seek_again(true)
             } else {
+                p.leave_clipboard()
                 p.keep_words()
                 p.keep_view()
             }
@@ -189,7 +190,7 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             p.seats[0].desk.paste(if items.is_empty() { words } else { items }, to)
         }
         .Lost { src, none } => {
-            let nowhere = none && !p.may_come(src)
+            let nowhere = none && !p.awaited().contains(src)
             p.pics.insert(src.clone(), if nowhere { .None } else { .Later { at: desk.now_ms() + LATER } })
             if nowhere {
                 p.glass.pics.lose(src)
@@ -306,6 +307,7 @@ pub fn Page.frame(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } 
         p.wait()
         return
     }
+    p.hope()
     let from = desk.now_ms()
     for c in p.glass.frame(mut p.seats[0].desk, mut p.bars) { Browser.show(p.glass.screen, c) }
     p.glass.took((desk.now_ms() - from).to_f32())

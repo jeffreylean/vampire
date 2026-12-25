@@ -1109,6 +1109,26 @@ const parts = {
     await t.eval(() => { window.roomy = true })
     await t.drop(300, 200, file)
     for (const x of [t, u]) await shows(x)
+
+    // It says nothing while another page may still hand such a picture over: this one was lost here, and is pasted again
+    // from a page that is busy.
+    const other = await red(t, 210, 100)
+    await t.eval(() => { window.roomy = false })
+    await t.drop(700, 500, other)
+    await until("the page to say so", () => warns(t))
+    await goes(t)
+    await misses(t, 680, 480)
+    const v = await s.tab(await s.make("Other"))
+    await tight(v)
+    await v.drop(300, 500, other)
+    await shows(v)
+    const html = await copy_all(v), busy = v.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
+    await paste(t, html)
+    await until("the sign to go", async () => await t.pixel(680, 480) === "e3e2df")
+    await wait(500)
+    assert.equal(await t.pixel(680, 480), "e3e2df")
+    await busy
+    await until("the picture", async () => await t.pixel(700, 500) === "e03050")
   },
 
   // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:

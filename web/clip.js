@@ -41,7 +41,7 @@ export function copy(text, page, pictured) {
     setTimeout(no, 8000)
   })
   png.catch(() => {})
-  put({ ...all, 'image/png': png }).catch(() => { if (!page) trouble('This browser didn’t let the page put a picture on the clipboard.') })
+  put({ ...all, 'image/png': png }).catch(() => { if (!page) trouble('The picture couldn’t be put on the clipboard.') })
 }
 
 const page_in = html => html.includes('data-vampire') ? new DOMParser().parseFromString(html, 'text/html').querySelector('[data-vampire]')?.dataset.vampire ?? '' : ''

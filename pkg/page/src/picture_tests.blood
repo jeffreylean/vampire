@@ -41,13 +41,18 @@ test "a picture that couldn't be loaded is asked for again, unless there is none
     }
 }
 
+/// Paste a picture that this page hasn't got.
+fn World.paste_picture(mut w: World) needs { Browser, std.sys.Clock, std.sys.Random } {
+    let _ = w.p.tell(.Paste { words: "", items: "{\"items\":[{\"id\":\"pic\",\"kind\":\"image\",\"src\":\"$PICTURE\",\"w\":100,\"h\":100}]}", at: .None })
+}
+
 test "a pasted picture that is nowhere isn't given up before what names it is kept, for another page may have it" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         for comes in [false, true] {
             let w = World.new(["a"])
             w.open("a")
             w.rest()
-            let _ = w.p.tell(.Paste { words: "", items: "{\"items\":[{\"id\":\"pic\",\"kind\":\"image\",\"src\":\"$PICTURE\",\"w\":100,\"h\":100}]}", at: .None })
+            w.paste_picture()
             w.frames(5)
             assert starting(w.take_said(), "picture $PICTURE").len() == 1
             let _ = w.p.tell(.Lost { src: PICTURE, none: true })
@@ -58,9 +63,19 @@ test "a pasted picture that is nowhere isn't given up before what names it is ke
                 assert starting(w.take_said(), "picture $PICTURE").len() == 1
                 continue
             }
-            w.rest()
+            // As soon as it is kept, that is known.
+            for _ in 0..3u64 {
+                w.serve()
+                w.frames(1)
+            }
+            assert starting(w.take_said(), "picture $PICTURE").len() == 1
             let _ = w.p.tell(.Lost { src: PICTURE, none: true })
             assert w.p.glass.pics.has_lost(PICTURE)
+
+            // It may come after all once it is pasted again, and nothing says otherwise from the first frame on.
+            w.paste_picture()
+            w.p.frame()
+            assert !w.p.glass.pics.has_lost(PICTURE) && starting(w.take_said(), "picture $PICTURE").len() == 1
         }
     }
 }
