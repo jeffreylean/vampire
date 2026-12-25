@@ -112,6 +112,22 @@ async function red(t, w, h) {
 /** Wait until the red picture is where it was put. */
 const shows = t => until("the picture", async () => await t.pixel(300, 500) === "e03050")
 
+/** The same place says that the picture can’t be shown. */
+const misses = t => until("the sign", async () => await t.pixel(281, 481) === "6d6a76")
+
+/** There is room for no picture in this tab, nor on what it loads later, until it is `roomy`. */
+async function tight(t) {
+  const hold = () => {
+    const { put } = IDBObjectStore.prototype
+    IDBObjectStore.prototype.put = function (x, ...at) {
+      if (x instanceof Blob && !window.roomy) return this.transaction.abort()
+      return put.call(this, x, ...at)
+    }
+  }
+  await t.eval(hold)
+  await t.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${hold})()` })
+}
+
 /** Copy all there is, and answer what the clipboard then has. */
 async function copy_all(t) {
   await t.key("a", META)
@@ -1032,15 +1048,7 @@ const parts = {
     await empty(t, 2)
     await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
     const fifth = await s.make("Fifth"), y = await s.tab(fifth), all = async () => (await s.log(fifth)).length
-    const tight = () => {
-      const { put } = IDBObjectStore.prototype
-      IDBObjectStore.prototype.put = function (x, ...at) {
-        if (x instanceof Blob && !window.roomy) return this.transaction.abort()
-        return put.call(this, x, ...at)
-      }
-    }
-    for (const x of [t, y]) await x.eval(tight)
-    await y.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${tight})()` })
+    for (const x of [t, y]) await tight(x)
     const busy = t.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
     await paste(y, html)
     await box(y, 700)
@@ -1075,6 +1083,29 @@ const parts = {
     await until("the page to be at ease", async () => !await warns(y))
     await y.reload()
     assert.deepEqual(await s.pictures(), [src])
+  },
+
+  // A picture that found no room is gone with its only page, when the person has that go all the same. Its place says so
+  // on every page from then on, also after one that couldn't start, until the file is put down again.
+  async gone(s) {
+    const { t, name } = await canvas(s), file = await red(t, 200, 100)
+    await tight(t)
+    await t.drop(300, 500, file)
+    await until("the page to say so", () => warns(t))
+    await t.send("Network.setBlockedURLs", { urls: ["*canvas.wasm"] })
+    t.on = d => { if (d.method === "Page.javascriptDialogOpening") t.send("Page.handleJavaScriptDialog", { accept: true }) }
+    await t.send("Page.reload")
+    await until("a plain message", () => t.eval(() => document.getElementById("fail")?.textContent.includes("couldn’t start")).catch(() => false))
+    t.on = undefined
+    t.errors.length = 0
+    await t.send("Network.setBlockedURLs", { urls: [] })
+    await t.reload()
+    const u = await s.tab(name)
+    for (const x of [t, u]) await misses(x)
+    await shots(t, "missing")
+    await t.eval(() => { window.roomy = true })
+    await t.drop(300, 200, file)
+    for (const x of [t, u]) await shows(x)
   },
 
   // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:

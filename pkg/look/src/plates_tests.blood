@@ -268,6 +268,33 @@ test "panning a thin edge into the last column of a strip matches a fresh frame"
     assert s.px == whole.px
 }
 
+/// How many pixels in a part of the frame have the colour of words.
+priv fn Plates.words_in(mut p: Plates, b: board.Board, part: pixel.Clip, mut t: pixel.Type, pics: pixel.Pictures) -> u64 {
+    let s = pixel.Surface.new(W, H)
+    p.frame(mut s, b, Scene { view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, dpr: 1.0 }, mut t, pics)
+    let n: u64 = 0
+    for y in part.y0..part.y1 { for x in part.x0..part.x1 { if color_at(s.px, x, y) == p.palette.text { n += 1 } } }
+    n
+}
+
+test "the place of a picture says that it can't be shown once it is lost, and no more when it comes" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        let b = board_with(r#"{"id":"a","kind":"image","src":"p.png","x":50,"y":10,"w":280,"h":130},{"id":"b","kind":"image","x":50,"y":150,"w":280,"h":130}"#)?
+        let (p, pics) = (Plates.of(b, false), pixel.Pictures.new())
+        let (named, unnamed, all) = (pixel.Clip { x0: 50, y0: 10, x1: 330, y1: 140 }, pixel.Clip { x0: 50, y0: 150, x1: 330, y1: 280 }, pixel.Clip { x0: 0, y0: 0, x1: W, y1: H })
+        let always = p.words_in(b, unnamed, mut t, pics)
+        assert always > 0 && p.words_in(b, all, mut t, pics) == always
+        pics.lose("p.png")
+        let said = p.words_in(b, named, mut t, pics)
+        assert said > 0 && p.words_in(b, all, mut t, pics) == always + said
+        assert pics.put("p.png", 1, 1, [255, 255, 255, 255]) && p.words_in(b, named, mut t, pics) == 0
+        // One that is there isn't lost.
+        pics.lose("p.png")
+        assert p.words_in(b, named, mut t, pics) == 0
+    }
+}
+
 test "deleting an item leaves no trace at any zoom or turn" {
     provide { std.sys.Host } {
         let t = inter()?

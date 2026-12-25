@@ -24,10 +24,7 @@ async function open(url) {
         memory, __wasm_call_ctors() {}, canvas_open: () => 1,
         blood_alloc: n => (end += Math.ceil(n / 16) * 16) - Math.ceil(n / 16) * 16,
         blood_free: () => { end = 16 },
-        canvas_tell: (_, at, n) => {
-          const said = JSON.parse(words(at, n))
-          heard.push(said.at ? { [said]: true } : said)
-        },
+        canvas_tell: (_, at, n) => { heard.push(JSON.parse(words(at, n))) },
         canvas_read: (_, c, cn, there, sure, n, b, bn, l, ln) => { heard.push({ Read: { canvas: words(c, cn), there, sure, n, board: words(b, bn), log: words(l, ln) } }) }
       }
     })
@@ -270,16 +267,13 @@ const parts = {
     await u.read("e", 1)
     assert.equal(await u.eval(() => store.can_leave()), true)
 
-    // One that only another page has goes in together with what names it. One that nobody has is waited for by nobody, and
-    // every page is told, but not of one that has no name since it was missing in a file.
+    // One that only another page has goes in together with what names it, and one that nobody has is waited for by nobody.
     const log = () => u.eval(async () => (await look("log")).length), done = () => u.eval(() => store.can_leave()), before = await log()
-    const blank = (t = u) => t.eval(() => heard.some(h => h.Blank))
     await own(y, "far.png")
     await add(u, "d", "k11", "far.png", "")
-    assert.deepEqual([await kept(y), await blank(), await blank(y)], ["f", false, false])
+    assert.equal(await kept(y), "f")
     await add(u, "d", "k12", "nowhere.png")
-    assert.deepEqual([await log(), await has(u, "nowhere.png"), await blank(), await done()], [before + 2, false, true, true])
-    await until("the other page to be told", () => blank(y))
+    assert.deepEqual([await log(), await has(u, "nowhere.png"), await done()], [before + 2, false, true])
 
     // Nothing is kept without it while that page is busy, but all else can be read. Another that hasn't got it isn't asked
     // without a pause.
@@ -322,7 +316,7 @@ const parts = {
     await x2.close()
     await u.eval(() => { window.roomy = true })
     await add(u, "d", "k17")
-    assert.deepEqual([await kept(u), (await u.keys("d")).slice(-2), await done(), await blank()], ["bfot", ["k16", "k17"], true, false])
+    assert.deepEqual([await kept(u), (await u.keys("d")).slice(-2), await done()], ["bfot", ["k16", "k17"], true])
 
     // A page that is there and says nothing isn't waited for without end.
     const v = await open(url)
@@ -332,7 +326,7 @@ const parts = {
     assert.deepEqual([await log(), await done()], [before + 6, false])
     await u.eval(() => { const { now } = performance; performance.now = () => now.call(performance) + 1e4 })
     await until("the end of that", done)
-    assert.deepEqual([await log(), await blank()], [before + 7, true])
+    assert.equal(await log(), before + 7)
   },
 
   // What is in the trash is deleted whole, with the pictures that nothing else names, and nothing brings back

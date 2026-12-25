@@ -219,5 +219,5 @@ async function begin() {
 
 begin().catch(e => {
   console.error(e)
-  window.fail('Vampire couldn’t start. Load the page again. What you did before is kept.')
+  window.fail('Vampire couldn’t start. Load the page again.')
 })

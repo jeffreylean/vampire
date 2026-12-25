@@ -294,14 +294,15 @@ looks whether it is alone. It does so as it opens and after everything that is k
 time the trash is emptied, so it isn't removed for a time that came meanwhile. A browser gives a page Web Locks only at
 `https` or on the person's own computer, so Vampire runs nowhere else and says so.
 
-So when a page is to keep an entry that names a picture which neither it nor the database has, another page may have it.
-Before anything is kept, the page asks all others for it over the `BroadcastChannel`, until one has handed it over or each
-has said that it hasn't got it or is gone, which its lock tells. Until then what was asked for waits, and the browser asks
-the person before the page goes. There is no time in which an entry is kept and its picture isn't yet, so nobody has to
-look after that. A page that says nothing for 10 seconds counts as one without it, since a browser may put a page to sleep.
-When no page has it, the entry is kept without. There is a blank box until the picture's file is put down, on any canvas.
-`News.Blank` has every open page say so. No page ever says that all is there, since it can't know what another has kept
-without its picture. It only says when there is room again.
+So when a page is to keep an entry that names a picture which neither it nor the database has, another page may have
+it. Before anything is kept, the page asks all others for it over the `BroadcastChannel`, until one has handed it over
+or each has said that it hasn't got it or is gone, which its lock tells. Until then what was asked for waits, and the
+browser asks the person before the page goes. There is no time in which an entry is kept and its picture isn't yet, so
+nobody has to look after that. A page that says nothing for 10 seconds counts as one without it, since a browser may
+put a page to sleep. When no page has it, the entry is kept without. The picture's place then says that it can't be
+shown, on every page, until its file is put down, on any canvas. No message tells of it: one would be there only once,
+on one page, and the page can go before it is read. Nor does any message say that all is kept or that nothing is
+missing, since a page can't know what another has kept without its picture. It only says when there is room again.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its beginning is
 worse than none, so whatever comes for a canvas in `gone/` is dropped. Its name is never given to another. What was left
@@ -407,10 +408,10 @@ warns any more. And that always comes, unless the browser never has room again.
 
 When a page empties the trash with a canvas in it that another works on, nothing of that canvas comes back, and both
 leave it. One that another page has brought back since the person saw it in the trash isn't deleted. Every picture that
-a log names is kept, also when it was put on a second canvas while the first was deleted, pasted on the page that took it
-out, or pasted where it is nowhere and its file is put down later. Two ways to a blank box remain: it was nowhere and the
-page that named it never had it, or that page went before it was kept, which the browser asks about. Once a page is alone
-and nothing more is to come, no other pictures are kept.
+a log names is kept, also when it was put on a second canvas while the first was deleted, pasted on the page that took
+it out, or pasted where it is nowhere and its file is put down later. Two ways to a picture that is lost remain: it was
+nowhere and the page that named it never had it, or that page went before it was kept, which the browser asks about.
+Once a page is alone and nothing more is to come, no other pictures are kept.
 
 ## The page
 
@@ -482,11 +483,12 @@ text that can't be one is never asked for and isn't kept.
 anything of it is kept. A copy is made that way from what the other one shows, and a canvas from a file from what
 the file has.
 
-**Pictures** are PNG, JPEG or WebP. The page names one by a hash of its bytes, so its item is put down at once
-and every canvas that shows it shares the file: copying an item or a canvas copies no picture. The bytes are
-kept in the same transaction as the item, or neither is. `pictures.js` draws other kinds anew as one of the
-three, and smaller what is over 30 MB, 32,768 pixels a side or 67,108,864 in all. One that isn't there is asked for
-again when anything is kept: its bytes may have waited for room in another tab.
+**Pictures** are PNG, JPEG or WebP. The page names one by a hash of its bytes, so its item is put down at once and
+every canvas that shows it shares the file: copying an item or a canvas copies no picture. The bytes are kept in the
+same transaction as the item, or neither is. `pictures.js` draws other kinds anew as one of the three, and smaller what
+is over 30 MB, 32,768 pixels a side or 67,108,864 in all. One that isn't there is asked for again when anything is
+kept: its bytes may have waited for room in another tab. Until it comes, its place says that it can't be shown
+(`Pictures.lose`). On the shelf, and in a canvas that is saved as PNG, SVG or PDF, there is a plain grey box.
 
 **The shelf** is a canvas like any other: each of its outermost groups, frames and loose items is one thing to
 put on a canvas. What is taken off it can be put back from the same place, as it was, for as long as the shelf

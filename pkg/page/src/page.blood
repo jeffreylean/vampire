@@ -80,8 +80,6 @@ pub enum News {
     Unkept { canvas: str }
     /// Whether something that a page left when it went waits for room.
     Waits { on: bool }
-    /// Some page has kept something that names a picture which is nowhere any more: no page that is open has it.
-    Blank
     /// Something asked for in words, by a script: see `Page.order`.
     Do { what: str }
 }
@@ -190,13 +188,18 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             let to = p.bars.landing(p.seats[0].desk, if at is .Some(k) { .Some(pixel.pt(k.x, k.y)) } else { .None })
             p.seats[0].desk.paste(if items.is_empty() { words } else { items }, to)
         }
-        .Lost { src, none } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
+        .Lost { src, none } => {
+            p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
+            if none {
+                p.glass.pics.lose(src)
+                p.show_again(src)
+            }
+        }
         .Trouble { why } => Browser.say(why, false)
         .Canvases { all, trashed } => p.listed(all, trashed)
         .Stirred { canvas, pictured } => p.stirred(canvas, pictured)
         .Unkept { canvas } => p.unkept(canvas)
         .Waits { on } => p.wait_for_room(on)
-        .Blank => Browser.say("A picture that you put on a canvas can’t be found any more, so its place there is empty. Put its file down again.", false)
         .Do { what } => return p.order(what)
     }
     true

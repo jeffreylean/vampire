@@ -66,7 +66,10 @@ pub fn Page.picture(mut p: Page, src: str, w: u64, h: u64, rgba: [u8]) needs { B
     let side: u32 = if p.pics.lookup(src) is .Some(.Asked { side }) { side } else { 0 }
     p.pics.insert(src.clone(), .Here { side: if pixel.most(w, h).to_u32() < side { std.u32.MAX } else { side } })
     let _ = p.glass.pics.put(src, w, h, rgba)
-    for s in p.seats[0].desk.shown.slots { if s.item.src == src { p.glass.plates.soil(s.item.id) } }
+    p.show_again(src)
     if p.bars.shelf { p.glass.soil_page(pixel.Box { x: 0.0, y: 0.0, w: p.w, h: p.h }) }
     Browser.wake(0.0)
 }
+
+/// Have the items drawn again that show a picture.
+fn Page.show_again(mut p: Page, src: str) { for s in p.seats[0].desk.shown.slots { if s.item.src == src { p.glass.plates.soil(s.item.id) } } }

@@ -7,17 +7,24 @@ struct Art { w: u64, h: u64, px: Vec<u32>, halves: Vec<Half> }
 @derive(Copy)
 struct Half { at: u64, w: u64, h: u64 }
 
-/// The pictures a drawing names, by their `src`.
-pub struct Pictures { kept: Map<str, Art> }
+/// The pictures a drawing names, by their `src`. Those that are `lost` are nowhere, or can't be read.
+pub struct Pictures { kept: Map<str, Art>, lost: Set<str> }
 
-pub fn Pictures.new() -> Pictures { Pictures { kept: Map.new() } }
+pub fn Pictures.new() -> Pictures { Pictures { kept: Map.new(), lost: Set.new() } }
 
 /// Keep a picture: `w` by `h` pixels of straight RGBA. False when the bytes don't fit that.
 pub fn Pictures.put(mut p: Pictures, src: str, w: u64, h: u64, rgba: [u8]) -> bool {
     let .Some(art) = Art.of(w, h, rgba) else { return false }
     p.kept.insert(src.clone(), move art)
+    let _ = p.lost.remove(src)
     true
 }
+
+/// Say that there is no way to show a picture, until it is put after all.
+pub fn Pictures.lose(mut p: Pictures, src: str) { if !p.has(src) { let _ = p.lost.insert(src.clone()) } }
+
+/// An item without a name for its picture had one that was missing in a file.
+pub fn Pictures.has_lost(p: Pictures, src: str) -> bool { src.is_empty() || p.lost.contains(src) }
 
 pub fn Pictures.has(p: Pictures, src: str) -> bool { p.kept.contains(src) }
 

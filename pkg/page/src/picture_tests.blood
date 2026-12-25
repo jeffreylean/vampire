@@ -30,6 +30,7 @@ test "a picture that couldn't be loaded is asked for again, unless there is none
             assert starting(w.take_said(), "picture $PICTURE").len() == 1
             for _ in 0..3u64 {
                 let _ = w.p.tell(.Lost { src: PICTURE, none })
+                assert w.p.glass.pics.has_lost(PICTURE) == none
                 w.frames(5)
                 assert starting(w.take_said(), "picture ").len() == 0
                 pass(3000)
@@ -51,7 +52,9 @@ test "a picture that there was none of is shown once somebody puts it down" {
         let _ = w.take_said()
         w.drop_red("a")
         w.frames(5)
-        assert starting(w.take_said(), "picture ${red_name()}").len() == 1
+        assert starting(w.take_said(), "picture ${red_name()}").len() == 1 && w.p.glass.pics.has_lost(red_name())
+        w.p.picture(red_name(), 1, 1, [0, 0, 0, 255])
+        assert !w.p.glass.pics.has_lost(red_name())
     }
 }
 

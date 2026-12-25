@@ -100,7 +100,7 @@ export const find = async src => given.get(src) ?? (db && await get(src)) ?? giv
 // Entries go in together with the pictures they name. One that is nowhere here may be in the memory of another page, for
 // it was copied there. So each page is asked until it has answered or is gone. One that says nothing for this long counts
 // as one without it: a browser may put a page to sleep.
-const PATIENCE = 10000, AGAIN = 500, BLANK = 'Blank'
+const PATIENCE = 10000, AGAIN = 500
 const sought = new Map()
 function seek(src) {
   const how = sought.get(src) ?? { none: new Set() }
@@ -124,10 +124,8 @@ async function ask_all(src, how) {
   }
   sought.delete(src)
 }
-/** What another page says: that something was kept, that it is so without its picture, that it looks for a picture, or
- *  here it is, or that it has none. */
+/** What another page says: that something was kept, that it looks for a picture, or here it is, or that it has none. */
 export function hear(said) {
-  if (said === BLANK) return tell(BLANK)
   if (said.wants) return tabs.postMessage({ shares: said.wants, file: given.get(said.wants), page: me })
   if (!said.shares) return tell({ Stirred: said })
   const how = sought.get(said.shares)
@@ -157,10 +155,10 @@ const at_once = work => new Promise((yes, no) => {
 
 const log_of = (into, canvas) => done(into('log').index('of').getAll(IDBKeyRange.bound([canvas, 0], [canvas, Infinity])))
 
-// Answers whether there are pictures that are new with it, and whether some that it names are nowhere.
+// Answers whether there are pictures that are new with it.
 async function write(all) {
   const kept = new Set()
-  let pictured = false, blank = false
+  let pictured = false
   await at_once(async into => {
     const there = new Set(await done(into('canvases').getAllKeys()))
     for (const { canvas, row, heard, entries = [], board, trash } of all) {
@@ -177,12 +175,10 @@ async function write(all) {
           e.stopPropagation()
         }
       }
-      for (const src of srcs_of({ entries })) into('pictures').getKey(src).onsuccess = e => {
-        const file = given.get(src)
-        if (file) kept.add(src)
+      for (const src of srcs_of({ entries })) if (given.has(src)) into('pictures').getKey(src).onsuccess = e => {
+        kept.add(src)
         if (e.target.result !== undefined) return
-        if (!file) return void (blank = true)
-        into('pictures').put(file, src)
+        into('pictures').put(given.get(src), src)
         pictured = true
       }
       if (board) into('boards').put(board, canvas)
@@ -191,7 +187,7 @@ async function write(all) {
     }
   })
   for (const src of kept) given.delete(src)
-  return { pictured, blank }
+  return pictured
 }
 
 // Delete canvases for good, each `known` by which time it was thrown away. What pages left for them goes as well.
@@ -261,14 +257,10 @@ async function put(all) {
     }))
     // By now more may be left.
   }
-  let pictured = false, blank = false
-  try { if (whole.length) ({ pictured, blank } = await write(whole)) } catch (e) {
+  let pictured = false
+  try { if (whole.length) pictured = await write(whole) } catch (e) {
     if (names.length) wait_for_room(true)
     throw e
-  }
-  if (blank) {
-    tabs.postMessage(BLANK)
-    tell(BLANK)
   }
   if (takes) wait_for_room(false)
   names.forEach(name => localStorage.removeItem(name))

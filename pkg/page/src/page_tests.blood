@@ -460,11 +460,10 @@ test "a page that hears of others before it is open opens all the same" {
         let w = World.new(["a"])
         w.other("a", "k", [put("x", "")?])
         for canvas in ["a", ""] { let _ = w.p.tell(.Stirred { canvas: canvas.clone(), pictured: true }) }
-        let _ = w.p.tell(.Blank)
         w.rest()
         w.open("a")
         w.rest()
-        assert w.name() == "a" && w.is_even() && w.open_board().len() == 1 && starting(w.said, "say ") == ["say A picture that you put on a canvas can’t be found any more, so its place there is empty. Put its file down again."]
+        assert w.name() == "a" && w.is_even() && w.open_board().len() == 1 && starting(w.said, "say ") == []
     }
 }
 
