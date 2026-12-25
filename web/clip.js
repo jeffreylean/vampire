@@ -6,15 +6,29 @@ import { file, is_canvas, unpack } from './file.js'
 import { draw, place, trouble } from './pictures.js'
 
 // The clipboard. An event's own holds for as long as the event does; the other is asked for.
-let now = null, picture_due = null, writing = null
+const NO_PICTURE = { yes() {}, no() {} }
+let now = null, picture_due = NO_PICTURE, writing = null
 for (const name of ['copy', 'cut']) {
   document.addEventListener(name, e => {
-    if (typing(e.target)) return
+    if (typing(e.target)) return newer()
     e.preventDefault()
     now = e.clipboardData
     tell({ Clip: { cut: name === 'cut' } })
     now = null
   })
+}
+
+// A picture that is still to come would take the place of what is copied after it, in whatever tab.
+const copies = new BroadcastChannel('vampire copies')
+copies.onmessage = call_off
+function call_off() {
+  // It fails. If it came as nothing, Chrome would put its words there with what is next.
+  picture_due.no()
+  picture_due = NO_PICTURE
+}
+function newer() {
+  call_off()
+  copies.postMessage(null)
 }
 
 const html_of = (text, page) => `<div data-vampire="${safe(page)}">${safe(text).replaceAll('\n', '<br>')}</div>`
@@ -34,15 +48,15 @@ export function copy(text, page, pictured) {
       .catch(() => trouble('This browser didn’t let the page use the clipboard. Press ⌘C instead.'))
       .finally(() => { if (writing === done) writing = null })
   }
-  // A picture that is still to come fails. If it came as nothing, Chrome would put its words there with what is next.
-  picture_due?.no()
+  newer()
   if (!pictured) return
+  let due
   const png = new Promise((yes, no) => {
-    picture_due = { yes, no }
+    picture_due = due = { yes, no }
     setTimeout(no, 8000)
   })
   png.catch(() => {})
-  put({ ...all, 'image/png': png }).catch(() => { if (!page) trouble('The picture couldn’t be put on the clipboard.') })
+  put({ ...all, 'image/png': png }).catch(() => { if (!page && picture_due === due) trouble('The picture couldn’t be put on the clipboard.') })
 }
 
 const page_in = html => html.includes('data-vampire') ? new DOMParser().parseFromString(html, 'text/html').querySelector('[data-vampire]')?.dataset.vampire ?? '' : ''
@@ -155,6 +169,6 @@ export async function art(name, data, w) {
   const g = draw(w, data.length / 4 / w)
   g.putImageData(new ImageData(data, w), 0, 0)
   const png = g.canvas.convertToBlob()
-  if (!name) return png.then(picture_due?.yes, picture_due?.no)
+  if (!name) return png.then(picture_due.yes, picture_due.no)
   try { file(name, 'image/png', await png) } catch { trouble('This browser couldn’t make a picture that large. Save it as SVG or PDF instead.') }
 }

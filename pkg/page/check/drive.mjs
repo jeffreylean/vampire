@@ -506,23 +506,49 @@ const parts = {
     await has(s, name, all => all.length === 1)
 
     // What is copied is there by itself, now and later, also when the picture of what was copied before takes longer.
-    await t.eval(() => {
-      const { convertToBlob } = OffscreenCanvas.prototype
-      OffscreenCanvas.prototype.convertToBlob = async function (...how) {
-        OffscreenCanvas.prototype.convertToBlob = convertToBlob
-        await new Promise(yes => { window.go_on = yes })
-        return convertToBlob.apply(this, how)
-      }
-    })
-    await t.key("a", META)
-    await t.key("c", META, ["copy"])
-    await until("the slow one", () => t.eval(() => !!window.go_on))
-    await t.press("Export")
-    await t.press("Copy as a picture")
-    await until("the picture by itself", async () => (await kinds()).join() === "image/png")
-    await t.eval(() => window.go_on())
-    await wait(300)
-    assert.deepEqual(await kinds(), ["image/png"])
+    const u = await s.tab(name)
+    const copies = async x => {
+      await x.key("a", META, ["selectAll"])
+      await x.key("c", META, ["copy"])
+    }
+    const pictures = async x => {
+      await x.key("a", META)
+      await x.press("Export")
+      await x.press("Copy as a picture")
+    }
+    const words = async x => {
+      await x.key("Escape")
+      await x.double(300, 200)
+      await until("the words", () => x.eval(() => document.activeElement.id === "area"))
+      await copies(x)
+    }
+    const slowly = async (x, copy) => {
+      await x.eval(() => {
+        const { convertToBlob } = OffscreenCanvas.prototype
+        window.go_on = undefined
+        OffscreenCanvas.prototype.convertToBlob = async function (...how) {
+          OffscreenCanvas.prototype.convertToBlob = convertToBlob
+          await new Promise(yes => { window.go_on = yes })
+          return convertToBlob.apply(this, how)
+        }
+      })
+      await copy(x)
+      await until("the slow one", () => x.eval(() => !!window.go_on))
+    }
+    const there = async () => [...await kinds(), await t.eval(() => navigator.clipboard.readText())].join()
+    const picture = "image/png,", items = "text/plain,text/html,image/png,Copy me"
+    for (const [x, first, then, are] of [[t, copies, pictures, picture], [t, pictures, pictures, picture], [u, copies, pictures, picture], [u, pictures, copies, items], [u, pictures, words, "text/plain,Copy me"]]) {
+      await t.eval(() => navigator.clipboard.writeText("Before"))
+      await slowly(x, first)
+      await then(t)
+      await until("what was copied last by itself", async () => await there() === are)
+      await x.eval(() => window.go_on())
+      await wait(300)
+      assert.equal(await there(), are)
+      assert.doesNotMatch(await says(x), /clipboard/)
+    }
+    await u.close()
+    await t.key("Escape")
 
     // To a canvas of its own, and words from elsewhere.
     await t.key("a", META)

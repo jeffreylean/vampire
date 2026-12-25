@@ -474,8 +474,10 @@ letters are in. A picture has two pixels to a unit, or fewer if a side would be 
 64 million, and then the person is told; under a quarter of a pixel nobody could read it, so none is made.
 Copied items go on the clipboard at once. A picture of them follows if four million pixels are enough for it. For the
 clipboard nothing waits for a picture that another page may still hand over, nor longer than the page is seen, since
-something newer may be there by then. A file waits for it, but for all it lacks no longer than five seconds. A
-`.vampire` file is always of the whole canvas, and needs neither letters nor a light.
+something newer may be there by then. Each tab tells the others when something is copied, and a picture for the
+clipboard that is still being made is called off then. Once the browser itself writes it, nothing can. A file waits
+for it, but for all it lacks no longer than five seconds. A `.vampire` file is always of the whole canvas, and needs
+neither letters nor a light.
 
 **The address** is `/#<name>`, so a canvas can be bookmarked and Back works. Without a name the page opens the
 canvas used last, or the newest, or makes one. What an address or a link says is made a `page.Name` first: a
