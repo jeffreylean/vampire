@@ -44,7 +44,7 @@ fn Page.job(mut p: Page, to: To, picked: bool, dark: bool) -> bool needs { Brows
         return false
     }
     let scale = FINE
-    if !(to is .File { as: .Svg | .Pdf }) {
+    if !(to is .File { as: .Svg | .Pdf | .Vampire }) {
         scale = scale_of(box, if to is .BesideItems { PIXELS_BESIDE } else { PIXELS })
         if scale < COARSE {
             Browser.say(if to is .BesideItems { "That is copied without a picture of it: it would be too large." } else { "That is too large for a picture. Save it as SVG or PDF, or select a part of it." }, false)
@@ -53,10 +53,13 @@ fn Page.job(mut p: Page, to: To, picked: bool, dark: bool) -> bool needs { Brows
         if scale < FINE && !(to is .BesideItems) { Browser.say("That is too large for a picture at full size, so it was made smaller.", false) }
     }
     // The clipboard has room for one picture: that of what was copied last.
-    if !(to is .File { .. }) { p.jobs.retain { j => j.to is .File { .. } } }
+    if !(to is .File { .. }) { p.leave_clipboard() }
     p.jobs.push(Job { board: d.shown.clone(), to, shot: look.Shot { ids: if picked { ids } else { [] }, dark, scale }, until: desk.now_ms() + 5000.0 })
     true
 }
+
+/// Put nothing more on the clipboard: there may be something newer.
+fn Page.leave_clipboard(mut p: Page) { p.jobs.retain { j => j.to is .File { .. } } }
 
 fn Page.do_jobs(mut p: Page) needs { Browser, std.sys.Clock } {
     let jobs = std.mem.take(mut p.jobs)
@@ -69,13 +72,16 @@ fn Page.do_jobs(mut p: Page) needs { Browser, std.sys.Clock } {
 }
 
 priv fn Page.lacks_for(mut p: Page, j: Job) -> bool needs { Browser, std.sys.Clock } {
+    // That one takes the pictures as they are kept.
+    if j.to is .File { as: .Vampire } { return false }
     let ids: Set<str> = Set.new()
     for id in j.shot.ids { ids.insert(id.clone()) }
     let out = false
     for s in j.board.slots {
         let i = s.item
         if ids.len() > 0 && !ids.contains(i.id) { continue }
-        if !i.src.is_empty() && p.need(i.src, i.w.max(i.h) * j.shot.scale) { out = true }
+        // For the clipboard, a picture that may still come from another page is none: until then something newer may be there.
+        if !i.src.is_empty() && p.need(i.src, i.w.max(i.h) * j.shot.scale) && (j.to is .File { .. } || p.pics.lookup(i.src) is .Some(.Asked { .. })) { out = true }
         let tall = if j.to is .File { as: .Svg | .Pdf } { SHAPED } else { i.size * j.shot.scale }
         let text: [u8] = i.text
         let at: u64 = 0
@@ -101,5 +107,6 @@ priv fn Page.finish(mut p: Page, j: Job) needs { Browser } {
         .File { as: .Png } => Browser.art("$name.png", look.picture(j.board, j.shot, mut p.glass.type, p.glass.pics))
         .File { as: .Svg } => Browser.file("$name.svg", "image/svg+xml", look.picture_svg(j.board, j.shot, p.glass.type, p.glass.pics))
         .File { as: .Pdf } => Browser.file("$name.pdf", "application/pdf", look.picture_pdf(j.board, j.shot, p.glass.type, p.glass.pics))
+        .File { as: .Vampire } => Browser.save("$name.vampire", head_of(j.board), pictures_on(j.board).items(), lost_on(j.board))
     }
 }

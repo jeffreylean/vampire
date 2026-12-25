@@ -9,6 +9,8 @@ pub struct Facts {
     name: str = ""
     /// Every canvas, the one changed last first.
     canvases: Vec<Canvas> = []
+    /// Those in the trash, the one thrown away last first.
+    trashed: Vec<Thrown> = []
     /// The things that can be put on a canvas ready made: see `Wish.Shelf`. None until it is read.
     shelf: Option<board.Board> = .None
     saving: Saving = .Done
@@ -21,12 +23,17 @@ pub struct Facts {
 @derive(Eq, Show)
 pub struct Canvas { name: str, title: str, changed: u64, items: u64 }
 
+/// A canvas in the trash, and when it got there. Each time one does, `id` is another.
+@derive(Eq, Show)
+pub struct Thrown { canvas: Canvas, at: u64, id: str }
+
 /// How it stands with what was done: all of it is kept, some is on its way, or the browser couldn't keep it.
 @derive(Copy, Eq, Show)
 pub enum Saving { Done, Going, Failed }
 
+/// `Vampire` is the whole canvas, to open again here. The others are pictures of it.
 @derive(Copy, Eq, Show)
-pub enum File { Png, Svg, Pdf }
+pub enum File { Png, Svg, Pdf, Vampire }
 
 /// What only the page can do.
 @derive(Eq, Show)
@@ -37,6 +44,10 @@ pub enum Wish {
     /// Copy a canvas and open the copy.
     Double { name: str }
     Trash { name: str }
+    /// Take a canvas out of the trash and open it.
+    BringBack { name: str }
+    /// Delete what the person saw in the trash for good, each by its `Thrown.id`.
+    Empty { ids: Vec<str> }
     /// Read the list of canvases, and the shelf, again: they are about to be shown.
     List
     Shelf
@@ -48,11 +59,14 @@ pub enum Wish {
     /// Choose pictures on this computer, or take one with the camera.
     Upload
     Snapshot
+    /// Choose canvases that were saved as files.
+    OpenFile
     Cut
     Copy
     /// Paste at a place on the page: hand it to `Bars.landing` once the clipboard is read.
     Paste { at: pixel.Pt }
-    /// Save a file of everything or of the selection, or put a picture of it on the clipboard.
+    /// Save a file of everything or of the selection, or put a picture of it on the clipboard. Of a `Vampire`
+    /// file `as` is all there is to know.
     Save { as: File, picked: bool, dark: bool }
     CopyPicture { picked: bool, dark: bool }
     Light { dark: bool }
@@ -136,7 +150,8 @@ pub struct Bars {
     other_samples: Samples
     samples: Samples
     things: Things
-    listed: Vec<Canvas>
+    /// The canvases, and those in the trash, as they are shown.
+    listed: (Vec<Canvas>, Vec<Thrown>)
 }
 
 @derive(Eq)
@@ -162,7 +177,7 @@ pub fn Bars.new() -> Bars {
         seen: Seen { edits: 0, picked: [], tool: .Select, keep: false, percent: 0, undo: false, redo: false, offer: .None, typing: false, in_way: false, grid: false, snap: false, grid_snap: false, saving: .Done, dark: false, touch: false, name: "", title: "", minute: 0 }
         here: Here.new(""), shelf: false, low: false, style_at: .None
         file: .Png, some: false, night: false, note: .None, late: .None, ours: [], outside: [], finger: false, over: .None, hover: .None, tip: .None
-        rolls: [0.0; 4], panel_high: 0.0, other_samples: Samples.none(), samples: Samples.none(), things: Things.none(), listed: []
+        rolls: [0.0; 4], panel_high: 0.0, other_samples: Samples.none(), samples: Samples.none(), things: Things.none(), listed: ([], [])
     }
 }
 
@@ -398,6 +413,10 @@ priv const MINUTE: i64 = 60_000_000_000
 /// Whether the list of canvases is shown.
 pub fn Bars.lists(b: Bars) -> bool { b.here.front is .Some(f) && f.what is .Canvases | .Link }
 
+/// While the person is asked something about it the list stays as it is: nothing moves under what they are to press,
+/// and what they answer is about what they see.
+priv fn Bars.lists_anew(b: Bars) -> bool { b.lists() && !(b.here.front is .Some(f) && f.asks is .Some(_)) && (b.facts.canvases != b.listed.0 || b.facts.trashed != b.listed.1) }
+
 priv fn Bars.is_same(b: Bars, d: desk.Desk) -> bool {
     let s = b.seen
     if s.tool != d.tool || s.keep != d.keep || s.percent != percent(d) || s.saving != b.saving() || s.dark != b.facts.dark || s.touch != b.facts.touch || s.name != b.facts.name || s.title != d.shown.title { return false }
@@ -408,8 +427,7 @@ priv fn Bars.is_same(b: Bars, d: desk.Desk) -> bool {
         let ids = d.picked.items_view()
         for i in 0..ids.len() { if ids[i] != s.picked[i] { return false } }
     }
-    if b.lists() && b.facts.canvases != b.listed { return false }
-    !b.shelf || b.things.is_of(b.facts.shelf, b.facts.dark)
+    !b.lists_anew() && (!b.shelf || b.things.is_of(b.facts.shelf, b.facts.dark))
 }
 
 priv fn offered(d: desk.Desk) -> Option<pixel.Pt> { if d.offer is .Some(o) { .Some(d.on_page(o.at)) } else { .None } }
@@ -420,6 +438,6 @@ priv fn Bars.note_seen(mut b: Bars, d: desk.Desk) {
         offer: offered(d), typing: d.doing is .Type { .. }, in_way: b.is_in_way(d), grid: d.grid, snap: d.snap, grid_snap: d.grid_snap
         saving: b.saving(), dark: b.facts.dark, touch: b.facts.touch, name: b.facts.name.clone(), title: d.shown.title.clone(), minute: b.minute
     }
-    if b.lists() { b.listed = b.facts.canvases.clone() }
+    if b.lists_anew() { b.listed = (b.facts.canvases.clone(), b.facts.trashed.clone()) }
     if b.shelf && !b.things.is_of(b.facts.shelf, b.facts.dark) { b.things.show(b.facts.shelf, b.facts.dark) }
 }

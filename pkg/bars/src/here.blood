@@ -18,8 +18,14 @@ struct Front {
     /// `words` as they were when the field opened.
     began: str
     row: str
-    going: bool
+    asks: Option<Ask>
+    /// What is in the trash is shown.
+    trash: bool
 }
+
+/// What the person is asked first: whether `Front.row` is to go, or all that is in the trash.
+@derive(Copy, Eq, Show)
+enum Ask { Row, Trash }
 
 @derive(Copy, Eq, Show)
 enum Open { Canvases, Export, Keys, Link, List { menu: Menu } }
@@ -74,7 +80,7 @@ fn Bars.show(mut b: Bars, what: Open, mut d: desk.Desk) {
         let at = d.on_page(pixel.pt(k.x, k.y))
         .Some(box(at.x, at.y, k.w * d.view.k, k.h * d.view.k))
     } else { .None }
-    let f = Front { what, at: .None, picked, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", going: false }
+    let f = Front { what, at: .None, picked, sub: .None, soon: .None, field: .None, on: .None, words: "", began: "", row: "", asks: .None, trash: false }
     let field: Option<Blank> = if b.facts.touch && !(what is .Link) { .None } else { what.field() }
     b.rolls[roll_of(.Pop)] = 0.0
     b.stale = true

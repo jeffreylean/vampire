@@ -122,11 +122,13 @@ export async function tab(browser, url, { w = 1600, h = 900, dpr = 0, at: [left,
     await t.move(x, y, 0, 2)
     await Promise.all([t.down(), t.up(), t.down(0, "left", 2), t.up(0, "left", 2)])
   }
-  /** The middle of a button of the bars, where the page keeps a hidden one with its name. */
-  t.button = label => until(`a button "${label}"`, () => t.eval((label, left, top) => {
-    const b = [...document.querySelectorAll("#buttons > *")].find(b => b.ariaLabel === label)?.getBoundingClientRect()
+  /** The middle of the first thing `css` finds. */
+  t.middle = css => until(css, () => t.eval((css, left, top) => {
+    const b = document.querySelector(css)?.getBoundingClientRect()
     return b && [b.x + b.width / 2 - left, b.y + b.height / 2 - top]
-  }, label, left, top))
+  }, css, left, top))
+  /** The same of a button of the bars, where the page keeps a hidden one with its name. */
+  t.button = label => t.middle(`#buttons > [aria-label=${JSON.stringify(label)}]`)
   t.press = async label => {
     await t.click(...await t.button(label))
     await t.still()

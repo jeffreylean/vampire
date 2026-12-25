@@ -29,9 +29,36 @@ async function open(url) {
       }
     })
     window.store = await import("/store.js")
+    store.tabs.onmessage = e => { if (e.data.canvas) heard.push({ Others: e.data }); else store.hear(e.data) }
     const keeps = await store.open()
-    store.tabs.onmessage = e => heard.push({ Others: e.data })
     window.entry = (canvas, ...keys) => ({ canvas, title: canvas.toUpperCase(), changed: 1, items: 1, heard: 0, again: false, entries: keys.map(key => ({ key, text: `{"key":"${key}"}` })) })
+    /** One entry that names pictures. */
+    window.names = (canvas, key, ...srcs) => ({ ...entry(canvas), entries: [{ key, text: JSON.stringify({ key, ops: srcs.map(src => ({ src })) }) }] })
+    /** What the page sees in the trash: which time it was thrown away, by name. */
+    window.trashed = async () => {
+      await store.list()
+      return Object.fromEntries(heard.findLast(h => h.Canvases).Canvases.trashed.map(c => [c.row.name, c.id]))
+    }
+    /** Throw a canvas away and delete it for good. */
+    window.empty = async canvas => {
+      store.trash(canvas, true)
+      store.empty_trash([(await trashed())[canvas]])
+      await store.list()
+    }
+    /** All that is in a part of the database. */
+    window.look = name => new Promise(yes => {
+      indexedDB.open("vampire").onsuccess = ({ target: { result: db } }) => {
+        db.transaction(name).objectStore(name).getAllKeys().onsuccess = e => {
+          db.close()
+          yes(e.target.result)
+        }
+      }
+    })
+    window.chance = n => {
+      const out = new Uint8Array(n)
+      for (let i = 0; i < n; i += 65536) crypto.getRandomValues(out.subarray(i, i + 65536))
+      return out
+    }
     return keeps
   })
   /** Do something, and wait for the first thing of this name the page is told then. */
@@ -41,8 +68,8 @@ async function open(url) {
     return until(name, () => t.eval(name => heard.find(h => name in h)?.[name], name))
   }
   t.read = (canvas, after = -1) => t.get("Read", (canvas, after) => { store.read(canvas, after) }, canvas, after)
-  t.keys = async canvas => [...(await t.read(canvas)).log.matchAll(/^\d+ {"key":"(.*)"}$/gm)].map(m => m[1])
-  t.list = async () => { const { all, trashed } = await t.get("Canvases", () => { store.list() }); return [all, trashed].map(l => l.map(c => c.name)) }
+  t.keys = async canvas => [...(await t.read(canvas)).log.matchAll(/^\d+ {"key":"(.*?)"/gm)].map(m => m[1])
+  t.list = async () => { const { all, trashed } = await t.get("Canvases", () => { store.list() }); return [all, trashed.map(c => c.row)].map(l => l.map(c => c.name)) }
   return t
 }
 
@@ -127,7 +154,6 @@ const parts = {
     await t.get("Stirred", () => store.append(entry("a", "k0")))
     const told = await t.eval(async () => {
       heard.length = 0
-      store.own("p.png", new Uint8Array(3))
       let much = ""
       while (much.length < 1e7) much += crypto.getRandomValues(new Uint32Array(16384)).join("")
       store.append({ ...entry("a"), entries: [{ key: "k1", text: much }] })
@@ -138,37 +164,219 @@ const parts = {
       while (heard.length < 3) await new Promise(r => setTimeout(r, 10))
       return heard
     })
-    assert.deepEqual(told, [{ Unkept: { canvas: "a" } }, { Unkept: { canvas: "b" } }, { Stirred: { canvas: "c", pictured: true } }])
+    assert.deepEqual(told, [{ Unkept: { canvas: "a" } }, { Unkept: { canvas: "b" } }, { Stirred: { canvas: "c", pictured: false } }])
     assert.equal(await t.eval(() => store.can_leave()), false)
     await t.get("Stirred", () => { store.append(entry("a", "k5")); store.append(entry("c", "k6")) })
     assert.deepEqual([await u.keys("a"), await u.keys("b"), await u.keys("c")], [["k0"], [], ["k4", "k6"]])
-    await room()
-    assert.deepEqual(await t.get("Stirred", () => store.append({ ...entry("a", "k0", "k1", "k3", "k5"), again: true })), { canvas: "a", pictured: false })
-    await t.get("Stirred", () => store.append(entry("a", "k7")))
-    assert.deepEqual(await u.keys("a"), ["k0", "k1", "k3", "k5", "k7"])
-
+    // Throwing a canvas away and emptying the trash need none, whatever waits for room.
+    assert.deepEqual(await t.get("Unkept", () => {
+      store.own("much.png", chance(1e7))
+      store.append(names("c", "k9", "much.png"))
+    }), { canvas: "c" })
+    await t.eval(() => empty("c"))
+    assert.deepEqual(await t.list(), [["a"], []])
     // A row alone that couldn't be kept is no loss, and nothing waits for it.
-    await room(5e6)
-    assert.deepEqual(await u.get("Unkept", () => {
-      const much = new Uint8Array(1e7)
-      for (let i = 0; i < much.length; i += 65536) crypto.getRandomValues(much.subarray(i, i + 65536))
-      store.own("much.png", much)
-      store.append(entry("d"))
-    }), { canvas: "d" })
+    assert.deepEqual(await u.get("Unkept", () => store.append({ ...entry("d"), title: Array.from(chance(5e6)).join("") })), { canvas: "d" })
     assert.equal(await u.eval(() => store.can_leave()), true)
+
     await room()
     await u.get("Stirred", () => store.append(entry("d", "k8")))
     assert.deepEqual(await t.keys("d"), ["k8"])
+    assert.deepEqual(await t.get("Stirred", () => store.append({ ...entry("a", "k0", "k1", "k3", "k5"), again: true })), { canvas: "a", pictured: false })
+    await t.get("Stirred", () => store.append(entry("a", "k7")))
+    assert.deepEqual(await u.keys("a"), ["k0", "k1", "k3", "k5", "k7"])
+    await t.get("Stirred", () => store.append({ ...entry("b", "k2"), again: true }))
+    // What waited for a canvas waits no more once it is found to be deleted for good.
+    assert.equal(await t.eval(() => store.can_leave()), false)
+    await t.read("c", 1)
+    assert.equal(await t.eval(() => store.can_leave()), true)
   },
 
-  // A picture is there for every tab once an entry is that was given after it, and for its own at once.
+  // A picture is there for every tab once an entry is that names it, or another tab asks for it, and for its own at once.
   async pictures(url) {
     const [t, u] = [await open(url), await open(url)]
     const bytes = t => t.eval(async () => { const f = await store.find("p.png"); return f ? [...new Uint8Array(await f.arrayBuffer())] : null })
     await t.eval(() => { store.own("p.png", Uint8Array.of(1, 2, 3)) })
-    assert.deepEqual([await bytes(t), await bytes(u)], [[1, 2, 3], null])
-    await t.get("Stirred", () => store.append(entry("a", "k")))
+    assert.deepEqual(await bytes(t), [1, 2, 3])
+    // A page that goes can't leave a picture to the others.
+    assert.deepEqual(await t.get("Stirred", () => store.append(entry("a", "k0"))), { canvas: "a", pictured: false })
+    const can = await t.eval(() => [store.can_leave(), store.append(names("a", "k", "p.png")), store.can_leave()])
+    assert.deepEqual([can[0], can[2]], [true, false])
+    await until("the picture to be through", () => t.eval(() => store.can_leave()))
     assert.deepEqual([await bytes(t), await bytes(u)], [[1, 2, 3], [1, 2, 3]])
+  },
+
+  // Pictures that no canvas names any more are there as long as another page is, which may still have something to
+  // keep with them. The last page takes them out, and has them from then on.
+  async waiting(url) {
+    const [t, u] = [await open(url), await open(url)], room = (t, quotaSize) => t.send("Storage.overrideQuotaForOrigin", { origin: url, quotaSize })
+    const kept = async t => (await t.eval(() => look("pictures"))).map(src => src[0]).join("")
+    const has = (t, src) => t.eval(async src => !!await store.find(src), src)
+    const own = (t, ...all) => t.eval(all => { for (const src of all) store.own(src, Uint8Array.of(1, 2, 3)) }, all)
+    const add = (t, canvas, key, ...srcs) => t.get("Stirred", (...all) => store.append(names(...all)), canvas, key, ...srcs)
+    const again = (t, canvas, key, ...srcs) => t.get("Stirred", (...all) => store.append({ ...names(...all), again: true }), canvas, key, ...srcs)
+    const empty = (t, canvas) => t.eval(canvas => window.empty(canvas), canvas)
+    const fails = (t, canvas, key, ...srcs) => t.get("Unkept", (canvas, key, srcs) => {
+      const all = names(canvas, key, ...srcs)
+      store.append({ ...all, entries: [...all.entries, { key: "much", text: Array.from(chance(8e6)).join("") }] })
+    }, canvas, key, srcs)
+    for (const x of [t, u]) await room(x, 1e7)
+
+    // A new one that finds no room with what names it is pasted on another page, which gets it from the first. Its
+    // canvas is deleted before the other page can keep what was pasted.
+    await add(u, "b", "k0")
+    await own(t, "p.png")
+    assert.deepEqual([await fails(t, "a", "k1", "p.png"), await fails(u, "b", "k2", "p.png")], [{ canvas: "a" }, { canvas: "b" }])
+    assert.deepEqual([await kept(t), await again(t, "a", "k1", "p.png"), await kept(t)], ["", { canvas: "a", pictured: true }, "p"])
+    const w = await open(url)
+    await empty(w, "a")
+    assert.deepEqual([await again(u, "b", "k2", "p.png"), await kept(u)], [{ canvas: "b", pictured: false }, "p"])
+
+    // Its own file comes after something that named it in vain, with room and without.
+    await add(u, "b", "k3", "late.png")
+    await own(u, "late.png")
+    assert.deepEqual([await fails(u, "b", "k4", "late.png"), await kept(t)], [{ canvas: "b" }, "p"])
+    assert.deepEqual([await again(u, "b", "k4", "late.png"), await kept(t)], [{ canvas: "b", pictured: true }, "lp"])
+
+    // The last page takes out what nothing names, and what it does with that afterwards is kept as ever.
+    await own(t, "q.png", "r.png")
+    await add(t, "c", "k5", "q.png", "r.png")
+    await empty(w, "c")
+    let nth = 0
+    const goes = (what, t, all) => until(what, async () => { await add(t, "z", `z${nth++}`); return await kept(t) === all })
+    await add(u, "z", "z")
+    assert.equal(await kept(u), "lpqr")
+    for (const x of [t, w]) await x.close()
+    await goes("those that nothing names to go", u, "lp")
+    assert.deepEqual([await has(u, "q.png"), await add(u, "b", "k7", "q.png"), await kept(u)], [true, { canvas: "b", pictured: true }, "lpq"])
+    // Another page empties the trash and is gone, and this one has done it before.
+    const x = await open(url)
+    await empty(x, "b")
+    assert.equal(await kept(x), "lpq")
+    await x.close()
+    await goes("the others to go as well", u, "")
+    assert.deepEqual(await u.eval(() => Object.keys(localStorage).sort()), ["gone/a", "gone/b", "gone/c"])
+
+    // One that was only for a canvas that is gone doesn't come back, and nobody is asked because of it.
+    const y = await open(url)
+    await add(u, "e", "k8")
+    await own(u, "gone.png")
+    assert.deepEqual(await fails(u, "e", "k9", "gone.png"), { canvas: "e" })
+    await empty(y, "e")
+    assert.deepEqual([await add(u, "d", "k10"), await kept(y), await u.eval(() => store.can_leave())], [{ canvas: "d", pictured: false }, "", false])
+    await u.read("e", 1)
+    assert.equal(await u.eval(() => store.can_leave()), true)
+
+    // One that only another page has goes in together with what names it, and one that nobody has is waited for by nobody.
+    const log = () => u.eval(async () => (await look("log")).length), done = () => u.eval(() => store.can_leave()), before = await log()
+    await own(y, "far.png")
+    await add(u, "d", "k11", "far.png", "")
+    assert.equal(await kept(y), "f")
+    await add(u, "d", "k12", "nowhere.png")
+    assert.deepEqual([await log(), await has(u, "nowhere.png"), await done()], [before + 2, false, true])
+
+    // Nothing is kept without it while that page is busy, but all else can be read. Another that hasn't got it isn't asked
+    // without a pause.
+    await own(y, "busy.png")
+    const idle = await open(url)
+    await idle.eval(() => {
+      window.asked = 0
+      store.tabs.addEventListener("message", e => { if (e.data.wants) asked++ })
+    })
+    const busy = y.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
+    assert.equal(await u.eval(() => { store.append(names("d", "k13", "busy.png")); return store.can_leave() }), false)
+    assert.equal((await u.read("z")).there, 1)
+    assert.deepEqual([await log(), await done()], [before + 2, false])
+    await busy
+    await until("the picture", async () => await kept(u) === "bf")
+    assert.deepEqual([await log(), await done()], [before + 3, true])
+    const often = await idle.eval(() => asked)
+    assert(often > 0 && often < 6, `it was asked ${often} times`)
+    await idle.close()
+
+    // That page can go once this one has it. It is kept as soon as there is room, with what names it.
+    await y.eval(() => { store.own("only.png", chance(12e6)) })
+    assert.deepEqual(await u.get("Unkept", () => { store.append(names("d", "k14", "only.png")) }), { canvas: "d" })
+    await y.close()
+    assert.deepEqual([await has(u, "only.png"), await kept(u), await log(), await done()], [true, "bf", before + 3, false])
+    await room(u, 1e8)
+    assert.deepEqual([await again(u, "d", "k14", "only.png"), await kept(u), await done()], [{ canvas: "d", pictured: true }, "bfo", true])
+
+    // What a page left waits for room, with a picture that only another has. Neither goes without a question until it is in.
+    const x2 = await open(url)
+    await own(x2, "two.png")
+    for (const x of [u, x2]) await x.eval(() => {
+      const { put } = IDBObjectStore.prototype
+      IDBObjectStore.prototype.put = function (x, ...at) { return x instanceof Blob && !window.roomy ? this.transaction.abort() : put.call(this, x, ...at) }
+      heard.length = 0
+    })
+    await x2.eval(() => { localStorage.setItem("left/1-x", JSON.stringify([{ ...names("d", "k16", "two.png"), row: { title: "D", changed: 1, items: 1 } }])) })
+    assert.deepEqual(await until("no room for it", () => u.eval(() => heard.find(h => h.Waits)?.Waits)), { on: true })
+    assert.deepEqual([await done(), await x2.eval(() => store.can_leave())], [false, false])
+    await x2.close()
+    await u.eval(() => { window.roomy = true })
+    await add(u, "d", "k17")
+    assert.deepEqual([await kept(u), (await u.keys("d")).slice(-2), await done()], ["bfot", ["k16", "k17"], true])
+
+    // A page that is there and says nothing isn't waited for without end.
+    const v = await open(url)
+    await v.eval(() => { store.tabs.onmessage = undefined })
+    await u.eval(() => { store.append(names("d", "k15", "asleep.png")) })
+    await wait(700)
+    assert.deepEqual([await log(), await done()], [before + 6, false])
+    await u.eval(() => { const { now } = performance; performance.now = () => now.call(performance) + 1e4 })
+    await until("the end of that", done)
+    assert.equal(await log(), before + 7)
+  },
+
+  // What is in the trash is deleted whole, with the pictures that nothing else names, and nothing brings back
+  // a part of it.
+  async empty(url) {
+    const t = await open(url), all = ["a.png", "both.png", "left.png"]
+    const stay = await t.eval(async all => {
+      const leave = (nth, ...all) => localStorage.setItem(`left/${nth}`, JSON.stringify(all.map(c => ({ ...c, row: { title: "", changed: 1, items: 1 } }))))
+      Date.now = () => 1e12
+      for (const src of all) store.own(src, Uint8Array.of(1))
+      store.append(names("a", "k1", ...all))
+      store.append(names("b", "k2", "both.png"))
+      store.board("a", 1, "a board")
+      store.append(entry("c", "k3"))
+      store.append(entry("d", "k7"))
+      for (const canvas of ["a", "b", "d"]) {
+        store.trash(canvas, true)
+        localStorage.setItem(`view/${canvas}`, "a view")
+      }
+      const seen = Object.values(await trashed())
+      // Another page brings these back meanwhile, and throws one away once more. The clock says the same again.
+      for (const canvas of ["b", "d"]) store.trash(canvas, false)
+      store.trash("d", true)
+      await store.list()
+      leave(1, names("a", "k0"), names("c", "k4", "left.png"))
+      leave(2, names("a", "k8"))
+      // Without room to remember what was deleted, nothing is.
+      const much = ["x".repeat(1e6), "x".repeat(1e3), "x"]
+      for (const [i, some] of much.entries()) try { for (let k = 0; ; k++) localStorage.setItem(`much ${i} ${k}`, some) } catch {}
+      heard.length = 0
+      store.empty_trash(seen)
+      await store.list()
+      window.refused = [heard.some(h => h.Trouble), heard.findLast(h => h.Canvases).Canvases.trashed.length, (await look("log")).length]
+      for (const name of Object.keys(localStorage)) if (name.startsWith("much ")) localStorage.removeItem(name)
+      store.empty_trash(seen)
+      await store.list()
+      const stay = Object.keys(localStorage)
+      store.append(entry("a", "k5"))
+      store.board("a", 1, "a board")
+      store.trash("a", true)
+      return stay
+    }, all)
+    assert.deepEqual(await t.eval(() => refused), [true, 2, 4], "nothing is deleted when that can't be remembered")
+    assert.deepEqual(stay.filter(name => name !== "litter").sort(), ["gone/a", "left/1", "view/b", "view/d"], "nothing waits for a canvas that is gone, and nobody was on it")
+    assert.deepEqual((await t.list()).map(l => l.sort()), [["b", "c"], ["d"]])
+    await until("nothing to be left to do", () => t.eval(() => !localStorage.getItem("litter")))
+    const u = await open(url)
+    await u.get("Stirred", () => store.append(entry("a", "k6")))
+    assert.deepEqual(await u.eval(() => Promise.all(["canvases", "trash", "boards", "pictures"].map(look))), [["b", "c", "d"], ["d"], [], all.slice(1)])
+    assert.deepEqual([await u.read("a"), (await u.read("c")).log.split("\n").length], [{ canvas: "a", there: 3, sure: 0, n: 0, board: "", log: "" }, 2])
   },
 
   // A page writes until the moment it goes, and never more than it may leave without a question. All it wrote is
@@ -244,8 +452,51 @@ const parts = {
     })
   },
 
-  // The database of an older Vampire is made anew, and a newer Vampire can do the same.
+  // The first version's database is made anew. The second's stays as it is, also without room, but its pages have to go:
+  // they would bring back what is deleted for good. A newer Vampire can do the same with the pages of this one.
   async versions(url) {
+    const second = await serve(), two = await tab(b)
+    await two.send("Page.navigate", { url: `${second}/icon.svg` })
+    await until("the second version", () => two.eval(() => new Promise((yes, no) => {
+      const asked = indexedDB.open("vampire", 2)
+      asked.onupgradeneeded = () => {
+        const made = asked.result
+        for (const name of ["canvases", "trash", "boards", "pictures"]) made.createObjectStore(name)
+        const log = made.createObjectStore("log", { keyPath: "n", autoIncrement: true })
+        log.createIndex("of", ["canvas", "n"])
+        log.createIndex("key", "key", { unique: true })
+        asked.transaction.objectStore("canvases").put({ title: "Old", changed: 1, items: 1, sure: true }, "old")
+        for (const canvas of ["old", "thrown"]) log.put({ canvas, key: `k ${canvas}`, text: `{"key":"k ${canvas}"}` })
+        const old = name => asked.transaction.objectStore(name)
+        old("canvases").put({ title: "Thrown", changed: 1, items: 1, sure: true }, "thrown")
+        old("canvases").put({ title: "", changed: 1, items: 0, sure: true }, "blank")
+        old("trash").put(5, "thrown")
+        localStorage.setItem("last", "old")
+      }
+      asked.onsuccess = () => {
+        window.db = asked.result
+        db.onversionchange = () => { db.close(); window.went = true }
+        yes(true)
+      }
+      asked.onerror = no
+    })).catch(() => false))
+    const room = quotaSize => two.send("Storage.overrideQuotaForOrigin", { origin: second, quotaSize })
+    await room(1)
+    const now = await open(second)
+    await room(1e8)
+    assert.deepEqual([now.keeps, (await now.list()).map(l => l.sort()), await now.keys("old"), await now.eval(() => localStorage.getItem("last"))], [true, [["blank", "old"], ["thrown"]], ["k old"], "old"])
+    assert.equal((await now.get("Canvases", () => { store.list() })).trashed[0].at, 5)
+    assert.equal(await two.eval(() => window.went), true)
+    // It had them all open, and leaves something for each as it goes. Two are deleted for good by then, one of which was
+    // still empty.
+    await now.eval(async () => { for (const canvas of ["thrown", "blank"]) await empty(canvas) })
+    await two.eval(() => {
+      const left = (canvas, heard) => ({ canvas, row: { title: "", changed: 2, items: 2 }, heard, again: true, entries: [{ key: `late ${canvas}`, text: `{"key":"late ${canvas}"}` }] })
+      localStorage.setItem("left/1-old", JSON.stringify([left("old", 1), left("thrown", 2), left("blank", 0), left("new", 0)]))
+    })
+    await until("what it left", async () => (await now.keys("old")).length === 2)
+    assert.deepEqual([(await now.list())[0].sort(), await now.keys("new"), await now.read("thrown").then(c => [c.there, c.log]), await now.read("blank").then(c => [c.there, c.log])], [["new", "old"], ["late new"], [3, ""], [3, ""]])
+
     const old = await tab(b)
     await old.send("Page.navigate", { url: `${url}/icon.svg` })
     const upgrade = version => old.eval(version => new Promise((yes, no) => {
@@ -263,7 +514,7 @@ const parts = {
     assert.equal((await open(url)).keeps, true)
     assert.equal(await t.eval(() => localStorage.getItem("light")), "day")
     await t.get("Stirred", () => store.append(entry("a", "k")))
-    assert.deepEqual(await upgrade(3), ["boards", "canvases", "log", "pictures", "trash"])
+    assert.deepEqual(await upgrade(4), ["boards", "canvases", "log", "pictures", "trash"])
     assert.match(await t.eval(() => heard.at(-1).Fail.why), /Load the page again/)
     assert.deepEqual(await t.get("Unkept", () => store.append(entry("a", "k2"))), { canvas: "a" })
     await assert.rejects(open(url), /VersionError/, "a page of an older Vampire doesn't start")

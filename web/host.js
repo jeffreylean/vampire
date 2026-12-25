@@ -4,7 +4,8 @@ import { bytes, call, memory, open, tell, words } from './wasm.js'
 import { listen } from './hand.js'
 import { field, typing } from './field.js'
 import * as store from './store.js'
-import { art, choose, copy, file, glyph, paste, snap } from './clip.js'
+import { art, choose, choose_canvas, copy, glyph, paste, snap } from './clip.js'
+import { file, save } from './file.js'
 import { picture, watch } from './pictures.js'
 
 const canvas = document.getElementById('canvas')
@@ -48,15 +49,56 @@ function address(name, push) {
 const named = () => { const text = location.hash.slice(1); try { return decodeURIComponent(text) } catch { return text } }
 addEventListener('popstate', () => tell({ Went: { name: named() } }))
 
-const line = document.getElementById('say')
-let hush
+// Each message is there for as long as it takes to read, below those before it, or until a press takes it away. Those that
+// find no place between the bars wait.
+const said = document.getElementById('say'), PLACES = 3, BARS = 64
+let to_say = []
 function say(text, quiet) {
-  line.textContent = ''
-  line.textContent = text
-  line.classList.toggle('up', !quiet)
-  clearTimeout(hush)
-  hush = setTimeout(() => line.classList.remove('up'), 6000)
+  const p = document.createElement('p')
+  // A name can be longer than the page is wide. Its end may be all that tells it from another.
+  p.textContent = text.replace(/“([^”]{16})[^”]+([^”]{14})”/gu, '“$1…$2”')
+  p.className = quiet ? 'quiet' : ''
+  p.onclick = () => over(p)
+  // The same once more is no other message.
+  p.whole = text
+  const others = x => x.whole !== text
+  for (const x of [...said.children]) if (!others(x)) x.remove()
+  to_say = [...to_say.filter(others), p]
+  say_next()
 }
+const seen = () => said.querySelectorAll(':not(.quiet)')
+const is_full = () => seen().length > PLACES || seen().length > 1 && said.getBoundingClientRect().top < BARS
+function say_next() {
+  while (to_say.length) {
+    const p = to_say[0]
+    said.append(p)
+    if (!p.className && is_full()) return p.remove()
+    to_say.shift()
+    hold(p)
+  }
+}
+// Only the time counts in which the page is seen.
+const STEP = 200
+function hold(p) {
+  let left = Math.max(6000, p.textContent.length * 50) + STEP
+  clearInterval(p.turn)
+  p.turn = setInterval(() => {
+    if (!p.isConnected) clearInterval(p.turn)
+    else if (!document.hidden && (left -= STEP) <= 0) over(p)
+  }, STEP)
+}
+function over(p) {
+  p.remove()
+  say_next()
+}
+addEventListener('resize', () => {
+  while (is_full()) {
+    const p = [...seen()].at(-1)
+    p.remove()
+    to_say.unshift(p)
+  }
+  say_next()
+})
 
 const hidden = document.getElementById('buttons')
 
@@ -116,6 +158,7 @@ const host = {
   host_append: (a, n) => store.append(JSON.parse(words(a, n))),
   host_board: (c, cn, n, t, tn) => store.board(words(c, cn), n, words(t, tn)),
   host_trash: (c, cn, on) => store.trash(words(c, cn), !!on),
+  host_empty_trash: (k, kn) => store.empty_trash(JSON.parse(words(k, kn))),
   host_told: (a, n) => { told = words(a, n) },
   host_address: (a, n, push) => address(words(a, n), push),
   host_title: (a, n) => { document.title = words(a, n) || 'Vampire' },
@@ -129,10 +172,12 @@ const host = {
   host_visit: (a, n) => { const to = words(a, n); if (/^(https?|mailto):/.test(to)) window.open(to, to.startsWith('mailto:') ? '_self' : '_blank', 'noopener') },
   host_choose: choose,
   host_snap: snap,
+  host_choose_canvas: choose_canvas,
   host_own: (s, sn, b, bn) => store.own(words(s, sn), bytes(b, bn)),
   host_picture: (s, sn, side) => picture(words(s, sn), side >>> 0),
   host_glyph: (c, face, size, t, tn, wide) => glyph(c >>> 0, face, size, words(t, tn), wide),
   host_file: (n, nn, k, kn, b, bn) => file(words(n, nn), words(k, kn), bytes(b, bn).slice()),
+  host_save: (n, nn, h, hn, p, pn, lost) => void save(words(n, nn), words(h, hn), JSON.parse(words(p, pn)), lost),
   host_art: (n, nn, px, pn, w) => art(words(n, nn), new Uint8ClampedArray(memory(), px >>> 0, (pn >>> 0) * 4).slice(), w),
 }
 
@@ -148,6 +193,10 @@ async function begin() {
   // A function that adds four numbers at once: without such, nothing here runs.
   const four = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11)
   if (!globalThis.WebAssembly || !WebAssembly.validate(four)) return window.fail('This browser can’t run Vampire: it has no WebAssembly with SIMD. A newer one has.')
+  // Only a page at `https`, or on the person's own computer, is given these.
+  if (!navigator.locks) return window.fail('Vampire can’t run here. Open it at an address that begins with https, or in a newer browser.')
+  // From the moment others can see that this page is there, it answers them.
+  store.tabs.onmessage = e => store.hear(e.data)
   const [made, plain, bold, book, keeps] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf'), store.open()])
   open(made.instance)
   for (const f of [plain, bold, book]) call('font', new Uint8Array(f))
@@ -165,11 +214,10 @@ async function begin() {
   preference()
   motion.addEventListener('change', preference)
   tell({ Open: { name: named(), dark: night.matches, keeps } })
-  store.tabs.onmessage = e => tell({ Stirred: e.data })
   night.addEventListener('change', () => tell({ Light: { dark: night.matches } }))
 }
 
 begin().catch(e => {
   console.error(e)
-  window.fail('Vampire couldn’t start. Load the page again. What you did before is kept.')
+  window.fail('Vampire couldn’t start. Load the page again.')
 })

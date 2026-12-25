@@ -36,13 +36,18 @@ on that computer, and at that address: another browser, or another port, starts 
 Every change is kept as you make it, and tabs with the same canvas stay the same. When the browser has no room
 left, the page says "Not saved" and tries again until there is.
 
-To have a canvas outside the browser, save it as PNG, SVG or PDF.
+To have a canvas outside the browser, save it as a Vampire file (`.vampire`), from the same place as PNG, SVG
+and PDF. It has the whole canvas and its pictures. To get it back, in any browser, drop the file on the page or
+press "Open a file" in the list of canvases. It becomes a new canvas.
+
+A canvas you throw away goes to the trash, at the end of the list of canvases. You can bring it back from there.
+Nothing leaves the trash by itself: "Empty the trash" deletes all that is in it for good, which can't be undone.
 
 ## Put it online
 
 Build it, then upload the folder `web` as it is to any host for static files. The address has to begin with
-`https`, or browsers don't let the page use the clipboard and the camera. Everybody who opens it has
-canvases of their own, in their own browser.
+`https`: at any other, browsers keep from a page what Vampire needs, and it says that it can't run there. Everybody
+who opens it has canvases of their own, in their own browser.
 
 ## Keys
 
@@ -74,7 +79,7 @@ vampire.do("make Sign-in flow")  // a new canvas with this title
 vampire.do("act Undo")
 ```
 
-It also takes `open <name>`, `title <text>`, `double`, `trash`, `shelf`, `stow`, `save png|svg|pdf`,
+It also takes `open <name>`, `title <text>`, `double`, `trash`, `shelf`, `stow`, `save png|svg|pdf|vampire`,
 `picture`, `upload`, `snapshot`, `copy`, `cut`, `paste`, `link <address>`, `dark` and `day`. After `act` comes
 the name of a command, as in [act.blood](pkg/desk/src/act.blood). [docs/DESIGN.md](docs/DESIGN.md) has
 every kind of item and its fields.

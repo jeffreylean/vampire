@@ -7,6 +7,7 @@ test "the list of canvases: open, make, find, copy, and trash after a question" 
         assert s.button("Shelf") is .Some(_) && s.button("What to do with Shelf") is .None && s.button("What to do with Untitled") is .Some(_)
         assert s.press("Plan for the week") && s.wishes.contains(.Open { name: "week" }) && s.front() is .None
         assert s.press("Canvases") && s.press("New canvas") && s.wishes.contains(.Make { title: "", link: false })
+        assert s.press("Canvases") && s.press("Open a file") && s.wishes.contains(.OpenFile) && s.front() is .None
         s.wishes = []
         assert s.press("Canvases") && s.type("WEEK") && s.button("Bats") is .None && s.key("Enter", NONE) && s.wishes.contains(.Open { name: "week" })
         assert s.press("Canvases") && s.type("Garden") && s.key("Enter", NONE) && s.wishes.contains(.Make { title: "Garden", link: false })
@@ -14,6 +15,56 @@ test "the list of canvases: open, make, find, copy, and trash after a question" 
         assert s.press("Canvases") && s.press("What to do with Plan for the week") && s.button("Rename") is .None && s.press("Copy") && s.wishes.contains(.Double { name: "week" })
         assert s.press("Canvases") && s.press("What to do with Plan for the week") && s.press("Trash") && !s.wishes.contains(.Trash { name: "week" })
         assert s.press("Keep") && s.button("Move") is .None && s.press("What to do with Plan for the week") && s.press("Trash") && s.press("Move") && s.wishes.contains(.Trash { name: "week" })
+    }
+}
+
+test "the trash is below the list while there is something in it, and gives a canvas back" {
+    provide { std.sys.Clock.Test } {
+        for (w, h) in [(1280.0f32, 800.0f32), (390.0, 480.0)] {
+            let s = sit(PAIR, w, h)?
+            assert s.press("Canvases") && !s.b.buttons().any({ x => x.label.starts_with("Trash") })
+            s.b.facts.trashed = [thrown("gone", "Old plan", DAY * 3, 2, DAY * 399), thrown("worn", "", 0, 0, DAY * 30)]
+            let _ = s.frame(16)
+            assert s.button("Bring back Old plan") is .None
+            s.push("Trash, 2")
+            assert s.is_on("Trash, 2") && s.button("Bring back Old plan") is .Some(x) && x.box.h == TAP && s.button("Bring back Untitled") is .Some(_)
+            assert s.press("Bring back Old plan") && s.wishes.contains(.BringBack { name: "gone" }) && s.front() is .None
+            assert s.press("Canvases") && s.button("Bring back Old plan") is .None
+        }
+    }
+}
+
+fn thrown(name: str, title: str, changed: u64, items: u64, at: u64) -> Thrown { Thrown { canvas: Canvas { name: name.clone(), title: title.clone(), changed, items }, at, id: "$name $at" } }
+
+test "the trash is emptied after a question, and the keys go along" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        let seen: Vec<Thrown> = [thrown("gone", "Old plan", DAY, 2, DAY * 2)]
+        s.b.facts.trashed = seen.clone()
+        s.push("Canvases")
+        s.push("Trash, 1")
+        s.push("Empty the trash")
+        assert s.lit_name() == "Keep" && s.button("Delete") is .Some(_) && s.button("Empty the trash") is .None
+        s.push("Keep")
+        assert s.lit_name() == "Empty the trash" && s.button("Delete") is .None
+        s.push("Empty the trash")
+        assert s.key("Escape", NONE) && s.front() is .Some(_) && s.button("Delete") is .None
+        s.push("Empty the trash")
+        // What to do with a canvas is another matter.
+        assert s.press("What to do with Untitled") && s.button("Delete") is .None && s.button("Move") is .None
+        s.push("Empty the trash")
+        assert !s.wishes.any({ w => w is .Empty { .. } })
+        // Another page has it out of the trash for a while after the person was asked, and throws away one of the others.
+        let at = s.button("Delete")
+        let _ = s.b.facts.canvases.pop()?
+        s.b.facts.trashed = [thrown("late", "Late", DAY, 1, DAY * 3), thrown("gone", "Old plan", DAY, 2, DAY * 3)]
+        let _ = s.frame(16)
+        assert s.button("Bring back Late") is .None && s.button("Trash, 1") is .Some(_) && s.button("Delete").map({ move x => x.box }) == at.map({ move x => x.box })
+        s.push("Delete")
+        assert s.wishes.contains(.Empty { ids: ["gone ${DAY * 2}"] }) && s.field() == "canvas" && s.button("Delete") is .None && s.button("Bring back Late") is .Some(_)
+        s.b.facts.trashed = []
+        let _ = s.frame(16)
+        assert !s.b.buttons().any({ x => x.label.starts_with("Trash") })
     }
 }
 
@@ -290,7 +341,19 @@ test "saving a file and copying a picture" {
         s.click(s.over("a"), 2)
         let line = [x.clone() for x in s.b.buttons() if x.label == "Export"]
         s.click(board.center(line[line.len() - 1].box), 0)
-        assert s.press("Save as PDF") && s.wishes.contains(.Save { as: .Pdf, picked: true, dark: false })
+        assert s.button("Save as Vampire") is .None && s.press("Save as PDF") && s.wishes.contains(.Save { as: .Pdf, picked: true, dark: false })
+    }
+}
+
+test "a Vampire file is of the whole canvas: what to save and in which light can't be chosen" {
+    provide { std.sys.Clock.Test } {
+        let s = sit(PAIR, 1280.0, 800.0)?
+        s.d.pick(["a"])
+        let _ = s.frame(16)
+        assert s.press("Export") && s.is_on("Selection") && s.press("Vampire") && s.is_on("Everything")
+        for label in ["Everything", "Selection", "Day colours", "Night colours"] { assert s.button(label) is .Some(x) && x.off }
+        assert s.press("PNG") && s.is_on("Selection") && s.press("Vampire") && s.press("Save Vampire")
+        assert s.wishes == [Wish.Save { as: .Vampire, picked: false, dark: false }] && s.front() is .None
     }
 }
 

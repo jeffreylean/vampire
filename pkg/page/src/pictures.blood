@@ -9,7 +9,7 @@ priv const SIDE_MAX: u32 = 4096
 
 /// What a picture is called, by what is in it: every canvas that shows it shares it. There are no others
 /// than these three.
-priv fn name_of(bytes: [u8]) -> Option<str> {
+fn name_of(bytes: [u8]) -> Option<str> {
     if bytes.len() < 12 { return .None }
     let ends = if bytes[0] == 0x89 { "png" } else if bytes[0] == 0xff { "jpg" } else if bytes[0] == 'R' { "webp" } else { return .None }
     .Some("${std.enc.hex_str(std.hash.blake3(bytes))[..32]}.$ends")
@@ -52,6 +52,29 @@ fn Page.need(mut p: Page, src: str, long: f32) -> bool needs { Browser, std.sys.
     true
 }
 
+/// The pictures that may still come if they aren't here: other pages are asked for them as long as what names them isn't
+/// kept.
+fn Page.awaited(p: Page) -> Set<str> {
+    let out: Set<str> = Set.new()
+    if p.keeps { for s in p.seats { for c in s.desk.sync.pending { for op in c.entry().ops { if op is .Put { item, .. } && !item.src.is_empty() { out.insert(item.src.clone()) } } } } }
+    move out
+}
+
+/// One that was lost before is awaited like any other once it is put on a canvas again. Before each frame, so that none
+/// says that a picture is lost which may still come.
+fn Page.hope(mut p: Page) {
+    for src in p.awaited().items() {
+        if p.pics.lookup(src) is .Some(.None) { let _ = p.pics.remove(src) }
+        if p.glass.pics.has_lost(src) {
+            p.glass.pics.hope(src)
+            p.show_again(src)
+        }
+    }
+}
+
+/// Look again for the pictures that are awaited, and with `lost` for those that there were none of: some may have come.
+fn Page.seek_again(mut p: Page, lost: bool) { for src in p.pics.keys() { if p.pics.lookup(src) is .Some(k) && (k is .Later { .. } || lost && k is .None) { let _ = p.pics.remove(src) } } }
+
 fn Page.seek_pictures(mut p: Page) needs { Browser, std.sys.Clock } {
     let d = p.seats[0].desk
     let (k, seen) = (d.view.k * p.glass.density(), d.seen())
@@ -66,7 +89,10 @@ pub fn Page.picture(mut p: Page, src: str, w: u64, h: u64, rgba: [u8]) needs { B
     let side: u32 = if p.pics.lookup(src) is .Some(.Asked { side }) { side } else { 0 }
     p.pics.insert(src.clone(), .Here { side: if pixel.most(w, h).to_u32() < side { std.u32.MAX } else { side } })
     let _ = p.glass.pics.put(src, w, h, rgba)
-    for s in p.seats[0].desk.shown.slots { if s.item.src == src { p.glass.plates.soil(s.item.id) } }
+    p.show_again(src)
     if p.bars.shelf { p.glass.soil_page(pixel.Box { x: 0.0, y: 0.0, w: p.w, h: p.h }) }
     Browser.wake(0.0)
 }
+
+/// Have the items drawn again that show a picture.
+fn Page.show_again(mut p: Page, src: str) { for s in p.seats[0].desk.shown.slots { if s.item.src == src { p.glass.plates.soil(s.item.id) } } }

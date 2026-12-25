@@ -18,6 +18,14 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
             Browser.trash(name, true)
             Browser.list()
         }
+        .BringBack { name } => {
+            Browser.trash(name, false)
+            p.go(name, true)
+        }
+        .Empty { ids } => {
+            Browser.empty_trash(ids)
+            Browser.list()
+        }
         .List => Browser.list()
         .Shelf => { let _ = p.fetch(Name.shelf()) }
         .Stow => {
@@ -28,6 +36,7 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
         .Follow { link } => if link.starts_with("canvas:") { p.go(link[7..], true) } else { Browser.visit(link) }
         .Upload => Browser.choose()
         .Snapshot => Browser.snap()
+        .OpenFile => Browser.choose_canvas()
         .Cut => p.clip(true)
         .Copy => p.clip(false)
         .Paste { at } => Browser.paste(at)
@@ -45,7 +54,7 @@ fn Page.grant(mut p: Page, w: bars.Wish) needs { Browser, std.sys.Clock, std.sys
 }
 
 /// Something asked for in words: `open <name>`, `make <title>`, `double`, `trash`, `shelf`, `stow`,
-/// `save png|svg|pdf`, `picture`, `upload`, `snapshot`, `copy`, `cut`, `paste`, `dark`, `day`,
+/// `save png|svg|pdf|vampire`, `picture`, `upload`, `snapshot`, `copy`, `cut`, `paste`, `dark`, `day`,
 /// `link <address>`, `title <text>`, or `act` and the name of one of `desk.ACTS`. `read` has
 /// `Browser.told` give the canvas as it is kept.
 fn Page.order(mut p: Page, what: str) -> bool needs { Browser, std.sys.Clock, std.sys.Random } {
@@ -61,7 +70,7 @@ fn Page.order(mut p: Page, what: str) -> bool needs { Browser, std.sys.Clock, st
         "trash" => p.grant(.Trash { name: move name })
         "shelf" => p.grant(.Shelf)
         "stow" => p.grant(.Stow)
-        "save" => p.grant(.Save { as: match rest { "svg" => .Svg, "pdf" => .Pdf, _ => .Png }, picked, dark })
+        "save" => p.grant(.Save { as: match rest { "svg" => .Svg, "pdf" => .Pdf, "vampire" => .Vampire, _ => .Png }, picked, dark })
         "picture" => p.grant(.CopyPicture { picked, dark })
         "upload" => p.grant(.Upload)
         "snapshot" => p.grant(.Snapshot)

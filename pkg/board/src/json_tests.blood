@@ -140,6 +140,11 @@ test "a list that is missing or isn't one is refused, not taken as empty" {
     assert canvas_error("{\"items\":[]}") == "taken"
 }
 
+test "a canvas with two items of one id is refused: only one of them would be there" {
+    assert canvas_error(r#"{"items":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#) == "taken"
+    assert canvas_error(r#"{"items":[{"id":"a","text":"One"},{"id":"b"},{"id":"a","text":"Two"}]}"#) == "two items have the id \"a\""
+}
+
 test "an error stays short, however long the name or the id it is about" {
     let long = "x".repeat(200_000)
     for op in [

@@ -31,9 +31,12 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; touch-action: 
 #card > div:not(:first-child) { font-size: var(--size-1); font-weight: var(--weight-1); color: var(--color-1) }
 #card > div:nth-child(2) { margin-top: var(--gap) }
 
-#say { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(34em, 90vw); margin: 0; padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--ground); pointer-events: none; opacity: 0; transition: opacity .15s }
-#say.up { opacity: 1 }
-@media (prefers-reduced-motion: reduce) { #say { transition: none } }
+/* Above the arc of tools: `Bars.frame` says how high that is. */
+#say { position: fixed; left: 50%; bottom: 112px; transform: translateX(-50%); width: max-content; max-width: min(34em, 100vw - 56px); display: grid; gap: 6px; justify-items: center; pointer-events: none }
+#say p { box-sizing: border-box; max-height: max(40px, 100dvh - 192px); overflow-y: auto; margin: 0; padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--ground); pointer-events: auto; cursor: pointer; overflow-wrap: anywhere; transition: opacity .15s; @starting-style { opacity: 0 } }
+#say .quiet { position: absolute; opacity: 0; pointer-events: none }
+@media (width < 640px) { #say { bottom: 128px } }
+@media (prefers-reduced-motion: reduce) { #say p { transition: none } }
 
 #camera { border: 1px solid var(--edge); border-radius: 14px; padding: 12px; background: var(--card); color: var(--text) }
 #camera::backdrop { background: rgb(0 0 0 / .4) }

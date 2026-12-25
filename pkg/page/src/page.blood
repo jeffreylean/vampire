@@ -72,7 +72,7 @@ pub enum News {
     Lost { src: str, none: bool }
     Trouble { why: str }
     /// All canvases and those in the trash, the one changed or thrown away last first.
-    Canvases { all: Vec<Row>, trashed: Vec<Row> }
+    Canvases { all: Vec<Row>, trashed: Vec<Thrown> }
     /// Something was kept for a canvas, by this page or another, or it went in the trash or out of it. With
     /// `pictured`, pictures came with it.
     Stirred { canvas: str, pictured: bool }
@@ -145,8 +145,9 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             if on {
                 p.glass.whole = true
                 for s in mut p.seats { s.stale = true }
-                p.seek_again()
+                p.seek_again(true)
             } else {
+                p.leave_clipboard()
                 p.keep_words()
                 p.keep_view()
             }
@@ -188,7 +189,14 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
             let to = p.bars.landing(p.seats[0].desk, if at is .Some(k) { .Some(pixel.pt(k.x, k.y)) } else { .None })
             p.seats[0].desk.paste(if items.is_empty() { words } else { items }, to)
         }
-        .Lost { src, none } => p.pics.insert(src.clone(), if none { .None } else { .Later { at: desk.now_ms() + LATER } })
+        .Lost { src, none } => {
+            let nowhere = none && !p.awaited().contains(src)
+            p.pics.insert(src.clone(), if nowhere { .None } else { .Later { at: desk.now_ms() + LATER } })
+            if nowhere {
+                p.glass.pics.lose(src)
+                p.show_again(src)
+            }
+        }
         .Trouble { why } => Browser.say(why, false)
         .Canvases { all, trashed } => p.listed(all, trashed)
         .Stirred { canvas, pictured } => p.stirred(canvas, pictured)
@@ -299,6 +307,7 @@ pub fn Page.frame(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random } 
         p.wait()
         return
     }
+    p.hope()
     let from = desk.now_ms()
     for c in p.glass.frame(mut p.seats[0].desk, mut p.bars) { Browser.show(p.glass.screen, c) }
     p.glass.took((desk.now_ms() - from).to_f32())
@@ -391,7 +400,7 @@ fn Page.keep_words(mut p: Page) {
     p.seats[0].desk.keep_words()
 }
 
-priv fn Page.keep_view(p: Page) needs { Browser } {
+fn Page.keep_view(p: Page) needs { Browser } {
     let s = p.seats[0]
     if s.ready { Browser.keep("view/${s.name.text}", "${s.desk.view.cam.x} ${s.desk.view.cam.y} ${s.desk.view.k}") }
 }

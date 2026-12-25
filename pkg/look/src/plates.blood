@@ -6,7 +6,10 @@ struct Kept { plate: pixel.Plate, reach: pixel.Box }
 /// The words of an item that show again above a marker.
 struct Lifted { id: str, marker: str, words: Kept }
 
-struct Looks { id: str, whole: Kept, ports: Vec<Port> }
+struct Looks { id: str, whole: Kept, ports: Vec<Port>, gap: Option<Gap> }
+
+/// What an image shows on top once its picture is lost.
+struct Gap { src: str, sign: Kept }
 
 struct Port { card: str, ring: Kept }
 
@@ -81,7 +84,7 @@ pub fn Plates.update(mut p: Plates, b: board.Board, ids: Vec<str>) {
             }
             continue
         }
-        let it = Looks { id: id.clone(), whole: keep(plate_of(b, slot, p.palette, .Whole), b.measure), ports: ports_of(b, slot, p.palette) }
+        let it = Looks { id: id.clone(), whole: keep(plate_of(b, slot, p.palette, .Whole), b.measure), ports: ports_of(b, slot, p.palette), gap: gap_of(b, slot, p.palette) }
         if had is .Some(k) { p.looks[k] = move it } else {
             p.at.insert(id.clone(), p.looks.len())
             p.looks.push(move it)
@@ -104,6 +107,12 @@ fn keep(move plate: pixel.Plate, m: pixel.Measure) -> Kept {
     let b = all.unwrap_or(pixel.Box { x: plate.about.x, y: plate.about.y, w: 0.0, h: 0.0 })
     let reach = if plate.turn == 0.0 { b } else { board.span([board.spin(c, plate.about, plate.turn) for c in corners(.Rect, b)]) }
     Kept { plate: move plate, reach }
+}
+
+fn gap_of(b: board.Board, slot: u64, p: Palette) -> Option<Gap> {
+    let s = b.slots[slot]
+    if !(s.item.kind is .Image) { return .None }
+    .Some(Gap { src: s.item.src.clone(), sign: keep(pixel.Plate { marks: lost_sign(s.box, s.item.src.is_empty(), p, b.measure), turn: s.item.turn, about: board.center(s.box), alpha: s.item.alpha }, b.measure) })
 }
 
 fn ports_of(b: board.Board, slot: u64, p: Palette) -> Vec<Port> {
@@ -187,7 +196,13 @@ pub fn Plates.frame(mut p: Plates, mut s: pixel.Surface, b: board.Board, it: Sce
             .Whole => if edited && b.find(it.bare) is .Some(slot) {
                 let bare = keep(plate_of(b, slot, p.palette, .Bare), b.measure)
                 bare.draw(mut s, it.view, fade, mut t, pics)
-            } else { p.looks[l.at].whole.draw(mut s, it.view, fade, mut t, pics) }
+            } else {
+                p.looks[l.at].whole.draw(mut s, it.view, fade, mut t, pics)
+                if p.looks[l.at].gap is .Some(g) && pics.has_lost(g.src) {
+                    let sign = g.sign.clone()
+                    sign.draw(mut s, it.view, fade, mut t, pics)
+                }
+            }
             .Port { n } => p.looks[l.at].ports[n].ring.draw(mut s, it.view, fade, mut t, pics)
             .Words { n } => if !edited { p.lifted[n].words.draw(mut s, it.view, fade, mut t, pics) }
         }

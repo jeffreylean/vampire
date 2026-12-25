@@ -116,7 +116,7 @@ priv fn Bars.entries(b: Bars, d: desk.Desk, m: Menu) -> Vec<Entry> {
         .Export => {
             out.push(plain(.CopyPicture, .Picture, "Copy as a picture"))
             out.push(.Rule)
-            for f in FILES { out.push(plain(.SaveAs { file: f.0, picked: some }, .Export, "Save as ${f.1}")) }
+            for f in FILES { if !(some && f.0 is .Vampire) { out.push(plain(.SaveAs { file: f.0, picked: some }, .Export, "Save as ${f.1}")) } }
             out.push(.Rule)
             out.push(plain(.Show { open: .Export }, .Style, "More choices…"))
         }

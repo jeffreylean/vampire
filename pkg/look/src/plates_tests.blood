@@ -268,6 +268,65 @@ test "panning a thin edge into the last column of a strip matches a fresh frame"
     assert s.px == whole.px
 }
 
+/// How many pixels in a part of the frame have the colour of words.
+priv fn Plates.words_in(mut p: Plates, b: board.Board, part: pixel.Clip, mut t: pixel.Type, pics: pixel.Pictures) -> u64 {
+    let s = pixel.Surface.new(W, H)
+    p.frame(mut s, b, Scene { view: pixel.View { cam: pixel.pt(0.0, 0.0), k: 1.0 }, dpr: 1.0 }, mut t, pics)
+    let n: u64 = 0
+    for y in part.y0..part.y1 { for x in part.x0..part.x1 { if color_at(s.px, x, y) == p.palette.text { n += 1 } } }
+    n
+}
+
+test "the place of a picture says that it can't be shown once it is lost, and no more when it comes" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        let b = board_with(r#"{"id":"a","kind":"image","src":"p.png","x":50,"y":10,"w":280,"h":130},{"id":"b","kind":"image","x":50,"y":150,"w":280,"h":130}"#)?
+        let (p, pics) = (Plates.of(b, false), pixel.Pictures.new())
+        let (named, unnamed, all) = (pixel.Clip { x0: 50, y0: 10, x1: 330, y1: 140 }, pixel.Clip { x0: 50, y0: 150, x1: 330, y1: 280 }, pixel.Clip { x0: 0, y0: 0, x1: W, y1: H })
+        let always = p.words_in(b, unnamed, mut t, pics)
+        assert always > 0 && p.words_in(b, all, mut t, pics) == always
+        pics.lose("p.png")
+        let said = p.words_in(b, named, mut t, pics)
+        assert said > 0 && p.words_in(b, all, mut t, pics) == always + said
+        assert pics.put("p.png", 1, 1, [255, 255, 255, 255]) && p.words_in(b, named, mut t, pics) == 0
+        // One that is there isn't lost.
+        pics.lose("p.png")
+        assert p.words_in(b, named, mut t, pics) == 0
+    }
+}
+
+/// What the place of a lost picture says to do, if it says anything. The sign is never larger than the place.
+priv fn advice(m: pixel.Measure, src: str, w: f32, h: f32) -> Option<str> {
+    let b = board.Board.new(m.clone())
+    let _ = b.apply([.Put { item: board.Item { src: src.clone(), x: 50.0, y: 10.0, w, h, ..board.Item.new("a", .Image) }, top: true }])
+    let .Some(gap) = gap_of(b, 0, Palette.of(false)) else { return .None }
+    let (marks, box) = (gap.sign.plate.marks, b.slots[0].box)
+    assert marks.len() > 0 && board.both(gap.sign.reach, box) == box
+    let said: Vec<str> = []
+    for k in marks { if k is .Words { text, .. } { said.push(text.to_str() ?? "") } }
+    if said.len() == 0 { return .None }
+    assert said[0] == "This picture can’t be shown." && said.len() == 2
+    .Some(said[1].clone())
+}
+
+test "the place of a lost picture says what helps: only one with a name gets its picture back" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        assert advice(t.measure, "p.png", 360.0, 180.0) == .Some("Put its file down again.")
+        assert advice(t.measure, "", 360.0, 180.0) == .Some("Put it down again and delete this.")
+    }
+}
+
+test "the sign of a lost picture has no words where they would be too small to read" {
+    provide { std.sys.Host } {
+        let t = inter()?
+        for src in ["", "p.png"] {
+            for (w, h) in [(38.0f32, 300.0f32), (300.0, 38.0), (150.0, 150.0), (4.0, 4.0)] { assert advice(t.measure, src, w, h) == .None }
+            assert advice(t.measure, src, 165.0, 75.0) is .Some(_)
+        }
+    }
+}
+
 test "deleting an item leaves no trace at any zoom or turn" {
     provide { std.sys.Host } {
         let t = inter()?

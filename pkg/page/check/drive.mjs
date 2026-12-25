@@ -4,7 +4,8 @@
 // The parts run side by side, each with an address and so a storage of its own; the timed one runs after
 // them, alone. Only what is started here is stopped.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -32,7 +33,7 @@ async function site(b) {
       const t = db.transaction(db.objectStoreNames, "readwrite"), rows = t.objectStore("canvases")
       for (const [store, ...given] of puts) t.objectStore(store).put(...given)
       // This tab doesn't know what a canvas makes of its log.
-      rows.get(canvas).onsuccess = e => { if (e.target.result) rows.put({ ...e.target.result, sure: false }, canvas) }
+      if (puts.some(([store]) => store !== "trash")) rows.get(canvas).onsuccess = e => { if (e.target.result) rows.put({ ...e.target.result, sure: false }, canvas) }
       t.oncomplete = () => { if (!quiet) others.postMessage({ canvas, pictured: puts.some(([store]) => store === "pictures") }); yes() }
       t.onabort = () => no(t.error)
     })
@@ -56,7 +57,7 @@ async function site(b) {
     post: (name, ...ops) => write(name, [entry(name, ops)]),
     /** The same without a word to the page. */
     slip: (name, ...ops) => write(name, [entry(name, ops)], true),
-    trash: name => write(name, [["trash", Date.now(), name]]),
+    trash: (name, quiet, at = Date.now()) => write(name, [["trash", { at, id: randomUUID() }, name]], quiet),
     list: () => raw.eval(async () => {
       const [names, rows, gone] = await Promise.all([look("canvases").getAllKeys(), look("canvases").getAll(), look("trash").getAllKeys()].map(done))
       return names.map((name, i) => ({ name, ...rows[i] })).filter(c => !gone.includes(c.name))
@@ -108,6 +109,94 @@ async function red(t, w, h) {
   return file
 }
 
+/** Wait until the red picture is where it was put. */
+const shows = t => until("the picture", async () => await t.pixel(300, 500) === "e03050")
+
+const SIGN = "6d6a76"
+/** The same place says that the picture can’t be shown. In another place, a line of the sign is at `x`, `y`. */
+const misses = (t, x = 281, y = 481) => until("the sign", async () => await t.pixel(x, y) === SIGN)
+
+/** The red picture comes there, and nothing says before that it can’t be shown. */
+const comes = (t, x = 281, y = 481) => until("the picture", async () => {
+  const seen = await t.pixel(x, y)
+  assert.notEqual(seen, SIGN, "it may still come")
+  return seen === "e03050"
+})
+
+/** There is room for no picture in this tab, nor on what it loads later, until it is `roomy`. */
+async function tight(t) {
+  const hold = () => {
+    const { put } = IDBObjectStore.prototype
+    IDBObjectStore.prototype.put = function (x, ...at) {
+      if (x instanceof Blob && !window.roomy) return this.transaction.abort()
+      return put.call(this, x, ...at)
+    }
+  }
+  await t.eval(hold)
+  await t.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${hold})()` })
+}
+
+/** Copy all there is, and answer what the clipboard then has. */
+async function copy_all(t) {
+  await t.key("a", META)
+  return t.eval(() => {
+    // The real clipboard is for the part `clipboard`, which runs meanwhile.
+    navigator.clipboard.write = async () => {}
+    const clipboardData = new DataTransfer()
+    document.dispatchEvent(new ClipboardEvent("copy", { clipboardData }))
+    return clipboardData.getData("text/html")
+  })
+}
+
+async function paste(t, html) {
+  await t.move(300, 500)
+  await t.eval(html => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/html", html)
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }))
+  }, html)
+}
+
+/** Delete all `n` canvases in the trash for good. */
+async function empty(t, n = 1) {
+  const there = async () => (await says(t)).split("\n").includes(`Trash, ${n}`)
+  if (!await there()) await t.press("Canvases")
+  await until("something in the trash", there)
+  if (!/^Empty the trash$/m.test(await says(t))) await t.press(`Trash, ${n}`)
+  await t.press("Empty the trash")
+  await t.press("Delete")
+  await until("the trash to be gone", async () => !/^Trash/m.test(await says(t)))
+  await t.key("Escape")
+}
+
+const json = file => { try { return JSON.parse(readFileSync(file)) } catch {} }
+
+/** The text of a canvas file as the page saves it: with a sum over all that is before that. */
+const sealed = made => {
+  const text = JSON.stringify(made).slice(0, -1)
+  return `${text},"sum":"${createHash("sha256").update(text).digest("hex")}"}`
+}
+
+/** A canvas file, one that has changed since it was saved, and one that can't be read. */
+function saved(title, more) {
+  const file = join(folder(), `${title}.vampire`)
+  writeFileSync(file, sealed({ vampire: 1, canvas: { title, items: [{ id: "i", text: title }] }, pictures: {}, ...more }))
+  return file
+}
+function changed(...given) {
+  const file = saved(...given)
+  writeFileSync(file, readFileSync(file, "utf8").replace(`"text":"`, `"text":"Not `))
+  return file
+}
+function broken() {
+  const file = saved("Broken")
+  writeFileSync(file, readFileSync(file).subarray(0, 60))
+  return file
+}
+
+/** Take away all that the page says. */
+const hush = t => t.eval(() => { for (let p; p = document.querySelector("#say p");) p.click() })
+
 /** How much room the browser has for a site, and that there is none. */
 function quota(s) {
   const room = quotaSize => s.raw.send("Storage.overrideQuotaForOrigin", { origin: s.url, quotaSize })
@@ -123,6 +212,20 @@ function quota(s) {
 }
 const warns = async t => /no room left/.test(await says(t))
 const box = async (t, x) => { await t.key("r"); await t.drag(x, 60, x + 60, 110) }
+
+/** Load the page again, and when the browser asks whether to, stay or go. */
+async function asked(t, accept) {
+  let asks = false
+  t.on = d => {
+    if (d.method !== "Page.javascriptDialogOpening") return
+    asks = true
+    t.send("Page.handleJavaScriptDialog", { accept })
+  }
+  await (accept ? t.reload() : t.send("Page.reload").catch(() => {}))
+  await until("the browser to ask", () => asks)
+  t.on = undefined
+}
+const stays = t => asked(t, false), goes = t => asked(t, true)
 
 /** What the page tells the person, on the screen or for those who have it read to them. */
 const says = t => t.eval(() => [document.getElementById("say").textContent, ...[...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel)].join("\n"))
@@ -401,6 +504,62 @@ const parts = {
     await has(s, name, all => all.length === 2)
     await t.key("z", META)
     await has(s, name, all => all.length === 1)
+
+    // What is copied is there by itself, now and later, also when the picture of what was copied before takes longer.
+    const u = await s.tab(name)
+    const copies = async x => {
+      await x.key("a", META, ["selectAll"])
+      await x.key("c", META, ["copy"])
+    }
+    const pictures = async x => {
+      await x.key("a", META)
+      await x.press("Export")
+      await x.press("Copy as a picture")
+    }
+    const slowly = async (x, copy) => {
+      await x.eval(() => {
+        const { convertToBlob } = OffscreenCanvas.prototype
+        window.go_on = undefined
+        OffscreenCanvas.prototype.convertToBlob = async function (...how) {
+          OffscreenCanvas.prototype.convertToBlob = convertToBlob
+          await new Promise(yes => { window.go_on = yes })
+          return convertToBlob.apply(this, how)
+        }
+      })
+      await copy(x)
+      await until("the slow one", () => x.eval(() => !!window.go_on))
+    }
+    const there = async () => [...await kinds(), await t.eval(() => navigator.clipboard.readText())].join()
+    const picture = "image/png,", items = "text/plain,text/html,image/png,Copy me"
+    for (const [x, first, then, are] of [[t, copies, pictures, picture], [t, pictures, pictures, picture], [u, copies, pictures, picture], [u, pictures, copies, items]]) {
+      await t.eval(() => navigator.clipboard.writeText("Before"))
+      await slowly(x, first)
+      await then(t)
+      await until("what was copied last by itself", async () => await there() === are)
+      await x.eval(() => window.go_on())
+      await wait(300)
+      assert.equal(await there(), are)
+      assert.doesNotMatch(await says(x), /clipboard/)
+    }
+    // In a field, only words that are picked are copied. Without any the picture still comes.
+    const { t: v } = await canvas(s, [{ id: "a", text: "Words" }, { id: "c", kind: "card", x: 500, h: undefined, text: "Title\nbody" }])
+    for (const [field, at, all] of [["area", [300, 260], "Words"], ["card", [560, 220], "Title\nbody"]]) for (const picked of [true, false]) {
+      await slowly(u, pictures)
+      await v.double(...at)
+      await until("the words", () => v.eval(field => document.activeElement.id === field, field))
+      await v.key("a", META, ["selectAll"])
+      if (!picked) await v.key("ArrowRight")
+      await v.key("c", META, ["copy"])
+      if (picked) await until("the words to be copied", async () => await t.eval(() => navigator.clipboard.readText()) === all)
+      await wait(100)
+      await u.eval(() => window.go_on())
+      if (picked) await wait(300); else await until("the picture after all", async () => await there() === picture)
+      assert.equal((await kinds()).includes("image/png"), !picked)
+      await v.key("Escape")
+      await v.key("Escape")
+    }
+    await v.close()
+    await u.close()
 
     // To a canvas of its own, and words from elsewhere.
     await t.key("a", META)
@@ -747,6 +906,35 @@ const parts = {
     for (let k = 0; k < 6; k++) await Promise.all(Object.keys(ways).map(way => one(way, k)))
   },
 
+  // A picture is put down on a canvas that isn't read yet, and another one is worked on when the browser asks whether
+  // to go. Who stays goes on typing, and the picture gets there.
+  async unread(s) {
+    const { t, name } = await canvas(s), slow = await s.make("Slow"), file = await red(t, 200, 100)
+    // Nobody can read while somebody writes.
+    await s.raw.eval(() => {
+      indexedDB.open("vampire").onsuccess = e => {
+        const all = e.target.result.transaction("canvases", "readwrite").objectStore("canvases"), hold = () => { if (!window.free) all.get("").onsuccess = hold }
+        hold()
+        window.held = true
+      }
+    })
+    await until("nobody to read", () => s.raw.eval(() => window.held))
+    await t.do(`open ${slow}`)
+    await t.drop(300, 300, file)
+    await until("the picture to wait", () => t.eval(async () => (await import("/wasm.js")).call("holds")))
+    await t.do(`open ${name}`)
+    await t.key("t")
+    await t.click(300, 600)
+    await t.type("go")
+    await stays(t)
+    await t.type("ne")
+    await until("the words", () => t.eval(() => document.activeElement.value === "gone"))
+    await s.raw.eval(() => { window.free = true })
+    await has(s, slow, all => all.length === 1 && all[0].kind === "image")
+    await t.key("Escape")
+    await has(s, name, all => all.length === 1 && all[0].text === "gone")
+  },
+
   // The browser has no room for a while, and then again.
   async full(s) {
     const { room, none } = quota(s)
@@ -763,6 +951,16 @@ const parts = {
     await shots(t, "full")
     await strokes(500, 1)
     assert.equal((await s.items(name)).length, 2)
+    // The browser asks before the page goes, and who stays goes on typing.
+    await t.key("t")
+    await t.click(300, 600)
+    await t.type("go")
+    await stays(t)
+    await t.type("ne")
+    await until("the words", () => t.eval(() => document.activeElement.value === "gone"))
+    await t.key("a", META, ["selectAll"])
+    await t.key("Backspace")
+    await t.key("Escape")
     await room(2e6)
     await has(s, name, all => all.length === 7)
     await until("the page to be at ease", async () => !await warns(t))
@@ -813,6 +1011,185 @@ const parts = {
     }
     await one(false)
     await one(true)
+  },
+
+  // The canvas that a picture comes from is deleted for good on another page, while there is no room to keep what was
+  // copied from it, or pasted before the picture itself was kept. It is there all the same.
+  async copied(s) {
+    const { room, none } = quota(s)
+    await room(2e6)
+    const second = await s.make("Second"), { t, name } = await canvas(s, [], { title: "First" }), u = await s.tab(second)
+    const picture = await red(t, 200, 100)
+    await t.drop(300, 500, picture)
+    const [{ src }] = await has(s, name, all => all.length === 1)
+    await shows(t)
+    // Even this takes some room, so it comes first, and the page isn't told.
+    await s.trash(name, true)
+    await none()
+    await t.do("double")
+    await until("the copy", async () => await t.name() !== name)
+    await until("the page to say so", () => warns(t))
+    await empty(u)
+    await room(2e6)
+    await until("the page to be at ease", async () => !await warns(t))
+    assert.deepEqual([(await s.list()).map(c => c.title).sort(), await s.pictures()], [["First copy", "Second"], [src]])
+    await s.trash(await t.name())
+    await until("another canvas", async () => (await t.read())?.title === "Second")
+    await empty(u)
+    await t.close()
+    await u.reload()
+    await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
+
+    // It is put down where there is no room, and pasted on a second page before it is kept.
+    const third = await s.make("Third"), v = await s.tab(third)
+    await v.read()
+    await none()
+    await v.drop(300, 500, picture)
+    await shows(v)
+    await until("the page to say so", () => warns(v))
+    const html = await copy_all(v)
+    assert(html.includes(src))
+    await paste(u, html)
+    await until("the page to say so", () => warns(u))
+    await room(2e6)
+    await box(v, 200)
+    await until("the picture to be kept", async () => (await s.pictures()).length === 1)
+    await s.trash(third)
+    const w = await s.tab(second)
+    await empty(w)
+    await until("the page to be at ease", async () => !await warns(u))
+    for (const t of [v, w]) await t.close()
+    await u.reload()
+    await shows(u)
+    assert.deepEqual([(await u.read()).items.map(i => i.src), await s.pictures()], [[src], [src]])
+
+    // It is nowhere any more when it is pasted, and there is no room for that either. Its file is all it takes then.
+    await s.trash(second)
+    await until("another canvas", async () => (await u.read())?.title !== "Second")
+    await empty(u)
+    await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
+    const last = await u.name()
+    await none()
+    await paste(u, html)
+    await until("the page to say so", () => warns(u))
+    await u.drop(300, 500, picture)
+    await shows(u)
+    await room(2e6)
+    await until("the page to be at ease", async () => !await warns(u))
+    await has(s, last, all => all.length === 2 && all.every(i => i.src === src))
+    assert.deepEqual(await s.pictures(), [src])
+  },
+
+  // The page in which a picture was copied is closed, and the canvas it comes from deleted for good. It is there all the
+  // same where it is pasted, on the page that deleted it and on one that is opened after that.
+  async closed(s) {
+    const [second, third] = [await s.make("Second"), await s.make("Third")], { t, name } = await canvas(s, [], { title: "First" })
+    await t.drop(300, 500, await red(t, 200, 100))
+    const [{ src }] = await has(s, name, all => all.length === 1), u = await s.tab(name)
+    await shows(u)
+    const html = await copy_all(u)
+    await u.close()
+    await s.trash(name)
+    await until("another canvas", async () => ["Second", "Third"].includes((await t.read())?.title))
+    await empty(t)
+    await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
+    const v = await s.tab(await t.name() === second ? third : second)
+    for (const x of [v, t]) {
+      await paste(x, html)
+      await shows(x)
+    }
+    for (const x of [v, t]) {
+      await has(s, await x.name(), all => all.length === 1 && all[0].src === src)
+      await x.reload()
+      await shows(x)
+    }
+    assert.deepEqual(await s.pictures(), [src])
+
+    // The same while the page that has it is busy, and there is no room for a picture. Nothing is said to be kept, and the
+    // browser asks before the page goes, until all is there.
+    const w = await s.tab(await s.make("Fourth"))
+    for (const x of [t, v]) await s.trash(await x.name())
+    await until("another canvas", async () => (await t.read())?.title === "Fourth")
+    for (const x of [v, w]) await x.close()
+    await empty(t, 2)
+    await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
+    const fifth = await s.make("Fifth"), y = await s.tab(fifth), all = async () => (await s.log(fifth)).length
+    for (const x of [t, y]) await tight(x)
+    const busy = t.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
+    await paste(y, html)
+    await box(y, 700)
+    await stays(y)
+    assert.deepEqual([await all(), /room again/.test(await says(y))], [1, false])
+    await comes(y)
+    await busy
+    // Who goes all the same is asked again by the next page, which got it from the other.
+    await goes(y)
+    await until("the page to say so", () => warns(y))
+    await stays(y)
+    await t.close()
+    await until("the page to say so", () => warns(y))
+    await box(y, 800)
+    await stays(y)
+    assert.deepEqual([await all(), await s.pictures(), /room again/.test(await says(y))], [1, [], false])
+    await y.eval(() => { window.roomy = true })
+    await until("the page to say so", async () => /room again/.test(await says(y)))
+    assert.deepEqual([(await s.items(fifth)).length, await s.pictures()], [3, [src]])
+    await until("the page to be at ease", async () => !await warns(y))
+    await y.reload()
+    await shows(y)
+
+    // One that waits for room is given up with the canvas it is on: nothing warns or asks because of it any more.
+    await y.do("make Sixth")
+    await y.drop(300, 500, await red(y, 210, 100))
+    await until("the page to say so", () => warns(y))
+    await y.do("trash")
+    await until("another canvas", async () => (await y.read())?.title === "Fifth")
+    await empty(y)
+    await hush(y)
+    await until("the page to be at ease", async () => !await warns(y))
+    await y.reload()
+    assert.deepEqual(await s.pictures(), [src])
+  },
+
+  // A picture that found no room is gone with its only page, when the person has that go all the same. Its place says so
+  // on every page from then on, also after one that couldn't start, until the file is put down again.
+  async gone(s) {
+    const { t, name } = await canvas(s), file = await red(t, 200, 100)
+    await tight(t)
+    await t.drop(300, 500, file)
+    await until("the page to say so", () => warns(t))
+    await t.send("Network.setBlockedURLs", { urls: ["*canvas.wasm"] })
+    t.on = d => { if (d.method === "Page.javascriptDialogOpening") t.send("Page.handleJavaScriptDialog", { accept: true }) }
+    await t.send("Page.reload")
+    await until("a plain message", () => t.eval(() => document.getElementById("fail")?.textContent.includes("couldn’t start")).catch(() => false))
+    t.on = undefined
+    t.errors.length = 0
+    await t.send("Network.setBlockedURLs", { urls: [] })
+    await t.reload()
+    const u = await s.tab(name)
+    for (const x of [t, u]) await misses(x)
+    await shots(t, "missing")
+    await t.eval(() => { window.roomy = true })
+    await t.drop(300, 200, file)
+    for (const x of [t, u]) await shows(x)
+
+    // It says nothing while another page may still hand such a picture over: this one was lost here, and is pasted again
+    // from a page that is busy.
+    const other = await red(t, 210, 100)
+    await t.eval(() => { window.roomy = false })
+    await t.drop(700, 500, other)
+    await until("the page to say so", () => warns(t))
+    await goes(t)
+    await misses(t, 680, 480)
+    const v = await s.tab(await s.make("Other"))
+    await tight(v)
+    await v.drop(300, 500, other)
+    await shows(v)
+    const html = await copy_all(v), busy = v.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
+    await paste(t, html)
+    await until("the sign to go", async () => await t.pixel(680, 480) !== SIGN)
+    await comes(t, 680, 480)
+    await busy
   },
 
   // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:
@@ -895,6 +1272,23 @@ const parts = {
     await t.drag(200, 100, 400, 300)
     await until("a note", async () => await t.pixel(300, 200) !== ground)
     assert.deepEqual(t.errors, [])
+  },
+
+  // A tab with the first version holds up this one, which goes on by itself once that is closed.
+  async held(_, b) {
+    const url = await serve(), old = await tab(b), t = await tab(b), fail = () => t.eval(() => { const p = document.getElementById("fail"); return p.hidden ? "" : p.textContent })
+    await old.send("Page.navigate", { url: `${url}/icon.svg` })
+    await until("the first version", () => old.eval(() => new Promise((yes, no) => {
+      const asked = indexedDB.open("vampire", 1)
+      asked.onupgradeneeded = () => asked.result.createObjectStore("lines")
+      asked.onsuccess = () => { window.db = asked.result; yes(true) }
+      asked.onerror = no
+    })).catch(() => false))
+    await t.send("Page.navigate", { url })
+    await until("the page to say so", () => fail().then(x => /Close that tab/.test(x), () => false))
+    await old.close()
+    await t.ready()
+    assert.equal(await fail(), "")
   },
 
   // A picture that isn't there yet shows once another page has kept it, whatever that did.
@@ -1117,7 +1511,13 @@ const parts = {
     assert.equal(await held(), "Card")
     await t.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "reduce" }] })
     await t.still()
-    assert.equal(await t.eval(() => getComputedStyle(document.getElementById("say")).transitionDuration), "0s")
+    assert.equal(await t.eval(() => {
+      const p = document.createElement("p")
+      document.getElementById("say").append(p)
+      const { transitionDuration } = getComputedStyle(p)
+      p.remove()
+      return transitionDuration
+    }), "0s")
     await t.press("Switch to night colours")
     assert.equal(await t.eval(() => document.documentElement.dataset.light), "dark")
   },
@@ -1225,7 +1625,7 @@ const parts = {
   },
 
   async files(s, b) {
-    const { t } = await canvas(s, [{ id: "a", fill: "solid", text: "Export 漢 🙂" }, { id: "b", kind: "card", x: 500, h: undefined, text: "Card\nbody" }, { id: "w", kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: "a", to: "b" }], { title: "Three kinds" })
+    const { t } = await canvas(s, [{ id: "a", fill: "solid", text: "Export 漢 🙂" }, { id: "b", kind: "card", x: 500, h: undefined, text: "Card\nbody" }, { id: "w", kind: "arrow", x: undefined, y: undefined, w: undefined, h: undefined, from: "a", to: "b" }].map(i => ({ ...i, by: "ai" })), { title: "Three kinds" })
     const to = folder()
     await b.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: to })
     for (const [kind, head] of [["png", "\x89PNG"], ["svg", "<svg"], ["pdf", "%PDF"]]) {
@@ -1236,6 +1636,293 @@ const parts = {
       assert.equal(bytes.subarray(0, 4).toString("latin1"), head)
       writeFileSync(join(out, `export.${kind}`), bytes)
     }
+
+    // A canvas outside the browser outlives all that the browser had.
+    const picture = await red(t, 200, 100)
+    await t.drop(300, 500, picture)
+    await until("the picture", async () => await t.pixel(300, 500) === "e03050")
+    await t.press("Export")
+    await t.press("Vampire")
+    await shots(t, "save-canvas")
+    await t.press("Save Vampire")
+    const file = join(to, "Three kinds.vampire")
+    const whole = await until("the canvas", () => json(file))
+    const was = await t.read()
+    assert.deepEqual(whole.pictures, { [was.items.at(-1).src]: readFileSync(picture).toString("base64") })
+    assert(!JSON.stringify(whole).includes(was.name), "nothing says which canvas it was here")
+    const { sum, ...rest } = whole
+    assert.equal(sealed(rest), readFileSync(file, "utf8"))
+    await t.send("Storage.clearDataForOrigin", { origin: s.url, storageTypes: "all" })
+    await t.reload()
+    assert.deepEqual((await t.read()).items, [], "nothing is left")
+    await t.send("Page.setInterceptFileChooserDialog", { enabled: true })
+    t.on = d => { if (d.method === "Page.fileChooserOpened") t.send("DOM.setFileInputFiles", { files: [file], backendNodeId: d.params.backendNodeId }) }
+    await t.press("Canvases")
+    await t.press("Open a file")
+    const got = await until("the canvas from the file", async () => { const c = await t.read(); return c?.title === was.title && c })
+    const flat = c => c.items.map(({ z, ...i }) => i)
+    assert.deepEqual(flat(got), flat(was))
+    await t.do("act ZoomFit")
+    await until("its picture", () => t.eval(() => {
+      const c = document.getElementById("canvas"), g = new OffscreenCanvas(c.width, c.height).getContext("2d")
+      g.drawImage(c, 0, 0)
+      const d = new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer)
+      return d.reduce((n, p) => n + (p === 0xff5030e0), 0) > 5000
+    }))
+    await t.still()
+    await shots(t, "opened-canvas")
+    assert.doesNotMatch(await says(t), /vampire” is/)
+
+    // A picture that isn't in a file isn't in the next one either, and the person is told each time.
+    const without = join(to, "Without.vampire")
+    writeFileSync(without, sealed({ ...rest, canvas: { ...rest.canvas, title: "Without" }, pictures: {} }))
+    const opens = async file => {
+      const from = await t.name()
+      await t.drop(300, 300, file)
+      await until("the new canvas", async () => { const c = await t.read(); return c?.title === "Without" && c.name !== from })
+      await until("the page to say so", async () => (await says(t)).includes("vampire” was opened, but a picture in it is missing or damaged."))
+    }
+    await opens(without)
+    rmSync(without)
+    await t.do("save vampire")
+    await until("the page to say so", async () => (await says(t)).includes("A picture on this canvas can’t be found. The file is without it."))
+    await until("the next file", () => json(without))
+    await opens(without)
+
+    // The place of such a picture says to put it down again and to delete that place. Who does has a whole canvas again.
+    await t.drop(300, 300, saved("Again", { canvas: { title: "Again", items: [{ id: "i", kind: "image", src: "gone.png", w: 300, h: 200 }] } }))
+    await misses(t, 521, 330)
+    await t.drop(200, 330, picture)
+    await until("the picture", async () => await t.pixel(200, 330) === "e03050")
+    await misses(t, 521, 330)
+    await t.click(550, 420)
+    await t.key("Delete")
+    await hush(t)
+    await t.do("save vampire")
+    const again = await until("the whole canvas", () => json(join(to, "Again.vampire")))
+    assert.deepEqual([again.pictures, again.canvas.items.map(i => i.src)], [whole.pictures, Object.keys(whole.pictures)])
+    assert.doesNotMatch(await says(t), /can’t be found/)
+  },
+
+  async opening(s) {
+    const { t, name } = await canvas(s, [{ id: "a", text: "Here before" }], { title: "Here before" })
+    const picture = await red(t, 200, 100)
+    const titles = async () => (await s.list()).map(c => c.title).sort()
+    await t.drop(300, 500, picture)
+    const { src } = (await has(s, name, all => all.length === 2))[1]
+
+    const swapped = saved("Swapped", { canvas: { title: "Swapped", items: [{ id: "i", kind: "image", src, w: 300, h: 200 }] }, pictures: { [src]: readFileSync(sample).toString("base64") } })
+    await t.drop(300, 300, swapped)
+    await until("the new canvas", async () => (await t.read())?.title === "Swapped")
+    assert.notEqual((await t.read()).items[0].src, src, "a picture has the name of what is in it")
+    await until("both pictures", async () => (await s.pictures()).length === 2)
+    await t.go(`${s.url}/#${name}`)
+    await until("the picture that was there before", async () => await t.pixel(300, 500) === "e03050")
+
+    // A picture that isn't in the file, or isn't one, isn't taken from what this browser has.
+    const shows = { items: [{ id: "i", kind: "image", src, w: 300, h: 200 }] }
+    for (const [title, pictures] of [["Missing", {}], ["Rubbish", { [src]: "???" }], ["Not a picture", { [src]: btoa("R-invalid-image") }], ["Half", { [src]: readFileSync(picture).subarray(0, 60).toString("base64") }]]) {
+      await t.drop(300, 300, saved(title, { canvas: { title, ...shows }, pictures }))
+      await until("the new canvas", async () => (await t.read())?.title === title)
+      await until("the page to say so", async () => (await says(t)).includes(`“${title}.vampire” was opened, but a picture in it is missing or damaged.`))
+      assert.equal((await t.read()).items[0].src, undefined)
+      if (title === "Missing") await shots(t, "without-picture")
+      await until("it to be kept", async () => (await s.list()).some(c => c.title === title))
+      await s.trash(await t.name())
+      await until("another canvas", async () => (await t.read())?.title !== title)
+      await hush(t)
+    }
+    assert.equal((await s.pictures()).length, 2)
+
+    // Something in the file has changed since it was saved, and it can be read all the same: a number, a letter that
+    // is none any more, or something that is there twice.
+    for (const [title, from, to] of [["Far", `"x":123`, `"x":1e999`], ["Letter", "Letter!", Buffer.from([0x4c, 0xff])], ["Doubled", `"text"`, `"text":"Other","text"`]]) {
+      const file = saved(title, { canvas: { title, items: [{ id: "i", x: 123, text: `${title}!` }] } }), was = readFileSync(file), at = was.indexOf(from)
+      assert(at > 0)
+      writeFileSync(file, Buffer.concat([was.subarray(0, at), Buffer.from(to), was.subarray(at + from.length)]))
+      await t.drop(300, 300, file)
+      await until("the new canvas", async () => (await t.read())?.title === title)
+      await until("the page to say so", async () => (await says(t)).includes(`“${title}.vampire” isn’t as Vampire saved it. Look over the canvas it opened.`))
+      if (title === "Far") await shots(t, "changed-file")
+      await until("it to be kept", async () => (await s.list()).some(c => c.title === title))
+      await s.trash(await t.name())
+      await until("another canvas", async () => (await t.read())?.title !== title)
+      await hush(t)
+    }
+    await t.go(`${s.url}/#${name}`)
+    await until("the canvas that was open before", async () => await t.name() === name)
+
+    // What says other than the canvas would show opens nothing.
+    for (const [title, more] of [["Twice", { canvas: { items: [{ id: "i", text: "One" }, { id: "i", text: "Two" }] } }], ["Versionless", { vampire: true }]]) {
+      await t.drop(300, 300, saved(title, more))
+      await until("the page to say so", async () => (await says(t)).includes(`“${title}.vampire” can’t be opened`))
+      assert.equal(await t.name(), name)
+    }
+    await t.drop(300, 300, broken())
+    await until("the page to say so", async () => /“Broken.vampire” can’t be opened/.test(await says(t)))
+    await t.drop(300, 300, saved("Newer", { vampire: 2 }))
+    await until("the page to say so", async () => /“Newer.vampire” was made by a newer Vampire/.test(await says(t)))
+    assert.equal(await t.name(), name)
+    assert.deepEqual(await titles(), ["Here before", "Swapped"])
+
+    // Several at once, also over a sheet: each canvas is one more, and a picture goes on the one that is open.
+    await t.press("Canvases")
+    await t.drop(20, 100, saved("One"), picture, saved("Two"))
+    await until("two more", async () => (await titles()).join() === "Here before,One,Swapped,Two")
+    await has(s, name, all => all.filter(i => i.src === src).length === 2, "the picture beside them")
+
+    // The page is loaded again the moment a canvas with a large picture is there: the browser asks, or has it all.
+    await t.key("Escape")
+    t.on = d => { if (d.method === "Page.javascriptDialogOpening") t.send("Page.handleJavaScriptDialog", { accept: false }) }
+    const large = saved("Large", { canvas: { title: "Large", items: [{ id: "i", kind: "image", src, w: 300, h: 200 }] }, pictures: { [src]: Buffer.concat([readFileSync(picture), Buffer.alloc(3e7)]).toString("base64") } })
+    const reloaded = t.eval(() => new Promise(() => { const look = () => { if (document.title === "Large") location.reload(); else requestAnimationFrame(look) }; look() })).catch(() => {})
+    await t.drop(300, 300, large)
+    await until("the large canvas with its picture", async () => { const c = await t.read().catch(() => {}); return c?.title === "Large" && (await s.pictures()).includes(c.items[0].src) })
+    await Promise.race([reloaded, wait(500)])
+    assert.equal((await t.read()).title, "Large")
+  },
+
+  // What the page says covers none of the bars, and each message is up long enough, however many there are.
+  async said(s) {
+    const { t } = await canvas(s)
+    const seen = () => t.eval(() => [...document.querySelectorAll("#say p")].map(p => p.textContent))
+    const clear = () => t.eval(() => {
+      const all = [...document.querySelectorAll("#say p")].map(p => p.getBoundingClientRect())
+      const covered = [...document.querySelectorAll("#buttons > *")].filter(b => { const r = b.getBoundingClientRect(); return all.some(p => r.left < p.right && p.left < r.right && r.top < p.bottom && p.top < r.bottom) }).map(b => b.ariaLabel)
+      return [covered, all.filter(r => r.top < 0 || r.left < 0 || r.right > innerWidth).length]
+    })
+    const size = async (w, h) => {
+      await t.resize(w, h)
+      await until("the page of that size", () => t.eval(w => document.getElementById("canvas").clientWidth === w, w))
+      await t.still()
+    }
+    await t.drop(300, 300, broken())
+    await until("the page to say so", async () => (await seen()).length === 1)
+    assert.deepEqual(await clear(), [[], 0])
+    await shots(t, "said")
+    await size(390, 844)
+    assert.deepEqual(await clear(), [[], 0], "on a narrow page")
+    await shots(t, "said-narrow")
+    await size(1600, 900)
+    await hush(t)
+
+    // Each file that has something to say about it says it, beside the others or after them.
+    const all = ["1st", "2nd", "3rd", "4th", "5th"], about = title => `“${title}.vampire” isn’t as Vampire saved it. Look over the canvas it opened.`
+    const next = () => t.eval(() => document.querySelector("#say p").click())
+    await t.drop(300, 300, ...all.map(title => changed(title)))
+    await until("three at once", async () => (await seen()).join() === all.slice(0, 3).map(about).join())
+    await until("them to be there", () => t.eval(() => [...document.querySelectorAll("#say p")].every(p => getComputedStyle(p).opacity === "1")))
+    await shots(t, "said-three")
+    await next()
+    await until("the next in its place", async () => (await seen()).join() === all.slice(1, 4).map(about).join())
+    await size(568, 320)
+    for (const title of all.slice(1)) {
+      await until(title, async () => (await seen())[0] === about(title))
+      assert.deepEqual(await clear(), [[], 0], `${title} on a low page`)
+      await next()
+    }
+    const lacks = title => changed(title, { canvas: { title, items: [{ id: "i", text: title }, { id: "p", kind: "image", src: "gone.png", w: 50, h: 50 }] } })
+    const long = [`hi”${"W".repeat(200)}1`, `${"W".repeat(210)}2`].map(title => changed(title, { canvas: { items: [{ id: "i", text: "Long" }, { id: "p", kind: "image", src: "gone.png", w: 50, h: 50 }] } }))
+    for (const [w, h] of [[568, 320], [480, 270], [320, 350]]) {
+      await size(w, h)
+      await t.drop(50, 100, ...long, lacks("Low"))
+      for (const title of [`hi"W{13}…W+1.vampire`, "W{16}…W+2.vampire", "Low.vampire"]) {
+        await until(title, async () => new RegExp(`^“${title}” isn’t as.*missing or damaged`).test((await seen())[0]))
+        assert.deepEqual(await clear(), [[], 0], `${title} at ${w} × ${h}`)
+        if (title[0] === "h") await shots(t, `said-${w}`)
+        await next()
+      }
+    }
+    // One that is higher than its place can be read to its end.
+    await size(320, 270)
+    await t.drop(50, 100, long[0])
+    const at = await t.middle("#say p"), lower = await t.eval(() => { const p = document.querySelector("#say p"); return p.scrollHeight - p.clientHeight })
+    assert.ok(lower > 10, `${lower} more pixels`)
+    await t.wheel(...at, 0, 300)
+    await until("its end", () => t.eval(lower => document.querySelector("#say p").scrollTop >= lower - 1, lower), 3000)
+    await next()
+    // One that is as long as it can be covers nothing either.
+    await t.do(`title ${"W".repeat(98)}”${"W".repeat(99)}`)
+    await t.do("trash")
+    await until("the page to say so", async () => /was moved to the trash/.test((await seen())[0]))
+    assert.deepEqual(await clear(), [[], 0], "one that is too long")
+    await hush(t)
+
+    // What is said while nobody sees the page is there for as long once somebody does.
+    const hidden = on => t.eval(on => { Object.defineProperty(document, "hidden", { value: on, configurable: true }) }, on)
+    await hidden(true)
+    await t.drop(50, 100, broken())
+    await until("the page to say so", async () => (await seen()).length === 1)
+    await wait(4000)
+    await hidden(false)
+    await wait(4000)
+    assert.equal((await seen()).length, 1)
+    await until("it to be gone", async () => (await seen()).length === 0)
+  },
+
+  async trash(s) {
+    const { t, name: kept } = await canvas(s, [], { title: "Kept" })
+    const picture = await red(t, 200, 100)
+    await t.drop(300, 500, picture)
+    const [{ src }] = await has(s, kept, all => all.length === 1)
+    const [old, worn] = [await s.make("Old"), await s.make("Worn")]
+    for (const name of [old, worn]) await s.post(name, put({ id: "p", kind: "image", src }), put({ id: "t", text: "Words" }))
+    const u = await s.tab(old)
+    await u.drop(300, 500, sample)
+    await has(s, old, all => all.length === 3)
+    assert.equal((await s.pictures()).length, 2)
+
+    await t.press("Canvases")
+    await t.press("What to do with Old")
+    await t.press("Trash")
+    await t.press("Move")
+    await until("the other page to leave it", async () => await u.name() !== old && /“Old” was moved to the trash/.test(await says(u)))
+    await t.press("Trash, 1")
+    await t.press("Bring back Old")
+    await until("the canvas to be back", async () => await t.name() === old && (await t.read())?.items.length === 3)
+    assert.deepEqual((await s.list()).map(c => c.title).sort(), ["Kept", "Old", "Worn"])
+
+    // A page that wasn't told has it open until it is gone for good.
+    await u.go(`${s.url}/#${old}`)
+    await t.go(`${s.url}/#${kept}`)
+    await s.trash(old, true, Date.now() - 9e6)
+    await s.trash(worn, true)
+    await t.press("Canvases")
+    await t.press("Trash, 2")
+    await shots(t, "trash")
+    await t.press("Empty the trash")
+    await shots(t, "trash-question")
+    assert.equal((await s.log(old)).length > 0 && await u.name(), old)
+    // Another page throws one away after the person was asked, and has another one out of the trash for a while. That
+    // is no reason for anything to move under what the person is about to press.
+    const late = await s.make("Late"), v = await s.tab(kept), at = await t.button("Delete")
+    await until("the list to have it", async () => (await s.list()).length === 2)
+    await s.trash(late)
+    await v.press("Canvases")
+    await v.press("Trash, 3")
+    await v.press("Bring back Worn")
+    await until("the canvas to be back", async () => await v.name() === worn && (await v.read())?.items.length === 2)
+    await box(v, 200)
+    await v.do("trash")
+    await until("the page to leave it", async () => await v.name() !== worn)
+    await v.close()
+    await wait(300)
+    assert.deepEqual(await t.button("Delete"), at)
+    await t.click(...at)
+    await until("the other page to leave it", async () => await u.name() !== old)
+    assert.deepEqual([(await s.list()).map(c => c.title), await s.log(old), (await s.log(worn)).length, (await s.log(late)).length], [["Kept"], [], 3, 1])
+    await until("only those in the trash", async () => /^Trash, 2$/m.test(await says(t)))
+    await t.press("Empty the trash")
+    await t.press("Delete")
+    await until("the trash to be gone", async () => !/^Trash/m.test(await says(t)))
+    await u.go(`${s.url}/#${old}`)
+    await until("the page to say so", async () => /There is no canvas called/.test(await says(u)))
+    // The picture that nothing shows any more is there until this is the only page.
+    assert.equal((await s.pictures()).length, 2)
+    await u.close()
+    await t.key("Escape")
+    await box(t, 200)
+    await until("only the other picture", async () => (await s.pictures()).join() === src)
   },
 
   async lights(s) {
@@ -1277,6 +1964,11 @@ const parts = {
       return [...g.getImageData(0, 0, 1, 1).data].join()
     }, corner.toString("base64")), "246,245,242,255", "the ground is there before anything is drawn")
     await shots(t, "failed")
+    // Where the address is neither `https` nor the person's own computer, a browser doesn't give the page all it needs.
+    const far = await tab(await browse("--host-resolver-rules=MAP vampire.test 127.0.0.1"))
+    await far.send("Page.navigate", { url: s.url.replace(/\/\/[^:/]+/, "//vampire.test") })
+    await until("a plain message", () => far.eval(() => /begins with https/.test(document.getElementById("fail")?.textContent)))
+    assert.deepEqual(far.errors, [])
   },
 }
 

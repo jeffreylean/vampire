@@ -54,9 +54,9 @@ pub fn Bars.push(mut b: Bars, at: Spot, mut d: desk.Desk) {
     match at.does {
         .Show { .. } => b.light_first(mut d)
         .Back => if sub is .Some(menu) { b.light(.Pop, .Beside { menu }) }
-        .Doubt { .. } => b.light(.Pop, .KeepIt)
-        .KeepIt => b.light(.Pop, .Row { name: row })
-        .Trash { .. } => b.go_to(.Pop, .Type { blank: .Canvas }, mut d)
+        .Doubt { .. } | .DoubtAll => b.light(.Pop, .KeepIt)
+        .KeepIt => b.light(.Pop, if row.is_empty() { .DoubtAll } else { .Row { name: row } })
+        .Trash { .. } | .Empty { .. } => b.go_to(.Pop, .Type { blank: .Canvas }, mut d)
         .Shelf => if b.shelf { b.keys_to(.Button { at: Spot { pane: .Shelf, does: .Shelf } }) }
         .Low => if b.low { b.keys_to(.Button { at: Spot { pane: .Panel, does: .Low } }) }
         _ => {}
@@ -195,7 +195,7 @@ priv fn Bars.escape(mut b: Bars, mut d: desk.Desk) -> bool {
         return true
     }
     if b.here.front is .Some(f) {
-        if f.going { b.in_front() { mut f => f.going = false } } else if f.field is .Some(.Rename) {
+        if f.asks is .Some(_) { b.in_front() { mut f => f.asks = .None } } else if f.field is .Some(.Rename) {
             let field: Option<Blank> = if b.facts.touch { .None } else { .Some(.Canvas) }
             b.in_front() { mut f =>
                 f.field = field

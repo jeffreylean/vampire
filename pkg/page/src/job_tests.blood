@@ -98,6 +98,34 @@ test "copied items are on the clipboard at once, and their picture follows unles
     }
 }
 
+test "what was copied is never on the clipboard late: something newer may be there" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        w.paste_picture()
+        w.frames(1)
+        // Another page may still have the picture. A file waits for it, the clipboard doesn't.
+        let _ = w.p.tell(.Lost { src: PICTURE, none: true })
+        let _ = w.p.tell(.Do { what: "save png" })
+        let _ = w.p.tell(.Clip { cut: false })
+        w.frames(2)
+        let at_once = starting(w.take_said(), "art ")
+        assert at_once.len() == 1 && at_once[0].starts_with("art  ")
+        let _ = w.p.tell(.Stirred { canvas: "", pictured: true })
+        w.frames(2)
+
+        // Here the picture is on its way when the person leaves the page and comes back.
+        let _ = w.p.tell(.Clip { cut: false })
+        let _ = w.p.tell(.Seen { on: false })
+        let _ = w.p.tell(.Seen { on: true })
+        w.p.picture(PICTURE, 1, 1, [9, 9, 9, 255])
+        w.frames(2)
+        let late = starting(w.take_said(), "art ")
+        assert late.len() == 1 && late[0].starts_with("art Canvas.png")
+    }
+}
+
 test "the picture that follows is of what was copied last, also when an earlier one takes longer" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])

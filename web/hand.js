@@ -1,5 +1,5 @@
 // Pointers, wheels, keys and the page's own comings and goings, told as they happen.
-import { tell } from './wasm.js'
+import { call, tell } from './wasm.js'
 import { typing } from './field.js'
 import { can_leave, leave } from './store.js'
 
@@ -40,6 +40,8 @@ export function listen(canvas) {
 
   const wheel = (e, dx, dy, held) => tell({ Wheel: { x: e.clientX, y: e.clientY, dx, dy, mods: held } })
   addEventListener('wheel', e => {
+    // A message that is higher than its place scrolls.
+    if (!e.ctrlKey && e.target.matches?.('#say p') && e.target.scrollHeight > e.target.clientHeight) return
     e.preventDefault()
     const unit = [1, 16, innerHeight][e.deltaMode]
     // A pinch on a trackpad comes with Control held.
@@ -71,8 +73,13 @@ export function listen(canvas) {
   addEventListener('blur', () => tell('Blur'))
 
   document.addEventListener('visibilitychange', () => tell({ Seen: { on: !document.hidden } }))
-  // The browser then asks the person whether to go.
-  addEventListener('beforeunload', e => { if (!can_leave()) e.preventDefault() })
+  // The browser asks the person whether to go when something would be lost. What the page hands over only as it goes may be
+  // that too. But who stays is to go on where they were, so the page is told only when nothing else is a reason to ask.
+  addEventListener('beforeunload', e => {
+    const asks = () => call('holds') || !can_leave()
+    if (!asks()) tell('Leave')
+    if (asks()) e.preventDefault()
+  })
   addEventListener('pagehide', () => {
     tell('Leave')
     leave()

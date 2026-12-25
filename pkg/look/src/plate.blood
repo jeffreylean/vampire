@@ -119,6 +119,31 @@ priv fn frame(i: board.Item, b: pixel.Box, p: Palette, mut out: Vec<pixel.Mark>)
     out.push(.Stroke { path: pixel.rounded(round_box(b, 14.0)), width: 1.5, dash: i.dash, color: if plain { blend(p.edge, p.muted, 0.3) } else { blend(p.ground, d.line, 0.55) }, alpha: 1.0 })
 }
 
+/// How small the words on a sign may be.
+priv const WORDS_MIN: f32 = 9.0
+
+/// A broken picture and what to do about it, as large as the box lets it be. Where the words would be too small to read
+/// there are none. A picture that was missing in a file is `unnamed`: nothing tells which one belongs there, so none that
+/// is put down goes in its place.
+fn lost_sign(b: pixel.Box, unnamed: bool, p: Palette, m: pixel.Measure) -> Vec<pixel.Mark> {
+    let with_words = (b.w / 18.0).min(b.h / 8.0)
+    let speaks = with_words >= WORDS_MIN
+    let u = if speaks { with_words } else { (b.w / 5.0).min(b.h / 4.0).min(WORDS_MIN) }
+    let (w, h) = (u * 3.4, u * 2.5)
+    let (mid, top) = (b.x + b.w * 0.5, b.y + b.h * 0.5 - if speaks { u * 3.0 } else { h * 0.5 })
+    let box = pixel.Box { x: mid - w * 0.5, y: top, w, h }
+    let out: Vec<pixel.Mark> = [
+        .Stroke { path: pixel.rounded(round_box(box, u * 0.4)), width: u * 0.16, dash: .Solid, color: p.muted, alpha: 1.0 }
+        .Stroke { path: [.Move(pixel.pt(mid + u * 0.25, top)), .Line(pixel.pt(mid - u * 0.35, top + h * 0.36)), .Line(pixel.pt(mid + u * 0.4, top + h * 0.62)), .Line(pixel.pt(mid - u * 0.2, top + h))], width: u * 0.16, dash: .Solid, color: p.muted, alpha: 1.0 }
+    ]
+    if !speaks { return move out }
+    let advice = if unnamed { "Put it down again and delete this." } else { "Put its file down again." }
+    for (face, size, y, text, color) in [(1u64, u, top + h + u * 1.75, "This picture can’t be shown.", p.text), (0, u * 0.86, top + h + u * 3.1, advice, p.muted)] {
+        out.push(.Words { face, size, at: pixel.pt(mid - m.width(face, size, text) * 0.5, y), text: std.bytes.of_str(text), color, alpha: 1.0 })
+    }
+    move out
+}
+
 priv fn badge_position(b: board.Board, i: board.Item, box: pixel.Box, words: Vec<board.Words>) -> pixel.Pt {
     if i.kind is .Text { return pixel.pt(box.x + box.w + 12.0, box.y + 8.0) }
     if !(i.kind is .Arrow) { return pixel.pt(box.x + box.w - 3.0, box.y + 3.0) }

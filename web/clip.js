@@ -1,19 +1,34 @@
-// What goes in and out of the page: the clipboard, files, the camera, and letters drawn with the system's
-// fonts.
+// What goes in and out of the page: the clipboard, pictures, the camera, and letters drawn with the
+// system's fonts.
 import { call, tell } from './wasm.js'
-import { safe, typing } from './field.js'
+import { has_picked, safe, typing } from './field.js'
+import { file, is_canvas, unpack } from './file.js'
 import { draw, place, trouble } from './pictures.js'
 
 // The clipboard. An event's own holds for as long as the event does; the other is asked for.
-let now = null, picture_due = null, writing = null
+const NO_PICTURE = { yes() {}, no() {} }
+let now = null, picture_due = NO_PICTURE, writing = null
 for (const name of ['copy', 'cut']) {
   document.addEventListener(name, e => {
-    if (typing(e.target)) return
+    if (typing(e.target)) return has_picked() && newer()
     e.preventDefault()
     now = e.clipboardData
     tell({ Clip: { cut: name === 'cut' } })
     now = null
   })
+}
+
+// A picture that is still to come would take the place of what is copied after it, in whatever tab.
+const copies = new BroadcastChannel('vampire copies')
+copies.onmessage = call_off
+function call_off() {
+  // It fails. If it came as nothing, Chrome would put its words there with what is next.
+  picture_due.no()
+  picture_due = NO_PICTURE
+}
+function newer() {
+  call_off()
+  copies.postMessage(null)
 }
 
 const html_of = (text, page) => `<div data-vampire="${safe(page)}">${safe(text).replaceAll('\n', '<br>')}</div>`
@@ -33,21 +48,25 @@ export function copy(text, page, pictured) {
       .catch(() => trouble('This browser didn’t let the page use the clipboard. Press ⌘C instead.'))
       .finally(() => { if (writing === done) writing = null })
   }
-  picture_due?.()
+  newer()
   if (!pictured) return
+  let due
   const png = new Promise((yes, no) => {
-    picture_due = yes
+    picture_due = due = { yes, no }
     setTimeout(no, 8000)
   })
   png.catch(() => {})
-  put({ ...all, 'image/png': png }).catch(() => { if (!page) trouble('This browser didn’t let the page put a picture on the clipboard.') })
+  put({ ...all, 'image/png': png }).catch(() => { if (!page && picture_due === due) trouble('The picture couldn’t be put on the clipboard.') })
 }
 
 const page_in = html => html.includes('data-vampire') ? new DOMParser().parseFromString(html, 'text/html').querySelector('[data-vampire]')?.dataset.vampire ?? '' : ''
 
 function take(files, html, text, at = null) {
   const items = page_in(html)
-  if (!items && files.length) return place(files, at)
+  if (!items && files.length) {
+    unpack(files.filter(is_canvas))
+    return place(files.filter(f => !is_canvas(f)), at)
+  }
   tell({ Paste: { words: text.normalize('NFC'), items, at: at && { x: at[0], y: at[1] } } })
 }
 
@@ -94,12 +113,15 @@ addEventListener('drop', e => {
   take([...d.files], d.getData('text/html'), d.getData('text/uri-list').split('\n').find(l => l && l[0] !== '#')?.trim() || d.getData('text/plain'), [e.clientX, e.clientY])
 })
 
-export function choose() {
+function pick(accept, to) {
   const i = document.createElement('input')
-  Object.assign(i, { type: 'file', accept: 'image/*', multiple: true })
-  i.onchange = () => place([...i.files])
+  Object.assign(i, { type: 'file', accept, multiple: true })
+  i.onchange = () => to([...i.files])
   i.click()
 }
+export const choose = () => pick('image/*', place)
+// Some systems let nobody choose a file whose ending they don't know, if that is asked for.
+export const choose_canvas = () => pick('', unpack)
 
 export async function snap() {
   const box = document.getElementById('camera'), video = box.querySelector('video')
@@ -143,18 +165,10 @@ export function glyph(c, face, size, text, wide) {
   setTimeout(() => call('glyph', c | 0, face, size, w, h, dx, dy, data))
 }
 
-export function file(name, kind, data) {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([data], { type: kind }))
-  a.download = name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000)
-}
-
 export async function art(name, data, w) {
   const g = draw(w, data.length / 4 / w)
   g.putImageData(new ImageData(data, w), 0, 0)
   const png = g.canvas.convertToBlob()
-  if (!name) return picture_due?.(png)
+  if (!name) return png.then(picture_due.yes, picture_due.no)
   try { file(name, 'image/png', await png) } catch { trouble('This browser couldn’t make a picture that large. Save it as SVG or PDF instead.') }
 }

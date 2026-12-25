@@ -64,13 +64,74 @@ fn title_of(c: Canvas) -> str { if c.title.trim().is_empty() { "Untitled" } else
 
 priv fn Bars.matching(b: Bars) -> Vec<Canvas> {
     let what = desk.folded(b.typed_so_far(.Canvas).trim())
-    [c.clone() for c in b.facts.canvases if c.name != "shelf" && desk.folded(title_of(c)).contains(what)]
+    [c.clone() for c in b.listed.0 if c.name != "shelf" && desk.folded(title_of(c)).contains(what)]
 }
 
 priv fn Bars.new_name(b: Bars, w: f32) -> (str, str) {
     let words: str = b.typed_so_far(.Canvas).trim()
     if words.is_empty() { return ("New canvas", "") }
     (b.cut("New canvas “$words”", 13.5, 0, w), words.clone())
+}
+
+/// How high a canvas in the list is, a line with one thing to press, and the row of buttons that opens below a canvas.
+priv const ROW: f32 = 56.0
+priv const LINE: f32 = TAP + 4.0
+priv const MORE: f32 = TAP + 8.0
+
+/// How high the list of canvases is, down to the trash.
+fn Bars.list_high(b: Bars) -> f32 {
+    let row = if b.here.front is .Some(f) { f.row.clone() } else { "" }
+    let all = b.matching()
+    let out: f32 = if all.len() == 0 { 52.0 } else { 0.0 }
+    for a in all { out += ROW + if a.name == row { MORE } else { 0.0 } }
+    out
+}
+
+/// A canvas in one of the lists.
+priv fn Bars.canvas_row(b: Bars, mut p: Pane, name: str, about: str, t: pixel.Box, open: bool, ink: u32) {
+    let c = b.palette
+    let mid = t.y + t.h * 0.5
+    let face: u64 = if open { 1 } else { 0 }
+    if open { p.icon(.Logo, pixel.pt(t.x + 17.0, mid), 20.0, b.ruby()) } else { p.icon(.Canvas, pixel.pt(t.x + 17.0, mid), ICON, c.muted) }
+    b.say(mut p, b.cut(name, 13.5, face, t.w - 44.0), t.x + 36.0, mid - 8.0, 13.5, face, ink)
+    b.say(mut p, b.cut(about, 11.5, 0, t.w - 40.0), t.x + 36.0, mid + 9.0, 11.5, 0, c.muted)
+}
+
+/// A question in place of a row of buttons.
+priv fn Bars.question(b: Bars, mut p: Pane, words: str, does: Do, yes: str, x: f32, y: f32, w: f32) {
+    b.say(mut p, words, x + 6.0, y + TAP * 0.5, 13.0, 0, b.palette.text)
+    let yw = b.worded(mut p, does, yes, x + w, y, TAP, .Main, true)
+    let _ = b.worded(mut p, .KeepIt, "Keep", x + w - yw - 6.0, y, TAP, .Quiet, true)
+}
+
+/// The trash, below the list. It is there only when there is something in it.
+priv fn Bars.trash(b: Bars, mut p: Pane, f: Front, x: f32, top: f32, w: f32) {
+    let n = b.listed.1.len()
+    if n == 0 { return }
+    let c = b.palette
+    let y = top
+    b.rule(mut p, box(x, y, w, 1.0))
+    let mid = y + LINE * 0.5
+    let ink = b.tap(mut p, Tap { does: .ShowTrash, label: "Trash, $n", box: box(x, y, w, LINE), on: f.trash }, .Line)
+    p.icon(.Bin, pixel.pt(x + 17.0, mid), ICON, c.muted)
+    b.say(mut p, "Trash", x + 36.0, mid, 13.5, 0, ink)
+    p.icon(if f.trash { .Up } else { .Down }, pixel.pt(x + w - TAP * 0.5, mid), ICON, c.muted)
+    b.say(mut p, "$n", x + w - TAP - b.wide("$n", 13.5, 0), mid, 13.5, 0, c.muted)
+    y += LINE
+    if !f.trash { return }
+    for a in b.listed.1 {
+        let name = title_of(a.canvas)
+        b.rule(mut p, box(x, y, w, 1.0))
+        let bw = b.wide("Bring back", 13.0, 1) + 20.0
+        let at = box(x + w - bw, y + (ROW - TAP) * 0.5, bw, TAP)
+        b.canvas_row(mut p, name, "Thrown away ${ago(b.minute * 60_000, a.at)}  ·  ${things(a.canvas.items)}", box(x, y, w - bw, ROW), false, c.text)
+        let word = b.tap(mut p, Tap { does: .BringBack { name: a.canvas.name.clone() }, label: "Bring back $name", box: at }, .Quiet)
+        b.say_mid(mut p, "Bring back", at, 13.0, 1, word)
+        y += ROW
+    }
+    b.rule(mut p, box(x, y, w, 1.0))
+    y += 4.0
+    if f.asks is .Some(.Trash) { b.question(mut p, "Delete them for good?", .Empty, "Delete", x, y, w) } else { let _ = b.worded(mut p, .DoubtAll, "Empty the trash", x + 4.0, y, TAP, .Quiet, false) }
 }
 
 priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
@@ -84,64 +145,60 @@ priv fn Bars.canvases(b: Bars, d: desk.Desk, f: Front) -> Pane {
     let inner = w - pad * 2.0
     b.blank(mut p, .Canvas, box(x + pad, top + 66.0, inner, TAP))
     let y = top + 66.0 + TAP + 6.0
-    let (new, title) = b.new_name(inner - 50.0)
-    let line = TAP + 4.0
-    let t = box(x + pad, y, inner, line)
+    let aside = b.worded(mut p, .OpenFile, "Open a file", x + pad + inner, y + 2.0, TAP, .Quiet, true) + 6.0
+    let (new, title) = b.new_name(inner - aside - 50.0)
+    let t = box(x + pad, y, inner - aside, LINE)
     let all = b.matching()
     let first = if b.typed_so_far(.Canvas).trim().is_empty() || f.on is .Some(_) { all.len() + 1 } else { 0 }
     if first == all.len() { p.fill(t, 8.0, b.tone(0.07)) }
     let _ = b.tap(mut p, Tap { does: .New { title }, label: new.clone(), box: t }, .Line)
-    p.icon(.Plus, pixel.pt(t.x + 17.0, y + line * 0.5), ICON, b.ruby())
-    b.say(mut p, new, t.x + 36.0, y + line * 0.5, 13.5, 1, b.ruby())
-    y += line + 5.0
+    p.icon(.Plus, pixel.pt(t.x + 17.0, y + LINE * 0.5), ICON, b.ruby())
+    b.say(mut p, new, t.x + 36.0, y + LINE * 0.5, 13.5, 1, b.ruby())
+    y += LINE + 5.0
     b.divider(mut p, x + pad, y, inner)
     y += 1.0
-    let (row, more) = (56.0f32, TAP + 8.0)
-    let full: f32 = pad * 2.0 - 4.0 + if all.len() == 0 { 52.0 } else { 0.0 }
-    for a in all { full += row + if a.name == f.row { more } else { 0.0 } }
+    let high = b.list_high()
+    let trashed = b.listed.1.len()
+    let full: f32 = pad * 2.0 - 4.0 + high + if trashed == 0 { 0.0 } else if f.trash { LINE + trashed.to_f32() * ROW + MORE } else { LINE }
     let h = full.min(b.page.y - EDGE - y)
     let by = rolled(b.rolls[2], full, h)
     p.rolls(true)
     let from = y
     y += 4.0 - by
-    if all.len() == 0 { b.say(mut p, if b.facts.canvases.len() == 0 { "Reading the list…" } else { "No canvas is called that." }, x + pad + 10.0, y + 26.0, 13.5, 0, c.muted) }
+    let below = y + high
+    if all.len() == 0 { b.say(mut p, if b.listed.0.len() == 0 { "Reading the list…" } else { "No canvas is called that." }, x + pad + 10.0, y + 26.0, 13.5, 0, c.muted) }
     let current = d.shown.title.clone()
     for i in 0..all.len() {
         let a = all[i]
         let open = a.name == b.facts.name
         let dots = TAP
-        let t = box(x + pad, y, inner - dots - 2.0, row)
+        let t = box(x + pad, y, inner - dots - 2.0, ROW)
         let name = if open && !current.trim().is_empty() { std.mem.take(mut current) } else { title_of(a) }
         if open && f.field is .Some(.Rename) {
-            b.blank(mut p, .Rename, box(t.x + 28.0, y + (row - TAP) * 0.5, inner - 28.0, TAP))
-            p.icon(.Logo, pixel.pt(t.x + 17.0, y + row * 0.5), 20.0, b.ruby())
-            y += row
+            b.blank(mut p, .Rename, box(t.x + 28.0, y + (ROW - TAP) * 0.5, inner - 28.0, TAP))
+            p.icon(.Logo, pixel.pt(t.x + 17.0, y + ROW * 0.5), 20.0, b.ruby())
+            y += ROW
             continue
         }
         if first == i { p.fill(t, 8.0, b.tone(0.07)) }
         let ink = b.tap(mut p, Tap { does: .Visit { name: a.name.clone() }, label: name.clone(), box: t, on: open }, .Line)
-        if open { p.icon(.Logo, pixel.pt(t.x + 17.0, y + row * 0.5), 20.0, b.ruby()) } else { p.icon(.Canvas, pixel.pt(t.x + 17.0, y + row * 0.5), ICON, c.muted) }
-        b.say(mut p, b.cut(name, 13.5, if open { 1 } else { 0 }, t.w - 44.0), t.x + 36.0, y + row * 0.5 - 8.0, 13.5, if open { 1 } else { 0 }, ink)
         let when = ago(b.minute * 60_000, a.changed)
-        b.say(mut p, "${if open { "Open" } else { "Changed $when" }}  ·  ${things(if open { d.shown.len() } else { a.items })}", t.x + 36.0, y + row * 0.5 + 9.0, 11.5, 0, c.muted)
+        b.canvas_row(mut p, name, "${if open { "Open" } else { "Changed $when" }}  ·  ${things(if open { d.shown.len() } else { a.items })}", t, open, ink)
         if i > 0 { b.rule(mut p, box(x + pad, y, inner, 1.0)) }
         let on = f.row == a.name
-        b.icon_tap(mut p, .More, Tap { does: .Row { name: a.name.clone() }, label: "What to do with $name", box: box(t.x + t.w + 2.0, y + (row - dots) * 0.5, dots, dots), on }, .Choice)
-        y += row
+        b.icon_tap(mut p, .More, Tap { does: .Row { name: a.name.clone() }, label: "What to do with $name", box: box(t.x + t.w + 2.0, y + (ROW - dots) * 0.5, dots, dots), on }, .Choice)
+        y += ROW
         if !on { continue }
         let (bx, bh) = (t.x + 4.0, TAP)
-        if f.going {
-            b.say(mut p, "Move it to the trash?", bx + 2.0, y + bh * 0.5, 13.0, 0, c.text)
-            let cw = b.worded(mut p, .Trash { name: a.name.clone() }, "Move", x + pad + inner, y, bh, .Main, true)
-            let _ = b.worded(mut p, .KeepIt, "Keep", x + pad + inner - cw - 6.0, y, bh, .Quiet, true)
-        } else {
+        if f.asks is .Some(.Row) { b.question(mut p, "Move it to the trash?", .Trash { name: a.name.clone() }, "Move", x + pad, y, inner) } else {
             let at = bx
             if open { at += b.worded(mut p, .Type { blank: .Rename }, "Rename", at, y, bh, .Quiet, false) + 6.0 }
             at += b.worded(mut p, .Double { name: a.name.clone() }, "Copy", at, y, bh, .Quiet, false) + 6.0
             let _ = b.worded(mut p, .Doubt { name: a.name.clone() }, "Trash", at, y, bh, .Quiet, false)
         }
-        y += more
+        y += MORE
     }
+    b.trash(mut p, f, x + pad, below, inner)
     let sheet = box(x, top, w, from + h - top)
     b.back(mut p, sheet, 12.0)
     b.roll(mut p, from, full, by)
@@ -211,22 +268,24 @@ priv fn Bars.linking(b: Bars, d: desk.Desk, f: Front) -> Pane {
     move p
 }
 
-const FILES: [(File, str); 3] = [(.Png, "PNG"), (.Svg, "SVG"), (.Pdf, "PDF")]
+const FILES: [(File, str); 4] = [(.Png, "PNG"), (.Svg, "SVG"), (.Pdf, "PDF"), (.Vampire, "Vampire")]
 
-fn Bars.only_picked(b: Bars, d: desk.Desk) -> bool { b.some && d.picked.len() > 0 }
+fn Bars.only_picked(b: Bars, d: desk.Desk) -> bool { b.some && d.picked.len() > 0 && !(b.file is .Vampire) }
 
 priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
     let p = Pane.new(.Pop)
-    let (w, pad) = (268.0f32, 12.0f32)
+    let (w, pad) = (292.0f32, 12.0f32)
     let x = b.page.x - EDGE - w
-    let top = (b.page.y - 299.0).min(80.0).max(EDGE)
+    let whole = b.file is .Vampire
+    let more: f32 = if whole { 20.0 } else { 0.0 }
+    let top = (b.page.y - 299.0 - more).min(80.0).max(EDGE)
     let y = top + pad
     let inner = w - pad * 2.0
     let some = b.only_picked(d)
     let parts: Vec<(str, Vec<(Do, str, bool, bool)>)> = [
         ("Save as", [(.As { file: f.0 }, f.1.clone(), b.file == f.0, false) for f in FILES])
-        ("Of", [(.Some { picked: false }, "Everything", !some, false), (.Some { picked: true }, "Selection", some, d.picked.len() == 0)])
-        ("In", [(.Night { dark: false }, "Day colours", !b.night, false), (.Night { dark: true }, "Night colours", b.night, false)])
+        ("Of", [(.Some { picked: false }, "Everything", !some, whole), (.Some { picked: true }, "Selection", some, whole || d.picked.len() == 0)])
+        ("In", [(.Night { dark: false }, "Day colours", !b.night, whole), (.Night { dark: true }, "Night colours", b.night, whole)])
     ]
     for part in parts {
         b.head(mut p, part.0, x + pad + 2.0, y + 6.0)
@@ -240,6 +299,10 @@ priv fn Bars.exporting(b: Bars, d: desk.Desk) -> Pane {
             b.say_mid(mut p, word, t, 13.0, if on { 1 } else { 0 }, ink)
         }
         y += h + 10.0
+        if whole && part.0 == "Save as" {
+            b.say(mut p, "The whole canvas, to open again in Vampire.", x + pad + 2.0, y + 1.0, 11.5, 0, b.palette.muted)
+            y += more
+        }
     }
     y += 2.0
     let h = TAP + 4.0
