@@ -229,12 +229,15 @@ fn Page.unkept(mut p: Page, canvas: str) needs { Browser, std.sys.Clock } {
     }
 }
 
+/// A page can't know that nothing is missing: another may have kept something without its picture. So it doesn't say that.
+priv const ROOM: str = "There is room again."
+
 /// Tell the person when what had no room is kept, and nothing else waits for some. With `all`, none of it went with a
 /// canvas that was deleted.
 priv fn Page.have_room(mut p: Page, all: bool) needs { Browser } {
     if !p.full || p.waits || p.seats.any({ s => s.waits() }) { return }
     p.full = false
-    if all { Browser.say(if p.lacks { "Everything else you did here is kept now." } else { "Everything you did here is kept now." }, false) }
+    if all { Browser.say(ROOM, false) }
 }
 
 /// Whether something waits for its canvas to be read before it is handed over.
@@ -242,9 +245,7 @@ pub fn Page.holds(p: Page) -> bool { p.seats.any({ s => !s.ready && s.has_new() 
 
 /// There is no room for what a page that went had left, or there is again. The browser tries by itself.
 fn Page.wait_for_room(mut p: Page, on: bool) needs { Browser } {
-    if !p.full && on != p.waits {
-        Browser.say(if on { "This browser has no room left. The last things you did are missing here until there is." } else if p.lacks { "There is room again, and nothing else is missing here." } else { "There is room again, and nothing is missing here any more." }, false)
-    }
+    if !p.full && on != p.waits { Browser.say(if on { "This browser has no room left. The last things you did are missing here until there is." } else { ROOM }, false) }
     p.waits = on
     p.have_room(true)
 }

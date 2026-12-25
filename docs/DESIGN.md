@@ -300,7 +300,8 @@ has said that it hasn't got it or is gone, which its lock tells. Until then what
 the person before the page goes. There is no time in which an entry is kept and its picture isn't yet, so nobody has to
 look after that. A page that says nothing for 10 seconds counts as one without it, since a browser may put a page to sleep.
 When no page has it, the entry is kept without. There is a blank box until the picture's file is put down, on any canvas.
-`News.Blank` has the page say so, and from then on it never says that all is kept, only that all else is.
+`News.Blank` has every open page say so. No page ever says that all is there, since it can't know what another has kept
+without its picture. It only says when there is room again.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its beginning is
 worse than none, so whatever comes for a canvas in `gone/` is dropped. Its name is never given to another. What was left

@@ -32,7 +32,7 @@ async function open(url) {
       }
     })
     window.store = await import("/store.js")
-    store.tabs.onmessage = e => { if (e.data.wants || e.data.shares) store.hear(e.data); else heard.push({ Others: e.data }) }
+    store.tabs.onmessage = e => { if (e.data.canvas) heard.push({ Others: e.data }); else store.hear(e.data) }
     const keeps = await store.open()
     window.entry = (canvas, ...keys) => ({ canvas, title: canvas.toUpperCase(), changed: 1, items: 1, heard: 0, again: false, entries: keys.map(key => ({ key, text: `{"key":"${key}"}` })) })
     /** One entry that names pictures. */
@@ -271,14 +271,15 @@ const parts = {
     assert.equal(await u.eval(() => store.can_leave()), true)
 
     // One that only another page has goes in together with what names it. One that nobody has is waited for by nobody, and
-    // the page is told, but not of one that has no name since it was missing in a file.
+    // every page is told, but not of one that has no name since it was missing in a file.
     const log = () => u.eval(async () => (await look("log")).length), done = () => u.eval(() => store.can_leave()), before = await log()
-    const blank = () => u.eval(() => heard.some(h => h.Blank))
+    const blank = (t = u) => t.eval(() => heard.some(h => h.Blank))
     await own(y, "far.png")
     await add(u, "d", "k11", "far.png", "")
-    assert.deepEqual([await kept(y), await blank()], ["f", false])
+    assert.deepEqual([await kept(y), await blank(), await blank(y)], ["f", false, false])
     await add(u, "d", "k12", "nowhere.png")
     assert.deepEqual([await log(), await has(u, "nowhere.png"), await blank(), await done()], [before + 2, false, true, true])
+    await until("the other page to be told", () => blank(y))
 
     // Nothing is kept without it while that page is busy, but all else can be read. Another that hasn't got it isn't asked
     // without a pause.

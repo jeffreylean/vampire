@@ -100,7 +100,7 @@ export const find = async src => given.get(src) ?? (db && await get(src)) ?? giv
 // Entries go in together with the pictures they name. One that is nowhere here may be in the memory of another page, for
 // it was copied there. So each page is asked until it has answered or is gone. One that says nothing for this long counts
 // as one without it: a browser may put a page to sleep.
-const PATIENCE = 10000, AGAIN = 500
+const PATIENCE = 10000, AGAIN = 500, BLANK = 'Blank'
 const sought = new Map()
 function seek(src) {
   const how = sought.get(src) ?? { none: new Set() }
@@ -124,8 +124,10 @@ async function ask_all(src, how) {
   }
   sought.delete(src)
 }
-/** What another page says: that something was kept, that it looks for a picture, or here it is, or that it has none. */
+/** What another page says: that something was kept, that it is so without its picture, that it looks for a picture, or
+ *  here it is, or that it has none. */
 export function hear(said) {
+  if (said === BLANK) return tell(BLANK)
   if (said.wants) return tabs.postMessage({ shares: said.wants, file: given.get(said.wants), page: me })
   if (!said.shares) return tell({ Stirred: said })
   const how = sought.get(said.shares)
@@ -264,7 +266,10 @@ async function put(all) {
     if (names.length) wait_for_room(true)
     throw e
   }
-  if (blank) tell('Blank')
+  if (blank) {
+    tabs.postMessage(BLANK)
+    tell(BLANK)
+  }
   if (takes) wait_for_room(false)
   names.forEach(name => localStorage.removeItem(name))
   return tell_tabs(whole.filter(c => !c.board).map(c => c.canvas), pictured)

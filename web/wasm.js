@@ -34,7 +34,7 @@ export function call(name, ...args) {
     out = wasm['canvas_' + name](page, ...flat)
     for (const [at, n] of held) wasm.blood_free(at, n)
   } catch (e) {
-    window.fail('Something went wrong in Vampire. Load the page again to go on: what you did is kept.')
+    window.fail('Something went wrong in Vampire. Load the page again to go on.')
     throw e
   }
   inside = false

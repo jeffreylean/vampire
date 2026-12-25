@@ -353,13 +353,13 @@ test "a browser without room is told of once, everything goes on, and all of it 
         // Another page has just had room.
         let _ = w.p.tell(.Stirred { canvas: "a", pictured: false })
         w.serve()
-        assert w.p.bars.facts.saving is .Failed && !w.heard("say Everything you did here is kept now")
+        assert w.p.bars.facts.saving is .Failed && !w.heard("say There is room again")
         w.full = false
         pass(6000)
         w.p.frame()
         w.rest()
         assert w.is_even() && w.board("a").len() == 3 && w.p.bars.facts.saving is .Done
-        assert starting(w.said, "say Everything you did here is kept now").len() == 1
+        assert starting(w.said, "say There is room again").len() == 1
         w.full = true
         w.draw(pixel.pt(400.0, 500.0))
         w.serve()
@@ -370,7 +370,7 @@ test "a browser without room is told of once, everything goes on, and all of it 
     }
 }
 
-test "what was done on a canvas that is then thrown away goes to the trash with it once there is room, and only then is said to be kept" {
+test "what was done on a canvas that is then thrown away goes to the trash with it once there is room, and only then is there said to be room again" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         for elsewhere in [false, true] {
             let w = World.new(["a", "b"])
@@ -382,13 +382,13 @@ test "what was done on a canvas that is then thrown away goes to the trash with 
             if elsewhere { w.order("open b") }
             w.trash("a")
             w.rest()
-            assert w.name() == "b" && w.p.bars.facts.saving is .Failed && !w.heard("say Everything you did here is kept now")
+            assert w.name() == "b" && w.p.bars.facts.saving is .Failed && !w.heard("say There is room again")
             w.full = false
             pass(6000)
             w.p.frame()
             w.rest()
             assert w.board("a").len() == 1 && !w.store.has("a") && w.name() == "b" && w.p.seats.len() == 1
-            assert w.p.bars.facts.saving is .Done && starting(w.said, "say Everything you did here is kept now").len() == 1
+            assert w.p.bars.facts.saving is .Done && starting(w.said, "say There is room again").len() == 1
         }
     }
 }
@@ -431,11 +431,11 @@ test "the person is told once that what was left waits for room, and when it is 
             w.rest()
             assert (w.p.bars.facts.saving is .Failed) == on
         }
-        assert starting(w.said, "say This browser has no room left").len() == 1 && starting(w.said, "say There is room again, and nothing is missing here any more").len() == 1
+        assert starting(w.said, "say This browser has no room left").len() == 1 && starting(w.said, "say There is room again").len() == 1
     }
 }
 
-test "what was done here is kept while what another page left still waits for room: that all is kept is said once, when both are" {
+test "what was done here is kept while what another page left still waits for room: that there is some again is said once, when both are" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
         w.open("a")
@@ -448,36 +448,10 @@ test "what was done here is kept while what another page left still waits for ro
         pass(6000)
         w.p.frame()
         w.rest()
-        assert w.is_even() && w.p.bars.facts.saving is .Failed && !w.heard("say Everything you did here is kept now")
+        assert w.is_even() && w.p.bars.facts.saving is .Failed && !w.heard("say There is room again")
         let _ = w.p.tell(.Waits { on: false })
         w.rest()
-        assert w.p.bars.facts.saving is .Done && starting(w.said, "say ") == ["say This browser has no room left. What you do here isn’t kept until there is.", "say Everything you did here is kept now."]
-    }
-}
-
-test "when a picture is nowhere any more the person is told, and that all is there is never said after that" {
-    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
-        let gone = "say A picture that you put on a canvas can’t be found any more, so its place there is empty. Put its file down again."
-        let w = World.new(["a"])
-        w.open("a")
-        w.rest()
-        for on in [true, false] {
-            if !on { let _ = w.p.tell(.Blank) }
-            let _ = w.p.tell(.Waits { on })
-        }
-        w.rest()
-        assert starting(w.said, "say ") == ["say This browser has no room left. The last things you did are missing here until there is.", gone.clone(), "say There is room again, and nothing else is missing here."]
-        // The same with what is pasted here.
-        w.said.clear()
-        w.full = true
-        w.p.seats[0].desk.commit(ops(PICTURED)?)
-        w.p.rouse()
-        w.serve()
-        w.full = false
-        pass(6000)
-        w.p.frame()
-        w.rest()
-        assert w.is_even() && w.board("a").len() == 1 && starting(w.said, "say ") == ["say This browser has no room left. What you do here isn’t kept until there is.", gone, "say Everything else you did here is kept now."]
+        assert w.p.bars.facts.saving is .Done && starting(w.said, "say ") == ["say This browser has no room left. What you do here isn’t kept until there is.", "say There is room again."]
     }
 }
 
@@ -486,10 +460,11 @@ test "a page that hears of others before it is open opens all the same" {
         let w = World.new(["a"])
         w.other("a", "k", [put("x", "")?])
         for canvas in ["a", ""] { let _ = w.p.tell(.Stirred { canvas: canvas.clone(), pictured: true }) }
+        let _ = w.p.tell(.Blank)
         w.rest()
         w.open("a")
         w.rest()
-        assert w.name() == "a" && w.is_even() && w.open_board().len() == 1 && starting(w.said, "say ") == []
+        assert w.name() == "a" && w.is_even() && w.open_board().len() == 1 && starting(w.said, "say ") == ["say A picture that you put on a canvas can’t be found any more, so its place there is empty. Put its file down again."]
     }
 }
 

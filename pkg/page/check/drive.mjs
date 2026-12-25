@@ -1045,7 +1045,7 @@ const parts = {
     await paste(y, html)
     await box(y, 700)
     await stays(y)
-    assert.deepEqual([await all(), /is kept now/.test(await says(y))], [1, false])
+    assert.deepEqual([await all(), /room again/.test(await says(y))], [1, false])
     await busy
     await shows(y)
     // Who goes all the same is asked again by the next page, which got it from the other.
@@ -1056,9 +1056,9 @@ const parts = {
     await until("the page to say so", () => warns(y))
     await box(y, 800)
     await stays(y)
-    assert.deepEqual([await all(), await s.pictures(), /is kept now/.test(await says(y))], [1, [], false])
+    assert.deepEqual([await all(), await s.pictures(), /room again/.test(await says(y))], [1, [], false])
     await y.eval(() => { window.roomy = true })
-    await until("the page to say that all is kept", async () => /is kept now/.test(await says(y)))
+    await until("the page to say so", async () => /room again/.test(await says(y)))
     assert.deepEqual([(await s.items(fifth)).length, await s.pictures()], [3, [src]])
     await until("the page to be at ease", async () => !await warns(y))
     await y.reload()
