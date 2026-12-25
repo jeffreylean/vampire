@@ -193,6 +193,8 @@ async function begin() {
   // A function that adds four numbers at once: without such, nothing here runs.
   const four = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11)
   if (!globalThis.WebAssembly || !WebAssembly.validate(four)) return window.fail('This browser can’t run Vampire: it has no WebAssembly with SIMD. A newer one has.')
+  // From the moment others can see that this page is there, it answers them.
+  store.tabs.onmessage = e => store.hear(e.data)
   const [made, plain, bold, book, keeps] = await Promise.all([load('canvas.wasm').then(b => WebAssembly.instantiate(b, { env: host })), load('Inter-400.ttf'), load('Inter-600.ttf'), load('EclipseBook.ttf'), store.open()])
   open(made.instance)
   for (const f of [plain, bold, book]) call('font', new Uint8Array(f))
@@ -210,7 +212,6 @@ async function begin() {
   preference()
   motion.addEventListener('change', preference)
   tell({ Open: { name: named(), dark: night.matches, keeps } })
-  store.tabs.onmessage = e => store.hear(e.data)
   night.addEventListener('change', () => tell({ Light: { dark: night.matches } }))
 }
 

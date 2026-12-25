@@ -282,23 +282,24 @@ it works when there is no room. The page says in `known` what was in the trash w
 that another page has thrown away since stays, and so does one that was brought back, also when it is in the trash
 again: each time has an `id` of its own, since a clock can say the same twice.
 
-A picture goes in with the entries that name it, unless it is there. Until then only its page has it, and it goes in with
-the next append that names it if that one couldn't be kept.
+A picture goes in with the entries that name it, all of it or nothing, unless it is there. Until then only its page has it,
+and it goes in with the next append that names it if that one couldn't be kept.
 
 A page can need a picture that nothing in the database names: its entry waits for room, or it was copied and will be
 pasted. Other pages can't see that. So a picture that nothing names is taken out only while no other page is open, and
 the page that does it has it in its memory from then on. Whatever it ever showed is still there for it, and is kept again
-as soon as something names it. Every page holds the Web Lock `vampire page`, shared, for as long as it is open, and takes
-`vampire door` before that, shared as well. A page that finds `litter` takes `vampire door` for itself, so none comes in,
-and looks whether it is alone. It does so as it opens and after everything that is kept. `litter` is another text each
+as soon as something names it. Every page holds a Web Lock of its own, `vampire page <uuid>`, for as long as it is open, and
+takes `vampire door` before that, shared. A page that finds `litter` takes `vampire door` for itself, so none comes in, and
+looks whether it is alone. It does so as it opens and after everything that is kept. `litter` is another text each
 time the trash is emptied, so it isn't removed for a time that came meanwhile. A browser without Web Locks keeps the
 pictures.
 
-A page that finds a picture nowhere, when something it hands over names it or when it is looked at, asks the others for it.
-One that still has it in its memory hands it over. From then on the page that asked has it, and keeps it with what names
-it or, when that is kept already, by itself as soon as there is room. `News.Owed { saving }` tells the page how it stands
-with those that are kept by themselves, so it doesn't say that all is kept before they are. When no page has it, there is
-a blank box until the picture's file is put down, on any canvas.
+So when a page is to keep an entry that names a picture which neither it nor the database has, another page may have it.
+Before anything is kept, the page asks all others for it over the `BroadcastChannel`, until one has handed it over or each
+has said that it hasn't got it or is gone, which its lock tells. Until then what was asked for waits, and the browser asks
+the person before the page goes. There is no time in which an entry is kept and its picture isn't yet, so nobody has to
+look after that. A page that says nothing for 10 seconds counts as one without it, since a browser may put a page to sleep.
+When no page has it, there is a blank box until the picture's file is put down, on any canvas.
 
 Another page may still work on a canvas that is deleted, or have left something for it. A log without its beginning is
 worse than none, so whatever comes for a canvas in `gone/` is dropped. Its name is never given to another. What was left
@@ -331,7 +332,7 @@ work never comes after newer. What got there after all is passed over by its key
 under way in one, or a picture is, or something couldn't be kept, `beforeunload` has the browser ask the person
 whether to go. So up to five pages that go at once have room for what they leave. The same goes for what waits for its
 canvas to be read, which is told by `canvas_holds(page)`. Who stays goes on typing or dragging. When there is no such reason
-the page is told `Leave` before that already, since what is only then handed over may be more than a million.
+the page is told `Leave` before that already, since what is only then handed over may be one.
 
 ### A canvas as a file
 

@@ -22,13 +22,13 @@ enum Deed { Do { ops: str }, Make, Stow, Drop, Return, List, Throw, Empty, Bring
 /// `Whole`: so does a board that is kept. `Sure`: and a row that is sure. `Even`: once nothing more is to
 /// come, every page has read all, the list it shows says the same, and it warns of nothing. `Gone`: of a
 /// canvas that was deleted for good nothing is there. `Meant`: it was in the trash all the time since the person saw
-/// it there. `Pictures`: one that is named by what is kept is kept, unless it was nowhere when that was done and the page that
-/// did it never had it, or that page went while only it had it. The browser asks the person before.
+/// it there. `Pictures`: one that is named by what is kept is kept, unless the page that did that went before it was, which
+/// the browser asks about, or never showed it and no page that was open had it until then.
 @derive(Copy, Eq, Show)
 enum Law { Kept, Once, Same, Whole, Sure, Even, Gone, Meant, Pictures }
 
 @derive(Copy, Eq, Show)
-enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast, LetsNewerAhead, ForgetsWhatWasDeleted, StaysOnWhatIsGone, ForgetsToTryAgain, DropsWhatIsInTheTrash, TrustsEveryRow, ListsWhatIsNotSure, WarnsForEver, SweepsBesideOthers, SweepsWhatIsLeft, LosesWhatItSweeps, ForgetsAPictureAtOnce, KnowsThemByName }
+enum Flaw { None, SaysNothing, ForgetsWhatIsLeft, KeepsKeysTwice, KeepsWhatFollowsAFailure, HandsOverOnlyWhatIsNew, MissesWhatComesWhileItReads, LeavesTheRow, KeepsWhatIsOnItsWay, KeepsToItselfWhatWaits, TakesItsNewCanvasForGone, StartsWithoutTheRest, TakesOnlyTheLast, LetsNewerAhead, ForgetsWhatWasDeleted, StaysOnWhatIsGone, ForgetsToTryAgain, DropsWhatIsInTheTrash, TrustsEveryRow, ListsWhatIsNotSure, WarnsForEver, SweepsBesideOthers, SweepsWhatIsLeft, LosesWhatItSweeps, KeepsNothingOfOthers, ForgetsAPictureAtOnce, KnowsThemByName }
 
 @derive(Copy, Eq)
 struct Step { who: u64, what: Act }
@@ -119,14 +119,16 @@ impl verify.Model<Moment, Step> for Plan {
             m.touch(p, mut t, a.what)
             if a.what is .Go {
                 if t.p.seats.any({ s => s.stows.len() > 0 }) { m.broken.push((.Kept, "a page that goes keeps something to itself")) }
+                for src in t.way.given.items() { if !m.store.pics.contains(src) && !m.held().contains(src) { m.miss(src) } }
                 let left = t.way.left()
-                for c in left { if c is .Append { a: too } { for e in too.entries { for src in pictures_in([e.text.clone()]).items() { if t.way.given.contains(src) { m.blank.push((e.key.clone(), src.clone())) } } } } }
+                for c in left { if c is .Append { a: too } { for e in too.entries { for src in pictures_in([e.text.clone()]).items() { if !m.store.pics.contains(src) { m.blank.push((e.key.clone(), src.clone())) } } } } }
                 if left.len() > 0 {
                     m.since = m.done.len()
                     for other in mut m.tabs { other.asked = true }
                     m.left.push(move left)
                 }
-                if t.way.now.len() > 0 { m.stragglers.push(t.way.now.clone()) }
+                // While it still asks others for a picture, nothing is under way.
+                if t.way.now.len() > 0 && !named_in(t.way.now).any({ src => !m.store.pics.contains(src) && !t.way.given.contains(src) && m.held().contains(src) }) { m.stragglers.push(t.way.now.clone()) }
             } else { m.tabs.insert(who, move t) catch { std.NotFound => m.broken.push((.Kept, "a page got lost")) } }
         }
         if p.flaw is .TrustsEveryRow { for name in m.store.rows.keys() { if m.store.rows.lookup(name) is .Some(r) { m.store.rows.insert(name.clone(), Row { sure: true, ..r.clone() }) } } }
@@ -159,6 +161,13 @@ impl verify.Model<Moment, Step> for Plan {
 }
 
 fn Moment.keep_left(mut m: Moment) { m.stir(m.store.keep(flat(std.mem.take(mut m.left)), Set.new())) }
+
+/// The pictures that open pages have the bytes of.
+fn Moment.held(m: Moment) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for t in m.tabs { for src in t.way.given.items() { out.insert(src.clone()) } }
+    move out
+}
 
 fn Moment.named_by_left(m: Moment, p: Plan) -> Vec<Change> { if p.flaw is .SweepsWhatIsLeft { [] } else { flat(m.left) } }
 
@@ -314,7 +323,7 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
                     // The pictures among it were pasted.
                     let pending = t.p.seats[0].desk.sync.pending.clone()
                     for src in pictures_in([text.clone()]).items() {
-                        if !m.store.pics.contains(src) && !t.had.contains(src) { m.blank.push((pending[pending.len() - 1].entry().key.clone(), src.clone())) }
+                        if !m.store.pics.contains(src) && !t.had.contains(src) && !m.held().contains(src) { m.blank.push((pending[pending.len() - 1].entry().key.clone(), src.clone())) }
                     }
                     t.p.rouse()
                 }
@@ -346,6 +355,7 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
         }
         .Go => if p.flaw is .KeepsToItselfWhatWaits { t.p.rouse() } else { let _ = t.p.tell(.Leave) }
         .Keep => {
+            m.hand_over(p, mut t)
             if t.way.appends() { t.has_room() }
             for c in t.way.now.clone() {
                 // The trash is emptied by itself.
@@ -379,6 +389,7 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
             let _ = t.p.tell(news)
         }
         .Fail => {
+            m.hand_over(p, mut t)
             if t.way.appends() && m.left.len() > 0 { t.wait(p) }
             for news in t.way.keep(mut m.store, true) { if !(p.flaw is .SaysNothing) { let _ = t.p.tell(news) } }
             if p.flaw is .KeepsWhatFollowsAFailure { t.way.failed.clear() }
@@ -409,6 +420,25 @@ fn Moment.go(mut m: Moment, p: Plan, mut t: Tab, what: Act) needs { Browser, std
             if p.flaw is .LosesWhatItSweeps { t.way.given = move had }
         }
         .Look { .. } | .Straggler { .. } => {}
+    }
+}
+
+/// Before something is kept, the other pages hand over what it names and only they have.
+fn Moment.hand_over(m: Moment, p: Plan, mut t: Tab) {
+    if p.flaw is .KeepsNothingOfOthers { return }
+    for src in named_in(t.way.now) { if !m.store.pics.contains(src) && m.held().contains(src) { t.way.given.insert(src.clone()) } }
+}
+
+/// The last page that had a picture is gone. What others did with it that isn't kept yet can't have it any more, unless
+/// they showed it themselves.
+fn Moment.miss(mut m: Moment, src: str) {
+    for t in m.tabs {
+        if t.had.contains(src) { continue }
+        for s in t.p.seats { for c in s.desk.sync.pending {
+            let text = std.bytes.Bytes.new()
+            c.entry().write(mut text)
+            if pictures_in([text.to_str() ?? ""]).contains(src) { m.blank.push((c.entry().key.clone(), src.clone())) }
+        } }
     }
 }
 

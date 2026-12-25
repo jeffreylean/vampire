@@ -51,12 +51,16 @@ export async function open() {
   return true
 }
 
-// Every page that is open holds the lock `HERE`, so that one can tell whether it is alone. None comes in while
+// Every page that is open holds a lock of its own, so that each can tell which others there are. None comes in while
 // another sweeps.
-const HERE = 'vampire page', DOOR = 'vampire door'
+const HERE = 'vampire page ', DOOR = 'vampire door', me = HERE + crypto.randomUUID()
 const enter = () => navigator.locks?.request(DOOR, { mode: 'shared' }, () => new Promise(is_in => {
-  navigator.locks.request(HERE, { mode: 'shared' }, () => { is_in(); return new Promise(() => {}) })
+  navigator.locks.request(me, () => { is_in(); return new Promise(() => {}) })
 }))
+async function others() {
+  const { held } = await navigator.locks?.query() ?? { held: [] }
+  return held.map(l => l.name).filter(name => name.startsWith(HERE) && name !== me)
+}
 
 // Delete the pictures that nothing names any more, once this is the only page: another may still need one for something
 // it couldn't keep, or has copied it. This one has them from then on, so nothing that it ever showed is missing here.
@@ -67,7 +71,7 @@ async function sweep() {
   try {
     const which = localStorage.getItem(LITTER)
     if (which) await navigator.locks?.request(DOOR, { ifAvailable: true }, async door => {
-      if (!door || (await navigator.locks.query()).held.filter(l => l.name === HERE).length > 1) return
+      if (!door || (await others()).length) return
       const files = new Map()
       await at_once(into => each_loose(into, src => { into('pictures').get(src).onsuccess = e => files.set(src, e.target.result) }))
       for (const [src, file] of files) own(src, await file.arrayBuffer())
@@ -90,38 +94,42 @@ async function each_loose(into, does) {
 // The pictures that the database hasn't got from this page yet, or hasn't any more.
 const given = new Map()
 export const own = (src, bytes) => given.set(src, new Blob([bytes]))
-// Those that were nowhere when they were looked for, and those that came for them and aren't kept yet.
-const missed = new Set(), owed = new Set()
-// How it stands with the latter, as the page was told.
-let saving = 'Done'
-function owe(how) {
-  if (how === saving) return
-  saving = how
-  tell({ Owed: { saving } })
+const get = src => done(db.transaction('pictures').objectStore('pictures').get(src))
+/** Look for a picture. It may come from another page meanwhile. */
+export const find = async src => given.get(src) ?? (db && await get(src)) ?? given.get(src)
+
+// Entries go in together with the pictures they name. One that is nowhere here may be in the memory of another page, for
+// it was copied there. So each page is asked until it has answered or is gone. One that says nothing for this long counts
+// as one without it: a browser may put a page to sleep.
+const PATIENCE = 10000
+const sought = new Map()
+function seek(src) {
+  const how = sought.get(src) ?? { none: new Set() }
+  how.over ??= ask_all(src, how)
+  sought.set(src, how)
+  return how.over
 }
-/** Look for a picture. When it is nowhere, another page may still have it, and is asked for it. */
-export async function find(src) {
-  const file = given.get(src) ?? (db && await done(db.transaction('pictures').objectStore('pictures').get(src)))
-  if (!file) {
-    missed.add(src)
+async function ask_all(src, how) {
+  // What is asked of the database meanwhile needn't wait for that.
+  pass()
+  for (const end = performance.now() + PATIENCE; !given.has(src) && performance.now() < end && (await others()).some(page => !how.none.has(page));) {
+    // More than once, since a page that is only being opened doesn't hear it.
     tabs.postMessage({ wants: src })
+    await new Promise(yes => { how.heard = yes; setTimeout(yes, 500) })
   }
-  return file
+  sought.delete(src)
 }
-/** What another page says: that something was kept, that it wants a picture, or here it is. */
+/** What another page says: that something was kept, that it looks for a picture, or here it is, or that it has none. */
 export function hear(said) {
-  if (said.wants) {
-    if (given.has(said.wants)) tabs.postMessage({ shares: said.wants, file: given.get(said.wants) })
-  } else if (!said.shares) tell({ Stirred: said })
-  else if (missed.delete(said.shares)) {
+  if (said.wants) return tabs.postMessage({ shares: said.wants, file: given.get(said.wants), page: me })
+  if (!said.shares) return tell({ Stirred: said })
+  const how = sought.get(said.shares)
+  if (!how) return
+  if (said.file) {
     given.set(said.shares, said.file)
     tell({ Stirred: { canvas: '', pictured: true } })
-    // What names it may be kept already.
-    if (!db) return
-    owed.add(said.shares)
-    if (saving === 'Done') owe('Going')
-    ask({ canvas: '', picture: said.shares })
-  }
+  } else how.none.add(said.page)
+  how.heard?.()
 }
 
 const srcs = text => Array.from(text.matchAll(/"src":"(.*?)"/g), m => m[1])
@@ -148,7 +156,7 @@ async function write(all) {
   let pictured = false
   await at_once(async into => {
     const there = new Set(await done(into('canvases').getAllKeys()))
-    for (const { canvas, row, heard, entries = [], board, trash, picture } of all) {
+    for (const { canvas, row, heard, entries = [], board, trash } of all) {
       if (is_gone(canvas) && !there.has(canvas)) continue
       // A page that hasn't heard all there is can't be sure of the row.
       if (row) into('log').index('of').getKey(IDBKeyRange.bound([canvas, heard], [canvas, Infinity], true)).onsuccess = e => {
@@ -162,9 +170,7 @@ async function write(all) {
           e.stopPropagation()
         }
       }
-      // Nothing may name it any more, once there is room. But that is no reason to keep nothing.
-      if (picture && given.has(picture)) try { litters() } catch {}
-      for (const src of picture ? [picture] : srcs_of({ entries })) if (given.has(src)) into('pictures').getKey(src).onsuccess = e => {
+      for (const src of srcs_of({ entries })) if (given.has(src)) into('pictures').getKey(src).onsuccess = e => {
         kept.add(src)
         if (e.target.result !== undefined) return
         into('pictures').put(given.get(src), src)
@@ -175,7 +181,7 @@ async function write(all) {
       if (trash === false) into('trash').delete(canvas)
     }
   })
-  for (const src of kept) { given.delete(src); owed.delete(src) }
+  for (const src of kept) given.delete(src)
   return pictured
 }
 
@@ -203,12 +209,13 @@ async function clear({ known }) {
 
 // What is asked for in one go is kept in one go, and one after the other: what comes after an append that
 // fails must not get ahead of it.
-let asked = [], now = [], through
+let asked = [], now = [], through, pass = () => {}
 function ask(change) {
   asked.push(change)
-  through ??= keep_all()
+  if (!through) keep_all()
 }
 async function keep_all() {
+  through = new Promise(yes => { pass = yes })
   await null
   while (asked.length) {
     // The trash is emptied by itself, for that makes room.
@@ -217,6 +224,7 @@ async function keep_all() {
     if (now.length) await keep()
     now = []
   }
+  pass()
   through = undefined
   sweep()
 }
@@ -231,8 +239,19 @@ function goes(c) {
 // What pages that went have left goes in before an append, so nothing newer gets ahead of it. Answers what is new.
 async function put(all) {
   // What needs no room isn't to wait for what does.
-  const takes = !all.length || all.some(c => c.row), names = takes ? left() : []
-  const whole = [...names.flatMap(left_in), ...all]
+  const takes = !all.length || all.some(c => c.row), looked = new Set()
+  let names, whole
+  for (;;) {
+    names = takes ? left() : []
+    whole = [...names.flatMap(left_in), ...all]
+    const away = new Set(whole.flatMap(srcs_of).filter(src => !given.has(src) && !looked.has(src)))
+    if (!away.size) break
+    await Promise.all(Array.from(away, async src => {
+      looked.add(src)
+      if (!await get(src)) await seek(src)
+    }))
+    // By now more may be left.
+  }
   let pictured = false
   try { if (whole.length) pictured = await write(whole) } catch (e) {
     if (names.length) wait_for_room(true)
@@ -275,23 +294,15 @@ async function keep() {
     for (const c of lost) if (c.entries.length) failed.add(c.canvas)
     for (const canvas of new Set(lost.map(c => c.canvas))) tell({ Unkept: { canvas } })
     if (now.some(c => 'trash' in c || c.known)) tell({ Trouble: { why: 'This browser didn’t let the page change what is in the trash.' } })
-    const late = now.filter(c => owed.has(c.picture))
-    if (late.length) owe('Failed')
-    for (const c of late) setTimeout(ask, 5000, c)
     return
   }
-  if (!owed.size) owe('Done')
   tell_all(news)
   if (lasts || !now.some(c => c.entries?.length)) return
   lasts = true
   navigator.storage?.persist?.()
 }
 
-export function append({ canvas, title, changed, items, ...rest }) {
-  ask({ canvas, row: { title, changed, items }, ...rest })
-  // One that is nowhere is to come from another page now, while that is there, and not only once somebody looks at it.
-  for (const src of srcs_of(rest)) find(src).catch(() => {})
-}
+export const append = ({ canvas, title, changed, items, ...rest }) => ask({ canvas, row: { title, changed, items }, ...rest })
 export const board = (canvas, n, text) => ask({ canvas, board: { n, text } })
 export const trash = (canvas, on) => ask({ canvas, trash: on })
 export const empty_trash = known => ask({ known })
@@ -309,8 +320,8 @@ export function leave() {
 }
 addEventListener('storage', e => { if (e.newValue && e.key.startsWith(LEFT)) take_up() })
 
-/** Whether the page can go without losing anything: pictures can't be left. */
-export const can_leave = () => !failed.size && !owed.size && !under_way().flatMap(srcs_of).some(src => given.has(src)) && waiting().length < ROOM
+/** Whether the page can go without losing anything. Pictures can't be left, and one that is named may be nowhere else. */
+export const can_leave = () => !failed.size && !under_way().flatMap(srcs_of).length && waiting().length < ROOM
 
 /** Tell the page of all canvases, once what was asked for before is through. */
 export async function list() {

@@ -29,8 +29,8 @@ async function open(url) {
       }
     })
     window.store = await import("/store.js")
-    const keeps = await store.open()
     store.tabs.onmessage = e => { if (e.data.wants || e.data.shares) store.hear(e.data); else heard.push({ Others: e.data }) }
+    const keeps = await store.open()
     window.entry = (canvas, ...keys) => ({ canvas, title: canvas.toUpperCase(), changed: 1, items: 1, heard: 0, again: false, entries: keys.map(key => ({ key, text: `{"key":"${key}"}` })) })
     /** One entry that names pictures. */
     window.names = (canvas, key, ...srcs) => ({ ...entry(canvas), entries: [{ key, text: JSON.stringify({ key, ops: srcs.map(src => ({ src })) }) }] })
@@ -227,8 +227,7 @@ const parts = {
     await add(u, "b", "k0")
     await own(t, "p.png")
     assert.deepEqual([await fails(t, "a", "k1", "p.png"), await fails(u, "b", "k2", "p.png")], [{ canvas: "a" }, { canvas: "b" }])
-    await until("the picture", async () => await kept(t) === "p")
-    assert.deepEqual(await again(t, "a", "k1", "p.png"), { canvas: "a", pictured: false })
+    assert.deepEqual([await kept(t), await again(t, "a", "k1", "p.png"), await kept(t)], ["", { canvas: "a", pictured: true }, "p"])
     const w = await open(url)
     await empty(w, "a")
     assert.deepEqual([await again(u, "b", "k2", "p.png"), await kept(u)], [{ canvas: "b", pictured: false }, "p"])
@@ -268,33 +267,40 @@ const parts = {
     await u.read("e", 1)
     assert.equal(await u.eval(() => store.can_leave()), true)
 
-    // One that only another page has is asked for when something names it.
+    // One that only another page has goes in together with what names it, and one that nobody has is waited for by nobody.
+    const log = () => u.eval(async () => (await look("log")).length), done = () => u.eval(() => store.can_leave()), before = await log()
     await own(y, "far.png")
-    await add(u, "d", "k11", "far.png")
-    await until("the picture", async () => await kept(y) === "f")
+    await u.eval(() => { for (const [key, src] of [["k11", "far.png"], ["k12", "nowhere.png"]]) store.append(names("d", key, src)) })
+    await until("both", async () => await log() === before + 2)
+    assert.deepEqual([await kept(y), await has(u, "nowhere.png"), await done()], ["f", false, true])
 
-    // The same when it is looked for. That page can go then, and it is kept as soon as there is room, with
-    // what names it or after that. When nothing does by then, it goes again.
+    // Nothing is kept without it while that page is busy, but all else can be read.
+    await own(y, "busy.png")
+    const busy = y.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
+    assert.equal(await u.eval(() => { store.append(names("d", "k13", "busy.png")); return store.can_leave() }), false)
+    assert.equal((await u.read("z")).there, 1)
+    assert.deepEqual([await log(), await done()], [before + 2, false])
+    await busy
+    await until("the picture", async () => await kept(u) === "bf")
+    assert.deepEqual([await log(), await done()], [before + 3, true])
+
+    // That page can go once this one has it. It is kept as soon as there is room, with what names it.
     await y.eval(() => { store.own("only.png", chance(12e6)) })
-    assert.equal(await has(u, "nowhere.png"), false)
-    assert.deepEqual(await u.get("Stirred", () => { store.find("only.png") }), { canvas: "", pictured: true })
+    assert.deepEqual(await u.get("Unkept", () => { store.append(names("d", "k14", "only.png")) }), { canvas: "d" })
     await y.close()
-    await wait(300)
-    assert.deepEqual([await has(u, "only.png"), await kept(u), await u.eval(() => store.can_leave())], [true, "f", false])
-    const saving = () => u.eval(() => heard.filter(h => h.Owed).map(h => h.Owed.saving))
-    assert.deepEqual(await saving(), ["Going", "Failed"])
-    // Neither does it matter to it that nothing more can be written down in `localStorage`.
-    const v = await open(url), much = await v.eval(() => {
-      const all = []
-      for (const n of [1e6, 1e3, 1]) try { for (let k = 0; ; k++) { localStorage.setItem(`much ${n} ${k}`, "x".repeat(n)); all.push(`much ${n} ${k}`) } } catch {}
-      return all
-    })
-    await room(v, 1e8)
-    assert.deepEqual(await until("the picture", () => v.eval(() => heard.find(h => h.Others?.pictured)?.Others)), { canvas: "", pictured: true })
-    assert.deepEqual([await kept(v), await u.eval(() => store.can_leave()), await saving()], ["fo", true, ["Going", "Failed", "Done"]])
-    await v.eval(all => { for (const name of all) localStorage.removeItem(name) }, much)
-    await v.close()
-    assert.equal(await kept(u), "fo")
+    assert.deepEqual([await has(u, "only.png"), await kept(u), await log(), await done()], [true, "bf", before + 3, false])
+    await room(u, 1e8)
+    assert.deepEqual([await again(u, "d", "k14", "only.png"), await kept(u), await done()], [{ canvas: "d", pictured: true }, "bfo", true])
+
+    // A page that is there and says nothing isn't waited for without end.
+    const v = await open(url)
+    await v.eval(() => { store.tabs.onmessage = undefined })
+    await u.eval(() => { store.append(names("d", "k15", "asleep.png")) })
+    await wait(700)
+    assert.deepEqual([await log(), await done()], [before + 4, false])
+    await u.eval(() => { const { now } = performance; performance.now = () => now.call(performance) + 1e4 })
+    await until("the end of that", done)
+    assert.equal(await log(), before + 5)
   },
 
   // What is in the trash is deleted whole, with the pictures that nothing else names, and nothing brings back

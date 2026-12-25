@@ -28,7 +28,7 @@ pub struct Canvas { name: str, title: str, changed: u64, items: u64 }
 pub struct Thrown { canvas: Canvas, at: u64, id: str }
 
 /// How it stands with what was done: all of it is kept, some is on its way, or the browser couldn't keep it.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show)
 pub enum Saving { Done, Going, Failed }
 
 /// `Vampire` is the whole canvas, to open again here. The others are pictures of it.

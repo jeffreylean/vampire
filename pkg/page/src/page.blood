@@ -15,10 +15,8 @@ pub struct Page {
     typed: Option<Typed>
     /// Whether the browser lets the page keep anything.
     keeps: bool
-    /// The browser couldn't keep something that was done here, and not all of that is known to be kept yet.
+    /// The browser couldn't keep something, and that isn't known to be kept yet.
     full: bool
-    /// How it stands with the pictures that this page has to keep because another handed them over.
-    owed: bars.Saving
     /// Something that a page left when it went waits for room.
     waits: bool
     pics: Map<str, Loaded>
@@ -80,8 +78,6 @@ pub enum News {
     Stirred { canvas: str, pictured: bool }
     /// What was given to `Browser.append` couldn't be kept.
     Unkept { canvas: str }
-    /// Another page handed over pictures that something here names, and this one keeps them. When it can't, it tries again.
-    Owed { saving: bars.Saving }
     /// Whether something that a page left when it went waits for room.
     Waits { on: bool }
     /// Something asked for in words, by a script: see `Page.order`.
@@ -108,7 +104,7 @@ priv const HOLD: f64 = 250.0
 pub fn Page.new() -> Page needs { std.sys.Random } {
     Page {
         glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new(Name.none(), pixel.Measure.even())], w: 1.0, h: 1.0, seen: true, lit: false
-        opened: 0.0, due: std.f64.MAX, typed: .None, keeps: true, full: false, owed: .Done, waits: false, pics: Map.new(), jobs: [], shelf_edits: 0, over_bars: false
+        opened: 0.0, due: std.f64.MAX, typed: .None, keeps: true, full: false, waits: false, pics: Map.new(), jobs: [], shelf_edits: 0, over_bars: false
         field: .None, css: "", title: "", buttons: [], laid: 0
     }
 }
@@ -197,10 +193,6 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Canvases { all, trashed } => p.listed(all, trashed)
         .Stirred { canvas, pictured } => p.stirred(canvas, pictured)
         .Unkept { canvas } => p.unkept(canvas)
-        .Owed { saving } => {
-            p.owed = saving
-            if saving is .Failed { p.lack_room() } else { p.have_room(true) }
-        }
         .Waits { on } => p.wait_for_room(on)
         .Do { what } => return p.order(what)
     }
@@ -267,7 +259,7 @@ priv fn Page.settle(mut p: Page) needs { Browser, std.sys.Clock, std.sys.Random 
     p.tend()
     p.show_shelf()
     p.bars.facts.name = p.seats[0].name.text.clone()
-    p.bars.facts.saving = if p.full || p.waits || !p.keeps { .Failed } else if p.owed is .Going || p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Going } else { .Done }
+    p.bars.facts.saving = if p.full || p.waits || !p.keeps { .Failed } else if p.seats.any({ s => s.desk.sync.pending.len() > 0 }) { .Going } else { .Done }
     if p.bars.tick(mut p.seats[0].desk) is .Some(b) { p.glass.soil_page(b) }
     p.show_field()
     p.show_cursor()

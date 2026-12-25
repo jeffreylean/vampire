@@ -1022,36 +1022,53 @@ const parts = {
     }
     assert.deepEqual(await s.pictures(), [src])
 
-    // The same with room for what is done, but not for the picture. The page that has it still is closed as soon as the
-    // other says so. Nothing is said to be kept until the picture is. How much room that would be isn't to be known:
-    // Chrome counts what was deleted for a while.
+    // The same while the page that has it is busy, and there is no room for a picture. Nothing is said to be kept, and the
+    // browser asks before the page goes, until all is there.
     const w = await s.tab(await s.make("Fourth"))
     for (const x of [t, v]) await s.trash(await x.name())
     await until("another canvas", async () => (await t.read())?.title === "Fourth")
     for (const x of [v, w]) await x.close()
     await empty(t, 2)
     await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
-    const fifth = await s.make("Fifth"), y = await s.tab(fifth)
-    await y.eval(() => {
+    const fifth = await s.make("Fifth"), y = await s.tab(fifth), all = async () => (await s.log(fifth)).length
+    const tight = () => y.eval(() => {
       const { put } = IDBObjectStore.prototype
       IDBObjectStore.prototype.put = function (x, ...at) {
         if (x instanceof Blob && !window.roomy) return this.transaction.abort()
         return put.call(this, x, ...at)
       }
     })
+    await tight()
+    const busy = t.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
     await paste(y, html)
-    await shows(y)
-    await until("the page to say so", () => warns(y))
-    await t.close()
     await box(y, 700)
-    await until("what was drawn", async () => (await s.log(fifth)).flatMap(e => e.ops).filter(o => o.op === "put").length === 2)
-    await y.still()
-    assert.deepEqual([await s.pictures(), await warns(y), /is kept now/.test(await says(y))], [[], true, false])
+    await stays(y)
+    assert.deepEqual([await all(), /is kept now/.test(await says(y))], [1, false])
+    await busy
+    await shows(y)
+    await t.close()
+    await until("the page to say so", () => warns(y))
+    await box(y, 800)
+    await stays(y)
+    assert.deepEqual([await all(), await s.pictures(), /is kept now/.test(await says(y))], [1, [], false])
     await y.eval(() => { window.roomy = true })
     await until("the page to say that all is kept", async () => /is kept now/.test(await says(y)))
+    assert.deepEqual([(await s.items(fifth)).length, await s.pictures()], [3, [src]])
     await until("the page to be at ease", async () => !await warns(y))
     await y.reload()
     await shows(y)
+
+    // One that waits for room is given up with the canvas it is on: nothing warns or asks because of it any more.
+    await y.do("make Sixth")
+    await tight()
+    await y.drop(300, 500, await red(y, 210, 100))
+    await until("the page to say so", () => warns(y))
+    await y.do("trash")
+    await until("another canvas", async () => (await y.read())?.title === "Fifth")
+    await empty(y)
+    await hush(y)
+    await until("the page to be at ease", async () => !await warns(y))
+    await y.reload()
     assert.deepEqual(await s.pictures(), [src])
   },
 
