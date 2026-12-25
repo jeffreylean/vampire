@@ -516,12 +516,6 @@ const parts = {
       await x.press("Export")
       await x.press("Copy as a picture")
     }
-    const words = async x => {
-      await x.key("Escape")
-      await x.double(300, 200)
-      await until("the words", () => x.eval(() => document.activeElement.id === "area"))
-      await copies(x)
-    }
     const slowly = async (x, copy) => {
       await x.eval(() => {
         const { convertToBlob } = OffscreenCanvas.prototype
@@ -537,7 +531,7 @@ const parts = {
     }
     const there = async () => [...await kinds(), await t.eval(() => navigator.clipboard.readText())].join()
     const picture = "image/png,", items = "text/plain,text/html,image/png,Copy me"
-    for (const [x, first, then, are] of [[t, copies, pictures, picture], [t, pictures, pictures, picture], [u, copies, pictures, picture], [u, pictures, copies, items], [u, pictures, words, "text/plain,Copy me"]]) {
+    for (const [x, first, then, are] of [[t, copies, pictures, picture], [t, pictures, pictures, picture], [u, copies, pictures, picture], [u, pictures, copies, items]]) {
       await t.eval(() => navigator.clipboard.writeText("Before"))
       await slowly(x, first)
       await then(t)
@@ -547,8 +541,25 @@ const parts = {
       assert.equal(await there(), are)
       assert.doesNotMatch(await says(x), /clipboard/)
     }
+    // In a field, only words that are picked are copied. Without any the picture still comes.
+    const { t: v } = await canvas(s, [{ id: "a", text: "Words" }, { id: "c", kind: "card", x: 500, h: undefined, text: "Title\nbody" }])
+    for (const [field, at, all] of [["area", [300, 260], "Words"], ["card", [560, 220], "Title\nbody"]]) for (const picked of [true, false]) {
+      await slowly(u, pictures)
+      await v.double(...at)
+      await until("the words", () => v.eval(field => document.activeElement.id === field, field))
+      await v.key("a", META, ["selectAll"])
+      if (!picked) await v.key("ArrowRight")
+      await v.key("c", META, ["copy"])
+      if (picked) await until("the words to be copied", async () => await t.eval(() => navigator.clipboard.readText()) === all)
+      await wait(100)
+      await u.eval(() => window.go_on())
+      if (picked) await wait(300); else await until("the picture after all", async () => await there() === picture)
+      assert.equal((await kinds()).includes("image/png"), !picked)
+      await v.key("Escape")
+      await v.key("Escape")
+    }
+    await v.close()
     await u.close()
-    await t.key("Escape")
 
     // To a canvas of its own, and words from elsewhere.
     await t.key("a", META)

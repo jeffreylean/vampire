@@ -1,7 +1,7 @@
 // What goes in and out of the page: the clipboard, pictures, the camera, and letters drawn with the
 // system's fonts.
 import { call, tell } from './wasm.js'
-import { safe, typing } from './field.js'
+import { has_picked, safe, typing } from './field.js'
 import { file, is_canvas, unpack } from './file.js'
 import { draw, place, trouble } from './pictures.js'
 
@@ -10,7 +10,7 @@ const NO_PICTURE = { yes() {}, no() {} }
 let now = null, picture_due = NO_PICTURE, writing = null
 for (const name of ['copy', 'cut']) {
   document.addEventListener(name, e => {
-    if (typing(e.target)) return newer()
+    if (typing(e.target)) return has_picked() && newer()
     e.preventDefault()
     now = e.clipboardData
     tell({ Clip: { cut: name === 'cut' } })

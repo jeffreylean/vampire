@@ -6,6 +6,8 @@ const area = document.getElementById('area'), card = document.getElementById('ca
 let on = null, key = ''
 
 export const typing = (e = document.activeElement) => !!on && (e === area || card.contains(e))
+/** Whether some of the words are picked, so that there is something to copy. */
+export const has_picked = () => on === area ? area.selectionStart < area.selectionEnd : !getSelection().isCollapsed
 
 // How far below the top of a line this browser stands its letters.
 const bases = new Map()
