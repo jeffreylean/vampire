@@ -60,13 +60,16 @@ fn Page.awaited(p: Page) -> Set<str> {
     move out
 }
 
-/// One that was lost before is awaited like any other once it is put on a canvas again.
+/// One that was lost before is awaited like any other once it is put on a canvas again. Before each frame, so that none
+/// says that a picture is lost which may still come.
 fn Page.hope(mut p: Page) {
-    for src in p.awaited().items() { if p.pics.lookup(src) is .Some(.None) {
-        let _ = p.pics.remove(src)
-        p.glass.pics.hope(src)
-        p.show_again(src)
-    } }
+    for src in p.awaited().items() {
+        if p.pics.lookup(src) is .Some(.None) { let _ = p.pics.remove(src) }
+        if p.glass.pics.has_lost(src) {
+            p.glass.pics.hope(src)
+            p.show_again(src)
+        }
+    }
 }
 
 /// Look again for the pictures that are awaited, and with `lost` for those that there were none of: some may have come.

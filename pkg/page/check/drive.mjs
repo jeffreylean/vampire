@@ -112,8 +112,16 @@ async function red(t, w, h) {
 /** Wait until the red picture is where it was put. */
 const shows = t => until("the picture", async () => await t.pixel(300, 500) === "e03050")
 
+const SIGN = "6d6a76"
 /** The same place says that the picture can’t be shown. In another place, a line of the sign is at `x`, `y`. */
-const misses = (t, x = 281, y = 481) => until("the sign", async () => await t.pixel(x, y) === "6d6a76")
+const misses = (t, x = 281, y = 481) => until("the sign", async () => await t.pixel(x, y) === SIGN)
+
+/** The red picture comes there, and nothing says before that it can’t be shown. */
+const comes = (t, x = 281, y = 481) => until("the picture", async () => {
+  const seen = await t.pixel(x, y)
+  assert.notEqual(seen, SIGN, "it may still come")
+  return seen === "e03050"
+})
 
 /** There is room for no picture in this tab, nor on what it loads later, until it is `roomy`. */
 async function tight(t) {
@@ -496,6 +504,25 @@ const parts = {
     await has(s, name, all => all.length === 2)
     await t.key("z", META)
     await has(s, name, all => all.length === 1)
+
+    // What is copied is there by itself, now and later, also when the picture of what was copied before takes longer.
+    await t.eval(() => {
+      const { convertToBlob } = OffscreenCanvas.prototype
+      OffscreenCanvas.prototype.convertToBlob = async function (...how) {
+        OffscreenCanvas.prototype.convertToBlob = convertToBlob
+        await new Promise(yes => { window.go_on = yes })
+        return convertToBlob.apply(this, how)
+      }
+    })
+    await t.key("a", META)
+    await t.key("c", META, ["copy"])
+    await until("the slow one", () => t.eval(() => !!window.go_on))
+    await t.press("Export")
+    await t.press("Copy as a picture")
+    await until("the picture by itself", async () => (await kinds()).join() === "image/png")
+    await t.eval(() => window.go_on())
+    await wait(300)
+    assert.deepEqual(await kinds(), ["image/png"])
 
     // To a canvas of its own, and words from elsewhere.
     await t.key("a", META)
@@ -1056,9 +1083,8 @@ const parts = {
     await box(y, 700)
     await stays(y)
     assert.deepEqual([await all(), /room again/.test(await says(y))], [1, false])
-    assert.equal(await y.pixel(281, 481), "e3e2df", "it may still come, so its place is empty and says nothing")
+    await comes(y)
     await busy
-    await shows(y)
     // Who goes all the same is asked again by the next page, which got it from the other.
     await goes(y)
     await until("the page to say so", () => warns(y))
@@ -1124,11 +1150,9 @@ const parts = {
     await shows(v)
     const html = await copy_all(v), busy = v.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
     await paste(t, html)
-    await until("the sign to go", async () => await t.pixel(680, 480) === "e3e2df")
-    await wait(500)
-    assert.equal(await t.pixel(680, 480), "e3e2df")
+    await until("the sign to go", async () => await t.pixel(680, 480) !== SIGN)
+    await comes(t, 680, 480)
     await busy
-    await until("the picture", async () => await t.pixel(700, 500) === "e03050")
   },
 
   // Two pages that knew nothing of each other's last change leave it, and none that is open then has that canvas:

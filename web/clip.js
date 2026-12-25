@@ -34,10 +34,11 @@ export function copy(text, page, pictured) {
       .catch(() => trouble('This browser didn’t let the page use the clipboard. Press ⌘C instead.'))
       .finally(() => { if (writing === done) writing = null })
   }
-  picture_due?.()
+  // A picture that is still to come fails. If it came as nothing, Chrome would put its words there with what is next.
+  picture_due?.no()
   if (!pictured) return
   const png = new Promise((yes, no) => {
-    picture_due = yes
+    picture_due = { yes, no }
     setTimeout(no, 8000)
   })
   png.catch(() => {})
@@ -154,6 +155,6 @@ export async function art(name, data, w) {
   const g = draw(w, data.length / 4 / w)
   g.putImageData(new ImageData(data, w), 0, 0)
   const png = g.canvas.convertToBlob()
-  if (!name) return picture_due?.(png)
+  if (!name) return png.then(picture_due?.yes, picture_due?.no)
   try { file(name, 'image/png', await png) } catch { trouble('This browser couldn’t make a picture that large. Save it as SVG or PDF instead.') }
 }
