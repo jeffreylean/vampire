@@ -96,8 +96,11 @@ fn Way.keep(mut w: Way, mut s: Store, full: bool) -> Vec<News> {
     let had = s.pics.len()
     let stirred = s.keep(all, w.given)
     let pictured = s.pics.len() > had
+    let news: Vec<News> = []
+    if s.lacks(all) { news.push(.Blank) }
     for src in named_in(all) { if s.pics.contains(src) { let _ = w.given.remove(src) } }
-    [News.Stirred { canvas: name.clone(), pictured } for name in stirred]
+    for name in stirred { news.push(.Stirred { canvas: name.clone(), pictured }) }
+    move news
 }
 
 /// What a page that goes leaves for the next one: `web/store.js` puts it in `left/<uuid>`. Pictures can't be left.
@@ -148,6 +151,9 @@ fn Store.keep(mut s: Store, all: Vec<Change>, given: Set<str>) -> Vec<str> {
     }
     named(stirred)
 }
+
+/// Whether something of this was kept that names a picture which isn't there.
+fn Store.lacks(s: Store, all: Vec<Change>) -> bool { all.any({ c => c is .Append { a } && !s.gone.contains(a.canvas) && a.srcs().items().any({ src => !s.pics.contains(src) }) }) }
 
 /// The pictures that nothing names: neither what is kept, nor what pages have left.
 fn Store.litter(s: Store, left: Vec<Change>) -> Vec<str> {

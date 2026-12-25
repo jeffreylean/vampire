@@ -187,18 +187,19 @@ function quota(s) {
 const warns = async t => /no room left/.test(await says(t))
 const box = async (t, x) => { await t.key("r"); await t.drag(x, 60, x + 60, 110) }
 
-/** Load the page again, and stay when the browser asks whether to. */
-async function stays(t) {
+/** Load the page again, and when the browser asks whether to, stay or go. */
+async function asked(t, accept) {
   let asks = false
   t.on = d => {
     if (d.method !== "Page.javascriptDialogOpening") return
     asks = true
-    t.send("Page.handleJavaScriptDialog", { accept: false })
+    t.send("Page.handleJavaScriptDialog", { accept })
   }
-  await t.send("Page.reload").catch(() => {})
+  await (accept ? t.reload() : t.send("Page.reload").catch(() => {}))
   await until("the browser to ask", () => asks)
   t.on = undefined
 }
+const stays = t => asked(t, false), goes = t => asked(t, true)
 
 /** What the page tells the person, on the screen or for those who have it read to them. */
 const says = t => t.eval(() => [document.getElementById("say").textContent, ...[...document.querySelectorAll("#buttons > *")].map(b => b.ariaLabel)].join("\n"))
@@ -1031,14 +1032,15 @@ const parts = {
     await empty(t, 2)
     await until("nothing to be left of it", async () => (await s.pictures()).length === 0)
     const fifth = await s.make("Fifth"), y = await s.tab(fifth), all = async () => (await s.log(fifth)).length
-    const tight = () => y.eval(() => {
+    const tight = () => {
       const { put } = IDBObjectStore.prototype
       IDBObjectStore.prototype.put = function (x, ...at) {
         if (x instanceof Blob && !window.roomy) return this.transaction.abort()
         return put.call(this, x, ...at)
       }
-    })
-    await tight()
+    }
+    for (const x of [t, y]) await x.eval(tight)
+    await y.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${tight})()` })
     const busy = t.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
     await paste(y, html)
     await box(y, 700)
@@ -1046,6 +1048,10 @@ const parts = {
     assert.deepEqual([await all(), /is kept now/.test(await says(y))], [1, false])
     await busy
     await shows(y)
+    // Who goes all the same is asked again by the next page, which got it from the other.
+    await goes(y)
+    await until("the page to say so", () => warns(y))
+    await stays(y)
     await t.close()
     await until("the page to say so", () => warns(y))
     await box(y, 800)
@@ -1060,7 +1066,6 @@ const parts = {
 
     // One that waits for room is given up with the canvas it is on: nothing warns or asks because of it any more.
     await y.do("make Sixth")
-    await tight()
     await y.drop(300, 500, await red(y, 210, 100))
     await until("the page to say so", () => warns(y))
     await y.do("trash")
@@ -1830,6 +1835,11 @@ const parts = {
       return [...g.getImageData(0, 0, 1, 1).data].join()
     }, corner.toString("base64")), "246,245,242,255", "the ground is there before anything is drawn")
     await shots(t, "failed")
+    // Where the address is neither `https` nor the person's own computer, a browser doesn't give the page all it needs.
+    const far = await tab(await browse("--host-resolver-rules=MAP vampire.test 127.0.0.1"))
+    await far.send("Page.navigate", { url: s.url.replace(/\/\/[^:/]+/, "//vampire.test") })
+    await until("a plain message", () => far.eval(() => /begins with https/.test(document.getElementById("fail")?.textContent)))
+    assert.deepEqual(far.errors, [])
   },
 }
 

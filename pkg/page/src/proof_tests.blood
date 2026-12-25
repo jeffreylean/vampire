@@ -176,8 +176,9 @@ test "a picture is pasted that is nowhere yet: it is there from when its file is
     assert verdict(Plan { pages: [[Deed.Drop, Deed.Throw, Deed.Empty], [does(red_again())]], on: ["a", "b"], fills: true, roomy: 1 }) == "proved"
 }
 
-test "a picture is pasted that only another page has: it is kept with what names it, unless that page went before" {
+test "a picture is pasted that only another page has: it is kept with what names it, unless that page went before, and then the person is told" {
     assert verdict(Plan { pages: [[Deed.Drop], [does(red_again())]], on: ["a", "b"], fills: true }) == "proved"
+    assert verdict(Plan { pages: [[Deed.Drop], [does(red_again())]], on: ["a", "b"], fills: true, goes: true }) == "proved"
     assert verdict(Plan { pages: [[Deed.Throw, Deed.Empty], [does(PICTURED)]], on: ["a", "b"], start: [PICTURED], goes: true }) == "proved"
 }
 
@@ -220,6 +221,8 @@ test "these checks catch a browser that keeps something twice or in another orde
         Plan { pages: [[does(PICTURED)], [Deed.Throw, Deed.Empty]], on: ["b", "a"], start: [PICTURED], goes: true }.catches(.SweepsWhatIsLeft, .Pictures)
         Plan { pages: [[Deed.Throw, Deed.Empty, does(PICTURED)]], start: [PICTURED] }.catches(.LosesWhatItSweeps, .Pictures)
         Plan { pages: [[Deed.Drop], [does(red_again())]], on: ["a", "b"], fills: true }.catches(.KeepsNothingOfOthers, .Pictures)
+        Plan { pages: [[Deed.Drop], [does(red_again())]], on: ["a", "b"], fills: true, goes: true }.catches(.SaysNothingOfPictures, .Kept)
+        Plan { pages: [[Deed.Drop], []], on: ["a", "b"], fills: true, goes: true }.catches(.SaysNothingOfPictures, .Kept)
         Plan { pages: [[Deed.Drop]], fills: true }.catches(.ForgetsAPictureAtOnce, .Pictures)
         Plan { pages: [[Deed.List, Deed.Empty], [Deed.BringBack, Deed.Throw]], on: ["b", "b"], thrown: true }.catches(.KnowsThemByName, .Meant)
     ])

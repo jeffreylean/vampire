@@ -46,8 +46,8 @@ Nothing leaves the trash by itself: "Empty the trash" deletes all that is in it 
 ## Put it online
 
 Build it, then upload the folder `web` as it is to any host for static files. The address has to begin with
-`https`, or browsers don't let the page use the clipboard and the camera. Everybody who opens it has
-canvases of their own, in their own browser.
+`https`: at any other, browsers keep from a page what Vampire needs, and it says that it can't run there. Everybody
+who opens it has canvases of their own, in their own browser.
 
 ## Keys
 

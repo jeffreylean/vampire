@@ -24,7 +24,10 @@ async function open(url) {
         memory, __wasm_call_ctors() {}, canvas_open: () => 1,
         blood_alloc: n => (end += Math.ceil(n / 16) * 16) - Math.ceil(n / 16) * 16,
         blood_free: () => { end = 16 },
-        canvas_tell: (_, at, n) => { heard.push(JSON.parse(words(at, n))) },
+        canvas_tell: (_, at, n) => {
+          const said = JSON.parse(words(at, n))
+          heard.push(said.at ? { [said]: true } : said)
+        },
         canvas_read: (_, c, cn, there, sure, n, b, bn, l, ln) => { heard.push({ Read: { canvas: words(c, cn), there, sure, n, board: words(b, bn), log: words(l, ln) } }) }
       }
     })
@@ -68,7 +71,7 @@ async function open(url) {
     return until(name, () => t.eval(name => heard.find(h => name in h)?.[name], name))
   }
   t.read = (canvas, after = -1) => t.get("Read", (canvas, after) => { store.read(canvas, after) }, canvas, after)
-  t.keys = async canvas => [...(await t.read(canvas)).log.matchAll(/^\d+ {"key":"(.*)"}$/gm)].map(m => m[1])
+  t.keys = async canvas => [...(await t.read(canvas)).log.matchAll(/^\d+ {"key":"(.*?)"/gm)].map(m => m[1])
   t.list = async () => { const { all, trashed } = await t.get("Canvases", () => { store.list() }); return [all, trashed.map(c => c.row)].map(l => l.map(c => c.name)) }
   return t
 }
@@ -267,15 +270,24 @@ const parts = {
     await u.read("e", 1)
     assert.equal(await u.eval(() => store.can_leave()), true)
 
-    // One that only another page has goes in together with what names it, and one that nobody has is waited for by nobody.
+    // One that only another page has goes in together with what names it. One that nobody has is waited for by nobody, and
+    // the page is told, but not of one that has no name since it was missing in a file.
     const log = () => u.eval(async () => (await look("log")).length), done = () => u.eval(() => store.can_leave()), before = await log()
+    const blank = () => u.eval(() => heard.some(h => h.Blank))
     await own(y, "far.png")
-    await u.eval(() => { for (const [key, src] of [["k11", "far.png"], ["k12", "nowhere.png"]]) store.append(names("d", key, src)) })
-    await until("both", async () => await log() === before + 2)
-    assert.deepEqual([await kept(y), await has(u, "nowhere.png"), await done()], ["f", false, true])
+    await add(u, "d", "k11", "far.png", "")
+    assert.deepEqual([await kept(y), await blank()], ["f", false])
+    await add(u, "d", "k12", "nowhere.png")
+    assert.deepEqual([await log(), await has(u, "nowhere.png"), await blank(), await done()], [before + 2, false, true, true])
 
-    // Nothing is kept without it while that page is busy, but all else can be read.
+    // Nothing is kept without it while that page is busy, but all else can be read. Another that hasn't got it isn't asked
+    // without a pause.
     await own(y, "busy.png")
+    const idle = await open(url)
+    await idle.eval(() => {
+      window.asked = 0
+      store.tabs.addEventListener("message", e => { if (e.data.wants) asked++ })
+    })
     const busy = y.eval(() => { for (const end = Date.now() + 1500; Date.now() < end;); })
     assert.equal(await u.eval(() => { store.append(names("d", "k13", "busy.png")); return store.can_leave() }), false)
     assert.equal((await u.read("z")).there, 1)
@@ -283,6 +295,9 @@ const parts = {
     await busy
     await until("the picture", async () => await kept(u) === "bf")
     assert.deepEqual([await log(), await done()], [before + 3, true])
+    const often = await idle.eval(() => asked)
+    assert(often > 0 && often < 6, `it was asked ${often} times`)
+    await idle.close()
 
     // That page can go once this one has it. It is kept as soon as there is room, with what names it.
     await y.eval(() => { store.own("only.png", chance(12e6)) })
@@ -292,15 +307,31 @@ const parts = {
     await room(u, 1e8)
     assert.deepEqual([await again(u, "d", "k14", "only.png"), await kept(u), await done()], [{ canvas: "d", pictured: true }, "bfo", true])
 
+    // What a page left waits for room, with a picture that only another has. Neither goes without a question until it is in.
+    const x2 = await open(url)
+    await own(x2, "two.png")
+    for (const x of [u, x2]) await x.eval(() => {
+      const { put } = IDBObjectStore.prototype
+      IDBObjectStore.prototype.put = function (x, ...at) { return x instanceof Blob && !window.roomy ? this.transaction.abort() : put.call(this, x, ...at) }
+      heard.length = 0
+    })
+    await x2.eval(() => { localStorage.setItem("left/1-x", JSON.stringify([{ ...names("d", "k16", "two.png"), row: { title: "D", changed: 1, items: 1 } }])) })
+    assert.deepEqual(await until("no room for it", () => u.eval(() => heard.find(h => h.Waits)?.Waits)), { on: true })
+    assert.deepEqual([await done(), await x2.eval(() => store.can_leave())], [false, false])
+    await x2.close()
+    await u.eval(() => { window.roomy = true })
+    await add(u, "d", "k17")
+    assert.deepEqual([await kept(u), (await u.keys("d")).slice(-2), await done(), await blank()], ["bfot", ["k16", "k17"], true, false])
+
     // A page that is there and says nothing isn't waited for without end.
     const v = await open(url)
     await v.eval(() => { store.tabs.onmessage = undefined })
     await u.eval(() => { store.append(names("d", "k15", "asleep.png")) })
     await wait(700)
-    assert.deepEqual([await log(), await done()], [before + 4, false])
+    assert.deepEqual([await log(), await done()], [before + 6, false])
     await u.eval(() => { const { now } = performance; performance.now = () => now.call(performance) + 1e4 })
     await until("the end of that", done)
-    assert.equal(await log(), before + 5)
+    assert.deepEqual([await log(), await blank()], [before + 7, true])
   },
 
   // What is in the trash is deleted whole, with the pictures that nothing else names, and nothing brings back

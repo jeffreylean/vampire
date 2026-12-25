@@ -19,6 +19,8 @@ pub struct Page {
     full: bool
     /// Something that a page left when it went waits for room.
     waits: bool
+    /// The person was told that something is kept without a picture it names.
+    lacks: bool
     pics: Map<str, Loaded>
     jobs: Vec<Job>
     /// How often the shelf had changed when the bars were last given it.
@@ -80,6 +82,8 @@ pub enum News {
     Unkept { canvas: str }
     /// Whether something that a page left when it went waits for room.
     Waits { on: bool }
+    /// Something was kept that names a picture which is nowhere any more: no page that is open has it.
+    Blank
     /// Something asked for in words, by a script: see `Page.order`.
     Do { what: str }
 }
@@ -104,7 +108,7 @@ priv const HOLD: f64 = 250.0
 pub fn Page.new() -> Page needs { std.sys.Random } {
     Page {
         glass: Glass.new(), bars: bars.Bars.new(), seats: [Seat.new(Name.none(), pixel.Measure.even())], w: 1.0, h: 1.0, seen: true, lit: false
-        opened: 0.0, due: std.f64.MAX, typed: .None, keeps: true, full: false, waits: false, pics: Map.new(), jobs: [], shelf_edits: 0, over_bars: false
+        opened: 0.0, due: std.f64.MAX, typed: .None, keeps: true, full: false, waits: false, lacks: false, pics: Map.new(), jobs: [], shelf_edits: 0, over_bars: false
         field: .None, css: "", title: "", buttons: [], laid: 0
     }
 }
@@ -194,6 +198,10 @@ priv fn Page.take(mut p: Page, news: News) -> bool needs { Browser, std.sys.Cloc
         .Stirred { canvas, pictured } => p.stirred(canvas, pictured)
         .Unkept { canvas } => p.unkept(canvas)
         .Waits { on } => p.wait_for_room(on)
+        .Blank => {
+            p.lacks = true
+            Browser.say("A picture that you put on a canvas can’t be found any more, so its place there is empty. Put its file down again.", false)
+        }
         .Do { what } => return p.order(what)
     }
     true

@@ -455,6 +455,32 @@ test "what was done here is kept while what another page left still waits for ro
     }
 }
 
+test "when a picture is nowhere any more the person is told, and that all is there is never said after that" {
+    provide { std.sys.Clock.Test, Draws, Browser.Memory } {
+        let gone = "say A picture that you put on a canvas can’t be found any more, so its place there is empty. Put its file down again."
+        let w = World.new(["a"])
+        w.open("a")
+        w.rest()
+        for on in [true, false] {
+            if !on { let _ = w.p.tell(.Blank) }
+            let _ = w.p.tell(.Waits { on })
+        }
+        w.rest()
+        assert starting(w.said, "say ") == ["say This browser has no room left. The last things you did are missing here until there is.", gone.clone(), "say There is room again, and nothing else is missing here."]
+        // The same with what is pasted here.
+        w.said.clear()
+        w.full = true
+        w.p.seats[0].desk.commit(ops(PICTURED)?)
+        w.p.rouse()
+        w.serve()
+        w.full = false
+        pass(6000)
+        w.p.frame()
+        w.rest()
+        assert w.is_even() && w.board("a").len() == 1 && starting(w.said, "say ") == ["say This browser has no room left. What you do here isn’t kept until there is.", gone, "say Everything else you did here is kept now."]
+    }
+}
+
 test "a page that hears of others before it is open opens all the same" {
     provide { std.sys.Clock.Test, Draws, Browser.Memory } {
         let w = World.new(["a"])
